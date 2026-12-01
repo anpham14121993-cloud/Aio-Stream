@@ -495,7 +495,7 @@ object ForeignWordTransliterator {
         if (containsHangul(core) || containsKana(core)) return true
 
         val lower = t.coreLower
-        if (lower in customGlossary) return true
+        if (customGlossary.containsKey(lower)) return true
         if (core == core.uppercase(Locale.ROOT) && core in lex.acronyms) return true
         if (lower in lex.always) return true
         if (lower in ENGLISH_CONTRACTIONS) return true
