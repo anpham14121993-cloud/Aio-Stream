@@ -1012,7 +1012,7 @@ class TtsSubtitleCoordinator(
             when (backend) {
                 TtsBackendType.PIPER_ONNX -> {
                     val piperSpeechSpeed = (speechSpeed * nativeSpeedBoost).coerceIn(0.6f, 2.0f)
-                    val hash = sha256Short("${voice.id}|$backend|$piperSpeechSpeed|$ttsVolumePercent|$targetWindowMs|$text")
+                    val hash = sha256Short("v2|${voice.id}|$backend|$piperSpeechSpeed|$ttsVolumePercent|$targetWindowMs|$text")
                     val outWav = File(wavCacheDir, "piper_$hash.wav")
                     if (outWav.exists() && outWav.length() > 256L) return outWav
 

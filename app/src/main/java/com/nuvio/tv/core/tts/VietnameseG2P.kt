@@ -134,11 +134,16 @@ object VietnameseG2P {
     private val TRAILING_PUNCT_REGEX = Regex("""^(.*?)([^\p{L}\p{N}]+)$""")
     private val WHITESPACE_REGEX = Regex("""\s+""")
 
-    fun textToIpa(text: String): String {
+    fun textToIpa(text: String, transliterateForeign: Boolean = true): String {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return ""
 
-        val tokens = trimmed.split(WHITESPACE_REGEX)
+        val effectiveText = if (transliterateForeign) {
+            ForeignWordTransliterator.transliterate(trimmed)
+        } else {
+            trimmed
+        }
+        val tokens = effectiveText.split(WHITESPACE_REGEX)
         val result = ArrayList<String>(tokens.size)
 
         for (rawToken in tokens) {

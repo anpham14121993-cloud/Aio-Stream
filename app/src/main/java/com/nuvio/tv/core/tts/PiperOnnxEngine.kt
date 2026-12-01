@@ -62,7 +62,8 @@ class PiperOnnxEngine(context: Context) {
         if (released.get() || shouldAbort() || normalizedText.isBlank()) return@withContext null
         try {
             val loaded = SharedPiperPool.getOrLoadVoice(appContext, voiceId) ?: return@withContext null
-            val chunks = splitIntoSpeakableChunks(normalizedText, MAX_CHARS_PER_CHUNK)
+            val piperText = ForeignWordTransliterator.transliterate(normalizedText)
+            val chunks = splitIntoSpeakableChunks(piperText, MAX_CHARS_PER_CHUNK)
             if (chunks.isEmpty()) return@withContext null
 
             val effectiveSpeed = speechSpeed.coerceIn(0.6f, 2.0f)
@@ -116,7 +117,7 @@ class PiperOnnxEngine(context: Context) {
         shouldAbort: () -> Boolean
     ): FloatArray? {
         if (released.get() || shouldAbort() || loaded.isClosed) return null
-        val ipa = VietnameseG2P.textToIpa(chunkText)
+        val ipa = VietnameseG2P.textToIpa(chunkText, transliterateForeign = false)
         if (ipa.isBlank()) return null
 
         val rawPhonemeIds = phonemesToIds(ipa, loaded.phonemeIdMap)

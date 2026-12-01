@@ -1,0 +1,2620 @@
+# Aio-Stream Piper Offline TTS - Foreign Proper Noun & Loanword Vietnamese Phonetic Lexicon
+# Format: KEY<TAB>VIETNAMESE_SYLLABLES (every output syllable must be valid in VietnameseG2P)
+# Sections: [PHRASE], [ACRONYM], [ALWAYS], [CONTEXT_PROPER], [KOREAN]
+
+[PHRASE]
+new york	niu oóc
+los angeles	lốt an giơ lét
+san francisco	xan phờ ran xít cô
+las vegas	lát vê gát
+new orleans	niu oóc lin
+new zealand	niu di lân
+new jersey	niu giơ di
+new mexico	niu mê hi cô
+new hampshire	niu ham sai ơ
+new england	niu inh lân
+san diego	xan đi ê gô
+san antonio	xan an tô ni ô
+san jose	xan hô xê
+santa monica	xan ta mô ni ca
+santa barbara	xan ta ba ba ra
+santa cruz	xan ta cờ rút
+santa clara	xan ta cờ la ra
+santa fe	xan ta phê
+el paso	eo pa xô
+fort worth	phót uớt
+kansas city	can xát xi ti
+salt lake	xôn lếch
+rhode island	rốt ai lân
+north carolina	bắc ca rô lai na
+south carolina	nam ca rô lai na
+north dakota	bắc đa cô ta
+south dakota	nam đa cô ta
+west virginia	tây vơ gi ni a
+puerto rico	pu éc tô ri cô
+costa rica	cốt ta ri ca
+buenos aires	bu ê nốt ai rét
+sao paulo	xao pao lô
+rio de janeiro	ri ô đê gia nây rô
+mexico city	mê hi cô xi ti
+cape town	kếp tao
+tel aviv	teo a víp
+abu dhabi	a bu đa bi
+kuala lumpur	cua la lăm pua
+phnom penh	phờ nôm pênh
+chiang mai	chiêng mai
+hong kong	hồng công
+south korea	hàn quốc
+north korea	triều tiên
+united states	hoa kỳ
+united kingdom	vương quốc anh
+great britain	vương quốc anh
+saudi arabia	ả rập xê út
+sri lanka	xờ ri lan ca
+czech republic	cộng hòa séc
+ivory coast	bờ biển ngà
+wall street	phố uôn
+white house	nhà trắng
+central park	công viên trung tâm
+times square	quảng trường thời đại
+beverly hills	bê vơ li hiu
+silicon valley	thung lũng xi li côn
+golden gate	cầu cổng vàng
+grand canyon	đại vực gờ ran ca nhơn
+mount everest	đỉnh ê vơ rét
+pearl harbor	trân châu cảng
+eiffel tower	tháp ép phen
+notre dame	nhà thờ đức bà
+st petersburg	xanh pê téc bua
+saint petersburg	xanh pê téc bua
+ho chi minh	hồ chí minh
+ha noi	hà nội
+da nang	đà nẵng
+sai gon	sài gòn
+nha trang	nha trang
+phu quoc	phú quốc
+hai phong	hải phòng
+can tho	cần thơ
+da lat	đà lạt
+harry potter	ha ri pót tơ
+iron man	ai ơn men
+spider man	xờ pai đơ men
+super man	xu pơ men
+bat man	bát men
+ant man	en men
+star wars	xờ ta uô
+star trek	xờ ta trếch
+squid game	xờ quít gêm
+game of thrones	gêm ợp thờ rôn
+breaking bad	bờ rếch kinh bát
+stranger things	xờ trên giơ thinh
+black widow	bờ lắc uy đâu
+black panther	bờ lắc pan thơ
+captain america	cáp tần ơ me ri ca
+doctor strange	đốc tơ xờ trên
+wonder woman	uân đơ u mần
+green lantern	gờ rin lan tơn
+dark knight	đác nai
+sherlock holmes	sơ lốc hôm
+james bond	giêm bon
+walter white	uôn tơ oai
+jesse pinkman	giét xi pinh men
+saul goodman	xôn gút men
+darth vader	đát vây đơ
+luke skywalker	lúc xờ cai uốc cơ
+han solo	han xô lô
+obi wan	ô bi oan
+tony stark	tô ni xờ tác
+peter parker	pi tơ pác cơ
+bruce wayne	bờ rút uên
+clark kent	cờ lác ken
+steve rogers	xờ típ rô giơ
+natasha romanoff	na ta xa rô ma nốp
+bruce banner	bờ rút ban nơ
+stephen strange	xờ ti phần xờ trên
+john wick	giôn uých
+ethan hunt	i thần hăn
+jason bourne	giây xơn bon
+jack sparrow	giắc xờ pa râu
+indiana jones	in đi a na giôn
+jon snow	giôn xờ nâu
+daenerys targaryen	đê ne rít ta ga ri ần
+tyrion lannister	ti ri ần la nít tơ
+frodo baggins	phờ rô đô ba gin
+tom cruise	tôm cờ ru
+brad pitt	bờ rát pít
+leonardo dicaprio	lê ô nác đô đi cáp ri ô
+robert downey	rô bớt đao ni
+scarlett johansson	xờ ca lét giô han xơn
+taylor swift	tây lơ xờ uýp
+elon musk	i lon mớt
+donald trump	đô nan trăm
+joe biden	giâu bai đần
+barack obama	ba rắc ô ba ma
+bill gates	biu gết
+steve jobs	xờ típ giốp
+mark zuckerberg	mác dắc cơ bớc
+dragon ball	đờ ra gơn bôn
+one piece	oan pít
+attack on titan	ơ tắc on tai tần
+demon slayer	đi mần xờ lây ơ
+jujutsu kaisen	giu giút xu cai xen
+death note	đét nốt
+super mario	xu pơ ma ri ô
+k pop	cây pốp
+k drama	cây đờ ra ma
+j pop	giây pốp
+hip hop	híp hốp
+black pink	bờ lắc pinh
+stray kids	xờ trây kít
+new jeans	niu gin
+red velvet	rét veo vét
+le sserafim	lơ xe ra phim
+big bang	bích bang
+super junior	xu pơ giu ni ơ
+park ji sung	pắc chi xâng
+son heung min	xon hưng min
+lee min ho	li min hô
+song joong ki	xông chung ki
+song hye kyo	xông hê ki ô
+hyun bin	hiên bin
+son ye jin	xon dê chin
+gong yoo	công du
+kim soo hyun	kim xu hiên
+park seo joon	pắc xơ chun
+park bo gum	pắc bô câm
+cha eun woo	cha ân u
+seong gi hun	xâng ki hun
+kang sae byeok	cang xe biếc
+cho sang woo	chô xang u
+oh il nam	ô in nam
+hwang jun ho	hoang chun hô
+g dragon	gi đờ ra gơn
+red bull	rét bun
+coca cola	cô ca cô la
+louis vuitton	lu i vui tông
+mercedes benz	méc xê đét ben
+rolls royce	rôn roi
+real madrid	rê an ma đờ rít
+manchester united	man chét tơ iu nai tít
+manchester city	man chét tơ xi ti
+bayern munich	bay ơn muy ních
+paris saint germain	pa ri xanh giéc manh
+ac milan	a xê mi lan
+inter milan	in tơ mi lan
+
+[ACRONYM]
+OK	ô kê
+FBI	ép bi ai
+CIA	xi ai ây
+DNA	đi en ây
+RNA	a en ây
+CEO	xi i ô
+CFO	xi ép ô
+CTO	xi ti ô
+COO	xi ô ô
+VIP	víp
+TV	ti vi
+AI	ây ai
+GPS	gi pi ét
+NASA	na xa
+NATO	na tô
+UNESCO	iu nét cô
+UNICEF	iu ni xép
+WHO	tổ chức y tế thế giới
+WTO	vê kép tê ô
+FIFA	phi pha
+UEFA	u ê pha
+NBA	en bi ây
+NFL	en ép eo
+MLB	em eo bi
+NHL	en hát eo
+UFC	iu ép xi
+WWE	đúp bờ liu đúp bờ liu i
+MVP	em vi pi
+USA	iu ét ây
+UK	iu cây
+EU	ê u
+UN	liên hợp quốc
+KGB	ca giê bê
+MI6	em ai xích
+SWAT	xờ oát
+NYPD	en oai pi đi
+LAPD	eo ây pi đi
+NCIS	en xi ai ét
+CSI	xi ét ai
+CDC	xi đi xi
+FDA	ép đi ây
+IRS	ai a ét
+SEC	ét i xi
+NSA	en ét ây
+DEA	đi i ây
+ATF	ây ti ép
+MIT	em ai ti
+UCLA	iu xi eo ây
+NYU	en oai iu
+BTS	bi ti ét
+EXO	ích xô
+NCT	en xi ti
+TXT	ti ích ti
+GOT7	gót xe vần
+YG	oai gi
+JYP	giây oai pi
+HYBE	hai bờ
+IU	ai iu
+RM	a em
+MCU	em xi iu
+DC	đi xi
+HBO	hát bê ô
+BBC	bi bi xi
+CNN	xi en en
+MTV	em ti vi
+ESPN	i ét pi en
+AMC	ây em xi
+CBS	xi bi ét
+NBC	en bi xi
+ABC	ây bi xi
+FOX	phốc
+IBM	ai bi em
+AMD	ây em đi
+CPU	xi pi iu
+GPU	gi pi iu
+RAM	ram
+ROM	rom
+SSD	ét ét đi
+HDD	hát đê đê
+USB	iu ét bi
+HDMI	hát đê em ai
+LED	lét
+OLED	ô lét
+LCD	eo xi đi
+HDR	hát đê rờ
+FPS	ép pi ét
+APK	ây pi cây
+API	ây pi ai
+URL	iu a eo
+HTTP	hát tê tê pê
+HTTPS	hát tê tê pê ét
+VPN	vi pi en
+DNS	đi en ét
+IP	ai pi
+ID	ai đi
+PIN	pin
+OTP	ô tê pê
+QR	quy rờ
+SIM	xim
+SMS	ét em ét
+SOS	ét ô ét
+SUV	ét iu vi
+BMW	bê em vê
+AMG	ây em gi
+ATM	ây ti em
+IQ	ai quy
+EQ	i quy
+FAQ	ép ây quy
+DIY	đi ai oai
+ASMR	ây ét em a
+RPG	a pi gi
+MMO	em em ô
+PVP	pi vi pi
+PVE	pi vi i
+NPC	en pi xi
+DLC	đi eo xi
+OST	ô ét ti
+BGM	bi gi em
+MV	em vi
+PC	pi xi
+PS4	pi ét bốn
+PS5	pi ét năm
+VR	vi a
+AR	ây a
+HD	hát đê
+FHD	phun hát đê
+UHD	u hát đê
+DVD	đi vi đi
+CD	xi đi
+MP3	em pê ba
+MP4	em pê bốn
+PDF	pê đê ép
+HR	hát rờ
+PR	pi a
+MC	em xi
+DJ	đi giây
+VJ	vi giây
+KOL	cây ô eo
+KOC	cây ô xi
+CV	xi vi
+GPA	gi pi ây
+IELTS	ai eo
+TOEIC	tô ích
+TOEFL	tốp phồ
+SAT	ét ây ti
+ICU	ai xi iu
+CPR	xi pi a
+MRI	em a ai
+HIV	hát i vê
+AIDS	ết
+COVID	cô vít
+SARS	xát
+SHIELD	siu
+UFO	iu ép ô
+LG	eo gi
+KIA	ki a
+
+[ALWAYS]
+# --- Top Western & International Male Names ---
+michael	mai cồ
+john	giôn
+johnny	giô ni
+jonathan	giô na thần
+james	giêm
+robert	rô bớt
+robbie	róp bi
+david	đa vít
+william	uy li am
+richard	ri chát
+joseph	giô xép
+thomas	tô mát
+tommy	tôm mi
+charles	chác lơ
+charlie	chác li
+christopher	cờ rít tô phơ
+chris	cờ rít
+daniel	đa ni eo
+danny	đa ni
+matthew	mát thiu
+matt	mát
+anthony	an tô ni
+tony	tô ni
+mark	mác
+marcus	mác cớt
+donald	đô nan
+steven	xờ ti vần
+stephen	xờ ti phần
+steve	xờ típ
+paul	pôn
+andrew	an đờ ru
+andy	an đi
+joshua	giô sua
+josh	giốt
+kenneth	ken nét
+kenny	ken ni
+kevin	ke vin
+brian	bờ rai ần
+bryan	bờ rai ần
+george	gióc giơ
+timothy	ti mô thi
+ronald	rô nan
+edward	ét uốt
+eddie	ét đi
+jason	giây xơn
+jeffrey	giép phờ ri
+jeff	giép
+ryan	rai ần
+jacob	giây cốp
+jake	giếc
+gary	ga ri
+nicholas	ni cô lát
+nick	ních
+eric	ê rích
+erik	ê rích
+larry	la ri
+justin	giát tin
+scott	xờ cốt
+brandon	bờ ran đần
+benjamin	ben gia min
+samuel	xa mu eo
+gregory	gờ re gô ri
+greg	gờ réc
+alexander	a lếch xan đơ
+alex	a lếch
+frank	phờ ranh
+franklin	phờ ranh cờ lin
+patrick	pa trích
+raymond	rây mần
+jack	giắc
+jackson	giắc xơn
+dennis	đen nít
+jerry	gie ri
+tyler	tai lơ
+aaron	a rôn
+jose	hô xê
+adam	a đam
+nathan	nây thần
+nathaniel	na tha ni eo
+henry	hen ri
+douglas	đắc lát
+zachary	dắc ca ri
+zach	dắc
+peter	pi tơ
+kyle	cai ồ
+ethan	i thần
+walter	uôn tơ
+noah	nô a
+jeremy	gie re mi
+christian	cờ rít ti ần
+keith	kít
+roger	rô giơ
+terry	te ri
+gerald	gie rồ
+harold	ha rồ
+harry	ha ri
+sean	son
+shawn	son
+austin	ót tin
+carl	can
+arthur	a thơ
+lawrence	lo ren
+dylan	đi lân
+jesse	giét xi
+jordan	gióc đần
+billy	bi li
+bruce	bờ rút
+gabriel	ga bờ ri eo
+logan	lô gân
+albert	an bớt
+willie	uy li
+alan	a lân
+allan	a lân
+allen	a lân
+juan	hoan
+wayne	uên
+elijah	ê lai gia
+randy	ran đi
+vincent	vin xen
+ralph	ráp
+eugene	iu gin
+russell	rút xồ
+bobby	bóp bi
+mason	mây xơn
+philip	phi líp
+phillip	phi líp
+phil	phiu
+louis	lu i
+oliver	ô li vơ
+liam	li am
+lucas	lu cát
+luke	lúc
+theodore	thê ô đo
+freddie	phờ rét đi
+fred	phờ rét
+frederick	phờ re đơ rích
+oscar	ót ca
+archie	ác chi
+alfie	an phi
+mike	mai
+dave	đây
+brad	bờ rát
+bradley	bờ rát li
+chad	chát
+todd	tót
+craig	cờ rếch
+derek	đe rếch
+trevor	tờ re vơ
+victor	vích to
+viktor	vích to
+felix	phê lích
+hugo	hu gô
+julian	giu li ần
+adrian	ây đờ ri ần
+dominic	đô mi ních
+sebastian	xê bát ti ần
+connor	con nơ
+hunter	hăn tơ
+caleb	cây lép
+owen	ô uần
+wyatt	oai ớt
+isaac	ai dắc
+carter	các tơ
+landon	lan đần
+gavin	ga vin
+evan	ê vần
+cole	côn
+blake	bờ lếc
+chase	chây
+miles	mai ồ
+xavier	xa vi ê
+damian	đây mi ần
+damien	đây mi ần
+leon	lê ôn
+simon	xai mần
+martin	mác tin
+carlos	các lốt
+diego	đi ê gô
+miguel	mi ghen
+antonio	an tô ni ô
+luis	lu ít
+jorge	hóc hê
+pedro	pê đờ rô
+pablo	pa bờ lô
+rafael	ra pha eo
+mateo	ma tê ô
+santiago	xan ti a gô
+alejandro	a lê han đờ rô
+fernando	phéc nan đô
+javier	ha vi ê
+marco	mác cô
+matteo	ma tê ô
+lorenzo	lô ren dô
+giovanni	giô va ni
+luca	lu ca
+paolo	pao lô
+franco	phờ ran cô
+pierre	pi e
+jacques	giắc
+antoine	an toan
+henri	ăng ri
+francois	phờ răng xoa
+laurent	lô răng
+olivier	ô li vi ê
+nicolas	ni cô la
+hans	han xờ
+klaus	cờ lao
+stefan	xờ tê phan
+wolfgang	un phờ gang
+friedrich	phờ ri đờ rích
+johann	giô han
+heinrich	hai rích
+ivan	i van
+dmitri	đờ mi tờ ri
+dmitry	đờ mi tờ ri
+sergei	xéc gây
+sergey	xéc gây
+alexei	a lếch xây
+vladimir	vơ la đi mia
+nikolai	ni cô lai
+boris	bô rít
+mikhail	mi khai in
+yuri	du ri
+igor	i go
+andrei	an đờ rây
+sasha	xa xa
+oleg	ô lếch
+anton	an tôn
+muhammad	mu ha mát
+mohammed	mô ha mét
+ahmed	a mét
+omar	ô ma
+hassan	ha xan
+yusuf	du xúp
+ibrahim	i bờ ra him
+tariq	ta rích
+khalid	kha lít
+arjun	a giun
+vikram	vích ram
+rohan	rô han
+priya	pờ ri a
+grant	gờ ran
+clint	cờ lin
+wade	uết
+gale	gêu
+zane	dên
+kane	cên
+drake	đờ rếc
+shane	sên
+dane	đên
+troy	troi
+floyd	phờ loi
+lloyd	loi
+barry	ba ri
+garry	ga ri
+perry	pe ri
+claire	cờ le
+sherlock	sơ lốc
+watson	oát xơn
+hannibal	ha ni bồ
+dexter	đếch tơ
+gandalf	gan đáp
+aragorn	a ra gon
+legolas	lê gô lát
+gollum	gô lầm
+frodo	phờ rô đô
+sauron	xao rôn
+thanos	tha nốt
+loki	lô ki
+thor	tho
+odin	ô đin
+zeus	dớt
+apollo	a pô lô
+athena	a tê na
+poseidon	pô xây đần
+hades	hây đít
+hercules	héc quin
+achilles	a xin
+dracula	đờ ra cu la
+frankenstein	phờ ran ken tai
+voldemort	vôn đê mót
+dumbledore	đăm bờ lơ đo
+snape	xờ nếp
+malfoy	man phoi
+hermione	hơ mai ô ni
+hagrid	ha gờ rít
+spock	xờ pốc
+yoda	dô đa
+vader	vây đơ
+anakin	a na kin
+padme	pát mê
+chewbacca	chu ba ca
+mandalorian	man đa lo ri ần
+grogu	gờ rô gu
+geralt	gie rồ
+kratos	cờ ra tốt
+mario	ma ri ô
+luigi	lu i gi
+sonic	xô ních
+zelda	deo đa
+link	linh
+kirby	cơ bi
+
+# --- Top Western & International Female Names ---
+mary	me ri
+patricia	pa tờ ri xa
+jennifer	gien ni phơ
+jenny	gien ni
+linda	lin đa
+barbara	ba ba ra
+elizabeth	ê li da bét
+susan	xu dần
+jessica	giét xi ca
+sarah	xa ra
+sara	xa ra
+karen	ca ren
+lisa	li xa
+nancy	nan xi
+betty	bét ti
+margaret	ma ga rét
+sandra	xan đờ ra
+ashley	át li
+kimberly	kim bơ li
+emily	ê mi li
+donna	đôn na
+michelle	mi seo
+dorothy	đô rô thi
+carol	ca rồ
+caroline	ca rô lai
+carolyn	ca rô lin
+amanda	a man đa
+melissa	mê lít xa
+deborah	đe bô ra
+stephanie	xờ tê pha ni
+rebecca	rê béc ca
+sharon	sa rôn
+laura	lo ra
+lauren	lo ren
+cynthia	xin thi a
+kathleen	cát lin
+katherine	ca thơ rin
+catherine	ca thơ rin
+kathryn	cát rin
+kate	kết
+katie	cây ti
+angela	an giơ la
+shirley	sơ li
+anna	an na
+anne	an
+annie	an ni
+brenda	bờ ren đa
+pamela	pa mê la
+emma	em ma
+nicole	ni côn
+helen	hê len
+helena	hê lê na
+samantha	xa man tha
+christine	cờ rít tin
+christina	cờ rít ti na
+debra	đê bờ ra
+rachel	rây chồ
+janet	gia nét
+jane	giên
+maria	ma ri a
+marie	ma ri
+heather	he thơ
+diane	đai an
+diana	đai a na
+ruth	rút
+julie	giu li
+julia	giu li a
+juliet	giu li ét
+juliette	giu li ét
+olivia	ô li vi a
+joyce	gioi
+virginia	vơ gi ni a
+victoria	vích to ri a
+vicky	vích ki
+kelly	ke li
+joan	giôn
+joanne	giô an
+evelyn	ê vơ lin
+judith	giu đít
+judy	giu đi
+megan	mê gân
+meghan	mê gân
+andrea	an đờ rê a
+cheryl	se rồ
+hannah	han na
+jacqueline	giắc cờ lin
+martha	mác tha
+gloria	gờ lo ri a
+teresa	tê rê xa
+theresa	tê rê xa
+madison	ma đi xơn
+frances	phờ ran xít
+janice	gia nít
+abigail	a bi gêu
+abby	áp bi
+alice	a lít
+sophia	xô phi a
+sofia	xô phi a
+sophie	xô phi
+grace	gờ rây
+denise	đê nít
+amber	am bơ
+doris	đô rít
+marilyn	ma ri lin
+danielle	đa ni eo
+beverly	bê vơ li
+isabella	i xa beo la
+isabelle	i xa beo
+natalie	na ta li
+brittany	bờ rít ta ni
+charlotte	sác lốt
+kayla	cây la
+alexis	a lếch xít
+lori	lo ri
+chloe	cờ lô i
+zoe	dâu i
+zoey	dâu i
+lily	li li
+amelia	a mê li a
+harper	ha pơ
+ella	eo la
+ellie	eo li
+scarlett	xờ ca lét
+aria	a ri a
+luna	lu na
+camila	ca mi la
+camille	ca miu
+layla	lây la
+riley	rai li
+nora	no ra
+hazel	hây dồ
+violet	vai ô lét
+aurora	o rô ra
+savannah	xa van na
+audrey	o đờ ri
+brooklyn	bờ rúc lin
+bella	beo la
+skylar	xờ cai lơ
+lucy	lu xi
+paisley	pây li
+everly	ê vơ li
+kennedy	ken nơ đi
+maya	ma da
+willow	uy lâu
+kinsley	kin li
+naomi	na ô mi
+elena	ê lê na
+aaliyah	a li a
+gabriella	ga bờ ri eo la
+gabriela	ga bờ ri ê la
+sadie	xây đi
+allison	a li xơn
+hailey	hây li
+autumn	o tầm
+quinn	quin
+piper	pai pơ
+ruby	ru bi
+jade	giết
+cora	co ra
+lydia	li đi a
+clara	cờ la ra
+vivian	vi vi ần
+eleanor	ê lê no
+rose	râu
+rosie	râu di
+molly	mô li
+sally	xa li
+polly	pô li
+holly	hô li
+maggie	mác gi
+peggy	péc gi
+wendy	oen đi
+cindy	xin đi
+mandy	man đi
+sandy	xan đi
+becky	béc ki
+nicky	ních ki
+tessa	tét xa
+gemma	giem ma
+freya	phờ rây a
+poppy	pốp pi
+daisy	đây di
+evie	i vi
+phoebe	phi bi
+sienna	xi en na
+esme	ét mê
+imogen	i mô gien
+matilda	ma tin đa
+florence	phờ lo ren
+beatrice	bi a tờ rít
+harriet	ha ri ét
+natasha	na ta xa
+anastasia	a na ta xi a
+katerina	ca tê ri na
+yelena	dê lê na
+svetlana	xờ vét la na
+olga	ôn ga
+irina	i ri na
+tatiana	ta ti a na
+daria	đa ri a
+carmen	các men
+lucia	lu xi a
+paula	pao la
+valeria	va lê ri a
+celine	xê lin
+amelie	a mê li
+margot	mác gô
+brigitte	bờ ri gít
+simone	xi môn
+monique	mô ních
+giselle	gi đeo
+heidi	hai đi
+greta	gờ rê ta
+ingrid	in gờ rít
+astrid	át tờ rít
+chiara	ki a ra
+giulia	giu li a
+francesca	phờ ran chét ca
+bianca	bi an ca
+valentina	va len ti na
+selena	xê lê na
+ariana	a ri a na
+beyonce	bi ôn xê
+rihanna	ri an na
+madonna	ma đôn na
+adele	a đeo
+shakira	sa ki ra
+oprah	ốp ra
+angelina	an giơ li na
+jolie	giô li
+zendaya	den đây a
+gal	gan
+gadot	ga đốt
+
+# --- Top Surnames & Famous Characters ---
+smith	xờ mít
+johnson	giôn xơn
+williams	uy li am
+brown	bờ rao
+jones	giôn
+garcia	gác xi a
+miller	miu lơ
+davis	đây vít
+rodriguez	rô đờ ri ghét
+martinez	mác ti nét
+hernandez	héc nan đét
+lopez	lô pét
+gonzalez	gon da lét
+wilson	uyn xơn
+anderson	an đơ xơn
+taylor	tây lơ
+moore	mo
+perez	pê rét
+thompson	tôm xơn
+white	oai
+harris	ha rít
+sanchez	xan chét
+clark	cờ lác
+ramirez	ra mi rét
+lewis	lu ít
+robinson	rô bin xơn
+walker	uốc cơ
+young	dăng
+wright	rai
+torres	to rét
+hill	hiu
+flores	phờ lo rét
+green	gờ rin
+adams	a đam
+nelson	neo xơn
+baker	bây cơ
+hall	hôn
+rivera	ri vê ra
+campbell	cam beo
+mitchell	mít cheo
+roberts	rô bớt
+turner	tơ nơ
+phillips	phi líp
+evans	ê vần
+parker	pác cơ
+edwards	ét uốt
+collins	co lin
+stewart	xờ tiu ớt
+morris	mo rít
+murphy	mơ phi
+cook	cúc
+rogers	rô giơ
+morgan	mo gân
+peterson	pi tơ xơn
+cooper	cu pơ
+reed	rít
+bailey	bây li
+bell	beo
+gomez	gô mét
+howard	hao ớt
+ward	uốt
+cox	cốc
+diaz	đi át
+richardson	ri chát xơn
+wood	út
+woods	út
+brooks	bờ rúc
+bennett	ben nét
+gray	gờ rây
+reyes	rây ét
+cruz	cờ rút
+hughes	hiu
+price	pờ rai
+myers	mai ơ
+foster	phót tơ
+sanders	xan đơ
+ross	rót
+morales	mô ra lét
+powell	pao eo
+sullivan	xu li vần
+ortiz	óc tít
+jenkins	gien kin
+gutierrez	gu ti ê rét
+butler	bắt lơ
+barnes	ban
+fisher	phít sơ
+henderson	hen đơ xơn
+coleman	côn men
+simmons	xi mần
+patterson	pát tơ xơn
+reynolds	rây nồ
+hamilton	ha miu tơn
+graham	gờ ram
+wallace	oa lát
+west	oét
+owens	ô uần
+mcdonald	mắc đô nồ
+wells	oeo
+freeman	phờ ri men
+webb	oép
+tucker	tắc cơ
+crawford	cờ ro phót
+boyd	boi
+holmes	hôm
+stark	xờ tác
+kent	ken
+banner	ban nơ
+romanoff	rô ma nốp
+barton	ba tơn
+potter	pót tơ
+granger	gờ rên giơ
+weasley	uýt li
+skywalker	xờ cai uốc cơ
+kenobi	kê nô bi
+targaryen	ta ga ri ần
+lannister	la nít tơ
+baratheon	ba ra thê ần
+baggins	ba gin
+shelby	seo bi
+soprano	xô pờ ra nô
+corleone	co lê ô nê
+pinkman	pinh men
+goodman	gút men
+schrader	sờ rây đơ
+fring	phờ rinh
+wick	uých
+bourne	bon
+bond	bon
+ripley	ríp li
+scully	xờ ca li
+mulder	mân đơ
+lecter	lếch tơ
+einstein	anh xờ tanh
+newton	niu tơn
+tesla	tét la
+darwin	đác uyn
+galileo	ga li lê ô
+mozart	mô da
+beethoven	bét tô ven
+shakespeare	sếch xờ pia
+picasso	pi cát xô
+napoleon	na pô lê ông
+caesar	xê da
+cleopatra	cờ lê ô pát tờ ra
+messi	mét xi
+ronaldo	rô nan đô
+neymar	nây ma
+mbappe	em báp pê
+haaland	ha lan
+beckham	bếch ham
+federer	phê đơ rơ
+nadal	na đan
+djokovic	giô cô vích
+lebron	lơ bờ ron
+kobe	cô bê
+bryant	bờ rai ần
+curry	cơ ri
+
+# --- Countries, Continents, US States, Major World Cities & Landmarks ---
+america	ơ me ri ca
+american	ơ me ri cần
+england	inh lân
+english	inh lích
+britain	bờ rít tần
+british	bờ rít tích
+scotland	xờ cốt lân
+scottish	xờ cốt tích
+ireland	ai ơ lân
+irish	ai rích
+wales	uêu
+france	phờ ran
+french	phờ ren
+germany	giơ ma ni
+german	giơ mần
+italy	i ta li
+italian	i ta li ần
+spain	xờ pên
+spanish	xờ pa ních
+portugal	po tu gồ
+russia	rút xa
+russian	rút xần
+ukraine	u cờ rai na
+poland	pô lân
+polish	pô lích
+sweden	xờ uy đần
+swedish	xờ uy đích
+norway	no uây
+denmark	đen mác
+finland	phin lân
+iceland	ai xờ lân
+switzerland	thụy sĩ
+swiss	xờ uýt
+austria	ót tờ ri a
+belgium	beo giầm
+netherlands	hà lan
+holland	hà lan
+greece	gờ rít
+greek	gờ rích
+turkey	tơ ki
+turkish	tơ kích
+egypt	ai cập
+israel	ít xa en
+iran	i ran
+iraq	i rắc
+syria	xi ri
+lebanon	li băng
+saudi	ả rập xê út
+dubai	đu bai
+qatar	ca ta
+india	ấn độ
+indian	in đi ần
+pakistan	pa kít tan
+bangladesh	bang la đét
+nepal	nê pan
+thailand	thái lan
+cambodia	cam pu chia
+laos	lào
+myanmar	mi an ma
+malaysia	ma lai xi a
+singapore	xin ga po
+indonesia	in đô nê xi a
+philippines	phi líp pin
+china	trung quốc
+chinese	trung quốc
+taiwan	đài loan
+korea	hàn quốc
+korean	hàn quốc
+japan	nhật bản
+japanese	nhật bản
+mongolia	mông cổ
+vietnam	việt nam
+vietnamese	việt nam
+australia	úc
+australian	ót tờ rây li ần
+canada	ca na đa
+canadian	ca nây đi ần
+mexico	mê hi cô
+mexican	mê hi cần
+brazil	bờ ra xin
+argentina	ác hen ti na
+chile	chi lê
+colombia	cô lôm bi a
+peru	pê ru
+cuba	cu ba
+jamaica	gia mai ca
+africa	châu phi
+europe	châu âu
+european	iu rô pi ần
+asia	châu á
+asian	ây giần
+antarctica	nam cực
+california	ca li phóc ni a
+texas	tếch xát
+florida	phờ lo ri đa
+georgia	gióc gi a
+ohio	ô hai ô
+michigan	mi si gân
+illinois	i li noi
+pennsylvania	pen xin va ni a
+arizona	a ri dô na
+colorado	cô lô ra đô
+nevada	nê va đa
+oregon	o re gân
+washington	oa sinh tơn
+alaska	a lát ca
+hawaii	ha oai
+alabama	a la ba ma
+kentucky	ken tắc ki
+tennessee	ten nơ xi
+missouri	mi du ri
+minnesota	mi nê xô ta
+wisconsin	uýt con xin
+indiana	in đi a na
+maryland	me ri lân
+massachusetts	ma xa chu xét
+connecticut	cơ nét ti cắt
+utah	iu ta
+iowa	ai ô oa
+kansas	can xát
+oklahoma	ô cờ la hô ma
+louisiana	lu i xi a na
+arkansas	a can xo
+montana	mon ta na
+idaho	ai đa hô
+wyoming	oai ô minh
+nebraska	nê bờ rát ca
+vermont	vơ mon
+maine	mên
+delaware	đe la oe
+manhattan	man hát tần
+queens	quin
+bronx	bờ rong
+hollywood	hô li út
+boston	bót tơn
+chicago	si ca gô
+houston	hiu xờ tơn
+dallas	đa lát
+miami	mai a mi
+atlanta	át lan ta
+seattle	xi át tồ
+portland	pót lân
+denver	đen vơ
+phoenix	phi ních
+detroit	đi troi
+philadelphia	phi la đen phi a
+pittsburgh	pít bớc
+cleveland	cờ li vơ lân
+baltimore	bon ti mo
+nashville	nát viu
+memphis	mem phít
+orlando	o lan đô
+tampa	tam pa
+london	luân đôn
+manchester	man chét tơ
+liverpool	li vơ pun
+birmingham	bơ minh ham
+oxford	óc phót
+cambridge	cam bờ rít
+edinburgh	ê đin bơ rơ
+dublin	đắp lin
+glasgow	gờ lát gâu
+chelsea	cheo xi
+arsenal	a xê nan
+paris	pa ri
+lyon	li ông
+marseille	mác xây
+berlin	béc lin
+munich	muy ních
+hamburg	ham bớc
+frankfurt	phờ ranh phớt
+cologne	cô lôn
+rome	rôm
+milan	mi lan
+venice	ve nít
+naples	nây pồ
+sicily	xi xi li
+madrid	ma đờ rít
+barcelona	bác xê lô na
+seville	xê viu
+valencia	va len xi a
+lisbon	lít bon
+amsterdam	am xờ tếc đam
+rotterdam	rót tơ đam
+brussels	bờ rút xeo
+vienna	vi ên
+zurich	du rích
+geneva	giơ ne vơ
+prague	pờ ra ha
+warsaw	vác xa va
+budapest	bu đa pét
+bucharest	bu ca rét
+athens	a ten
+istanbul	ít tan bun
+moscow	mát cơ va
+kiev	ki ép
+kyiv	ki ép
+cairo	cai rô
+jerusalem	giê ru xa lem
+baghdad	bát đa
+tehran	tê hê ran
+mumbai	mum bai
+delhi	đê li
+bangalore	ban ga lo
+kolkata	côn ca ta
+bangkok	băng cốc
+phuket	phu kết
+pattaya	pát ta da
+manila	ma ni la
+jakarta	gia các ta
+bali	ba li
+sydney	xít ni
+melbourne	meo bơn
+brisbane	bờ rít bân
+perth	pớt
+auckland	oóc lân
+toronto	tô rôn tô
+vancouver	van cu vơ
+montreal	mông rê an
+ottawa	ót ta oa
+calgary	can ga ri
+havana	ha va na
+atlantic	đại tây dương
+pacific	thái bình dương
+mediterranean	địa trung hải
+amazon	a ma dôn
+himalaya	hi ma lay a
+everest	ê vơ rét
+alps	an pơ
+sahara	xa ha ra
+siberia	xi bê ri a
+pentagon	lầu năm góc
+kremlin	điện cờ rem lin
+vatican	va ti căng
+broadway	bờ rót uây
+gotham	gô tham
+metropolis	mê tờ rô pô lít
+hogwarts	hốc uốt
+wakanda	oa can đa
+asgard	át gát
+narnia	na ni a
+mordor	mo đo
+gondor	gon đo
+winterfell	uyn tơ pheo
+westeros	oét tơ rốt
+tatooine	ta tu in
+coruscant	co rút can
+krypton	cờ ríp tôn
+atlantis	át lan tít
+olympus	ô lim pớt
+beijing	bắc kinh
+shanghai	thượng hải
+guangzhou	quảng châu
+shenzhen	thâm quyến
+chengdu	thành đô
+wuhan	vũ hán
+nanjing	nam kinh
+hangzhou	hàng châu
+xian	tây an
+macau	ma cao
+taipei	đài bắc
+
+# --- Korean Cities, Names & Culture ---
+seoul	xơ un
+busan	bu xan
+incheon	in chơn
+daegu	te gu
+daejeon	te chơn
+gwangju	quang chu
+ulsan	un xan
+suwon	xu uôn
+jeju	chê chu
+gangnam	cang nam
+itaewon	i te uôn
+hongdae	hông đe
+myeongdong	miêng đông
+gyeonggi	kiêng ki
+gangwon	cang uôn
+chungcheong	chung châng
+jeolla	chôn la
+gyeongsang	kiêng xang
+pyongyang	bình nhưỡng
+joseon	chô xơn
+goryeo	cô ri ơ
+silla	xin la
+baekje	béc chê
+samsung	xam xung
+hyundai	hiên đe
+kakao	ca cao
+naver	nây vơ
+oppa	ốp pa
+unnie	on ni
+noona	nu na
+hyung	hiêng
+ahjussi	a chu xi
+ahjumma	a chum ma
+sunbae	xun be
+hoobae	hu be
+chingu	chin gu
+aigoo	ai gu
+daebak	te bác
+kimchi	kim chi
+soju	xô chu
+bibimbap	bi bim báp
+bulgogi	bun gô ki
+ramen	ra men
+ramyeon	ra miên
+tteokbokki	tốc bốc ki
+hanbok	han bốc
+chaebol	che bôn
+jungkook	châng cúc
+jimin	chi min
+taehyung	te hiêng
+seokjin	xốc chin
+yoongi	dun ki
+hoseok	hô xốc
+namjoon	nam chun
+jisoo	chi xu
+jennie	gien ni
+hyunbin	hiên bin
+yejin	dê chin
+minho	min hô
+jongsuk	chông xốc
+bogum	bô câm
+joongki	chung ki
+soohyun	xu hiên
+gihun	ki hun
+sangwoo	xang u
+saebyeok	xe biếc
+kwon	cuôn
+hwang	hoang
+park	pắc
+jeong	châng
+seong	xâng
+seung	xưng
+gyeong	kiêng
+hyeon	hiên
+hyun	hiên
+yeon	diên
+yeong	dâng
+myeong	miêng
+byeong	biêng
+hyeok	hiếc
+hyuk	hiếc
+seok	xốc
+sook	xúc
+kook	cúc
+wook	úc
+joon	chun
+hoon	hun
+yoon	dun
+baek	béc
+taek	téc
+jaek	chéc
+jae	che
+chae	che
+tae	te
+bae	be
+dae	te
+sae	xe
+hae	he
+hye	hê
+gyu	kiu
+ryu	riu
+hyo	hi ô
+kyo	ki ô
+pyo	pi ô
+yeo	dơ
+eun	ân
+seul	xưn
+geun	cân
+keun	khân
+deuk	tức
+shin	sin
+shim	sim
+ahn	an
+yoo	du
+woo	u
+joo	chu
+soo	xu
+hee	hi
+jee	chi
+lee	li
+kwak	quắc
+gwak	quắc
+
+# --- Japanese Cities, Anime/Game Names & Culture ---
+tokyo	tô ki ô
+osaka	ô xa ca
+kyoto	ki ô tô
+yokohama	dô cô ha ma
+nagoya	na gô da
+sapporo	xáp pô rô
+fukuoka	phu cu ô ca
+hiroshima	hi rô si ma
+nagasaki	na ga xa ki
+okinawa	ô ki na oa
+shibuya	si bu da
+shinjuku	sin giu cu
+akihabara	a ki ha ba ra
+ginza	ghin da
+hokkaido	hốc cai đô
+honshu	hôn su
+kyushu	kiu su
+shikoku	si cô cu
+fuji	phu gi
+edo	ê đô
+konoha	cô nô ha
+naruto	na ru tô
+sasuke	xa xu kê
+sakura	xa cu ra
+kakashi	ca ca si
+itachi	i ta chi
+madara	ma đa ra
+hinata	hi na ta
+jiraiya	gi rai a
+tsunade	tư na đê
+orochimaru	ô rô chi ma ru
+luffy	lu phi
+zoro	dô rô
+nami	na mi
+sanji	xan gi
+chopper	chốp pơ
+shanks	xanh
+goku	gô cu
+vegeta	vê gê ta
+gohan	gô han
+piccolo	pích cô lô
+frieza	phờ ri da
+ichigo	i chi gô
+rukia	ru ki a
+aizen	ai den
+tanjiro	tan gi rô
+nezuko	nê du cô
+zenitsu	de nít xu
+inosuke	i nô xu kê
+gojo	gô giô
+sukuna	xu cu na
+itadori	i ta đô ri
+megumi	mê gu mi
+nobara	nô ba ra
+eren	ê ren
+mikasa	mi ca xa
+armin	a min
+levi	lê vi
+yagami	da ga mi
+saitama	xai ta ma
+genos	ghê nốt
+deku	đê cu
+bakugo	ba cu gô
+todoroki	tô đô rô ki
+anya	an da
+loid	loi
+doraemon	đô rê mon
+nobita	nô bi ta
+shizuka	si du ca
+suneo	xu nê ô
+conan	cô nan
+shinichi	sin i chi
+haibara	hai ba ra
+pikachu	pi ca chu
+pokemon	pô kê mon
+senpai	xen pai
+sensei	xen xây
+sama	xa ma
+baka	ba ca
+kawaii	ca oai i
+nani	na ni
+sugoi	xu goi
+arigato	a ri ga tô
+yakuza	da cu da
+samurai	xa mu rai
+ninja	nin gia
+shinobi	si nô bi
+shogun	sô gun
+ronin	rô nin
+katana	ca ta na
+sushi	xu si
+sashimi	xa si mi
+tempura	tem pu ra
+matcha	mát cha
+sake	xa kê
+manga	man ga
+anime	a ni mê
+otaku	ô ta cu
+isekai	i xê cai
+mecha	mê ca
+hokage	hô ca ghê
+bankai	ban cai
+chakra	chác ra
+sharingan	sa rin gan
+kamehameha	ca mê ha mê ha
+toyota	tô dô ta
+honda	hon đa
+sony	xô ni
+nintendo	nin ten đô
+playstation	pờ lây xờ tây sần
+xbox	ích bốc
+mitsubishi	mít xu bi si
+suzuki	xu du ki
+yamaha	da ma ha
+kawasaki	ca oa xa ki
+panasonic	pa na xô ních
+toshiba	tô si ba
+canon	ca nôn
+nikon	ni côn
+uniqlo	iu ni cờ lô
+
+# --- Common English/Modern Brands, Tech & Movie Loanwords ---
+google	gu gồ
+apple	áp pồ
+microsoft	mai cờ rô xốp
+netflix	nét phờ lích
+disney	đít ni
+marvel	ma vồ
+pixar	pích xa
+youtube	iu túp
+facebook	phây búc
+instagram	in xờ ta gờ ram
+tiktok	tích tốc
+twitter	tờ uýt tơ
+spacex	xờ pây ích
+nvidia	en vi đi a
+intel	in teo
+android	an đờ roi
+iphone	ai phôn
+ipad	ai pát
+macbook	mắc búc
+windows	uyn đâu
+linux	li nắc
+wifi	oai phai
+bluetooth	bờ lu tút
+internet	in tơ nét
+email	i meo
+online	on lai
+offline	ọp lai
+server	xơ vơ
+hacker	hắc cơ
+virus	vi rút
+robot	rô bốt
+cyborg	xai bốc
+laser	la de
+radar	ra đa
+sonar	xô na
+rocket	róc kết
+shuttle	sát tồ
+matrix	mây trích
+avatar	a va ta
+zombie	dom bi
+vampire	vam pai
+werewolf	oe un
+monster	mon xờ tơ
+dragon	đờ ra gơn
+demon	đi mần
+angel	ên giồ
+hero	hi rô
+villain	vi lân
+boss	bốt
+captain	cáp tần
+major	mây giơ
+colonel	cơ nồ
+general	gie nơ rồ
+sergeant	xa giần
+lieutenant	lu te nần
+detective	đi tếch típ
+inspector	in xờ pếch tơ
+officer	óp phi xơ
+agent	ây giần
+doctor	đốc tơ
+professor	pờ rô phét xơ
+president	pờ re di đần
+princess	pờ rin xét
+prince	pờ rin
+queen	quin
+lady	lây đi
+madam	ma đam
+mister	mít tơ
+junior	giu ni ơ
+senior	xi ni ơ
+saint	xanh
+super	xu pơ
+ultra	an tờ ra
+mega	mê ga
+hyper	hai pơ
+cyber	xai bơ
+alpha	an pha
+beta	bê ta
+gamma	gam ma
+delta	đen ta
+omega	ô mê ga
+sigma	xích ma
+zero	dê rô
+level	le vồ
+skill	xờ kiu
+rank	ranh
+guild	ghiu
+quest	quét
+dungeon	đăn giần
+raid	rết
+party	pác ti
+cafe	ca phê
+coffee	cóp phi
+pizza	pi da
+burger	bơ gơ
+sandwich	xan uých
+steak	xờ tếch
+pasta	pát ta
+whisky	uýt ki
+whiskey	uýt ki
+vodka	vốt ca
+champagne	xăm panh
+cocktail	cốc tai
+beer	bia
+wine	oai
+taxi	tắc xi
+uber	u bơ
+metro	mê tờ rô
+hotel	hô teo
+motel	mô teo
+resort	ri dọt
+casino	ca xi nô
+studio	xờ tu đi ô
+show	xâu
+live	lai
+music	miu dích
+rock	róc
+jazz	gia
+idol	ai đồ
+trend	tren
+viral	vai rồ
+meme	mê mê
+stream	xờ trim
+streamer	xờ trim mơ
+podcast	pót cát
+video	vi đê ô
+clip	cờ líp
+trailer	trây lơ
+spoiler	xờ poi lơ
+season	xi dần
+episode	ê pi xốt
+series	xê ri
+movie	mu vi
+grammy	gờ ram mi
+check	chếch
+cash	cát
+card	các
+bank	banh
+bitcoin	bít coi
+crypto	cờ ríp tô
+dollar	đô la
+euro	ơ rô
+pound	pao
+phone	phôn
+camera	ca mê ra
+audio	ao đi ô
+radio	ra đi ô
+stereo	xờ tê ri ô
+cinema	xi nê ma
+drama	đờ ra ma
+comedy	co mơ đi
+action	ác sần
+horror	ho rơ
+thriller	thờ riu lơ
+fantasy	phan ta xi
+mystery	mít tơ ri
+romance	rô man
+classic	cờ lát xích
+style	xờ tai
+fashion	pha sần
+model	mô đeo
+brand	bờ ran
+design	đi dai
+project	pờ rô giếch
+system	xít tầm
+data	đa ta
+code	cốt
+file	phai
+app	áp
+web	oép
+website	oép xai
+site	xai
+page	pết
+post	pốt
+inbox	in bốc
+comment	co men
+like	lai
+share	se
+follow	pho lâu
+story	xờ to ri
+status	xờ tây tớt
+profile	pờ rô phai
+account	ơ cao
+password	pát uốt
+login	lốc in
+admin	át min
+user	iu dơ
+test	tét
+demo	đê mô
+version	vơ dần
+update	ắp đết
+upgrade	ắp gờ rết
+backup	bắc ắp
+reset	ri xét
+start	xờ tát
+stop	xờ tốp
+pause	po
+play	pờ lây
+next	nếch
+back	bắc
+menu	mê nu
+exit	ếch xít
+help	hép
+info	in phô
+plan	pờ lan
+goal	gôn
+rule	ru
+law	lo
+order	o đơ
+case	cây
+report	ri pót
+mission	mít sần
+target	ta ghét
+zone	dôn
+base	bây
+camp	cam
+fort	phót
+tower	tao ơ
+castle	cát xồ
+palace	pa lát
+temple	tem pồ
+church	chớt
+bridge	bờ rít
+street	xờ trít
+avenue	a ve niu
+road	rốt
+square	xờ que
+plaza	pờ la da
+center	xen tơ
+centre	xen tơ
+mall	môn
+market	mác kết
+shop	sốp
+store	xờ to
+station	xờ tây sần
+airport	e pót
+port	pót
+harbor	ha bơ
+island	ai lân
+beach	bích
+lake	lếch
+river	ri vơ
+valley	va li
+mountain	mao tần
+forest	pho rét
+jungle	giăng gồ
+desert	đe dớt
+ocean	ô sần
+central	xen tờ rồ
+royal	roi ồ
+grand	gờ ran
+great	gờ rết
+little	lít tồ
+black	bờ lắc
+silver	xiu vơ
+shadow	sa đâu
+storm	xờ tom
+thunder	thăn đơ
+blood	bờ lát
+iron	ai ơn
+steel	xờ tiu
+stone	xờ tôn
+wolf	un
+tiger	tai gơ
+eagle	i gồ
+hawk	hốc
+bear	be
+shark	sác
+snake	xờ nếch
+spider	xờ pai đơ
+ghost	gốt
+phantom	phan tầm
+knight	nai
+warrior	oa ri ơ
+killer	kiu lơ
+sniper	xờ nai pơ
+ranger	rên giơ
+guard	gát
+squad	xờ quát
+force	phót
+corps	co
+division	đi vi dần
+unit	iu nít
+group	gờ rúp
+league	lích
+alliance	ơ lai ần
+empire	em pai ơ
+kingdom	kinh đầm
+republic	ri pắp lích
+federation	phe đơ rây sần
+union	iu ni ần
+nation	nây sần
+state	xờ tết
+city	xi ti
+town	tao
+village	vi lích
+county	cao ti
+district	đít tờ rích
+school	xờ cun
+college	co lích
+academy	ơ ca đê mi
+university	iu ni vơ xi ti
+institute	in xờ ti tiu
+hospital	hót pi tồ
+clinic	cờ li ních
+prison	pờ ri dần
+office	óp phít
+agency	ây giần xi
+bureau	biu rô
+company	căm pa ni
+world	uôn
+earth	ớt
+mars	mát
+venus	vê nút
+jupiter	giu pi tơ
+saturn	xa tơn
+mercury	mơ kiu ri
+neptune	nép tun
+uranus	iu rây nút
+pluto	pờ lu tô
+galaxy	ga lắc xi
+universe	iu ni vớt
+cosmos	cốt mốt
+heaven	he vần
+hell	heo
+hello	hê lô
+sorry	xo ri
+thank	thanh
+thanks	thanh
+please	pờ li
+welcome	oeo căm
+goodbye	gút bai
+morning	mo ninh
+night	nai
+baby	bây bi
+honey	hăn ni
+darling	đa linh
+brother	bờ ra đơ
+sister	xít tơ
+mother	ma đơ
+father	pha đơ
+family	pha mi li
+friend	phờ ren
+friends	phờ ren
+happy	háp pi
+birthday	bớt đây
+christmas	cờ rít mát
+halloween	ha lô uyn
+valentine	va len tai
+avengers	ơ ven giơ
+transformers	tran pho mơ
+optimus	óp ti mớt
+megatron	mê ga tron
+bumblebee	băm bồ bi
+minecraft	mai cờ ráp
+valorant	va lo rần
+fortnite	phót nai
+overwatch	ô vơ oát
+cyberpunk	xai bơ păng
+roblox	rô bờ lốc
+genshin	ghen sin
+godzilla	gót di la
+ferrari	phe ra ri
+lamborghini	lam bo ghi ni
+porsche	po sơ
+mercedes	méc xê đét
+audi	ao đi
+lexus	lếch xớt
+volkswagen	vôn va ghen
+chevrolet	sê vờ rô lét
+ford	phót
+gucci	gu chi
+chanel	sa neo
+prada	pờ ra đa
+dior	đi o
+hermes	éc mét
+rolex	rô lếch
+nike	nai ki
+adidas	a đi đát
+puma	pu ma
+starbucks	xờ ta bắc
+mcdonalds	mắc đô nồ
+burgerking	bơ gơ kinh
+pepsi	pép xi
+heineken	hai nơ ken
+
+[CONTEXT_PROPER]
+theo	thê ô
+choi	chê
+heo	hơ
+chat	chát
+# Short words overlapping with valid unaccented Vietnamese spelling;
+# only transliterated when Capitalized AND adjacent to another foreign token (or in hyphenated foreign names)
+new	niu
+may	mây
+dan	đen
+tom	tôm
+ray	rây
+jay	giây
+roy	roi
+joe	giâu
+leo	lê ô
+don	đon
+ron	ron
+jon	giôn
+bob	bóp
+rob	róp
+ted	tét
+ned	nét
+jim	gim
+tim	tim
+sam	xam
+ben	ben
+ken	ken
+pat	pát
+pam	pam
+amy	ây mi
+eva	ê va
+ava	ây va
+mia	mi a
+ian	i ần
+kai	cai
+guy	gai
+boy	boi
+man	men
+men	men
+sun	xăn
+moon	mun
+star	xờ ta
+king	kinh
+lord	lót
+sir	xơ
+miss	mít
+love	lớp
+time	tham
+game	gêm
+team	tim
+club	cờ lắp
+home	hôm
+house	hao
+red	rét
+blue	bờ lu
+gold	gôn
+dark	đác
+light	lai
+fire	phai ơ
+ice	ai xờ
+war	uô
+car	ca
+bar	ba
+san	xan
+los	lốt
+las	lát
+rio	ri ô
+will	uyn
+bill	biu
+one	oăn
+two	tu
+the	dơ
+of	ợp
+seo	xơ
+cho	chô
+song	xông
+kang	cang
+jang	chang
+jung	châng
+jin	chin
+jun	chun
+min	min
+bin	bin
+hun	hun
+won	uôn
+han	han
+son	xon
+nam	nam
+kim	kim
+lim	im
+cha	cha
+oh	ô
+no	nô
+go	gô
+do	đô
+so	xô
+to	tu
+he	hi
+she	si
+we	uy
+me	mi
+you	iu
+big	bích
+old	ôn
+hot	hót
+top	tóp
+pro	pờ rô
+max	mắc
+fox	phốc
+box	bốc
+pop	pốp
+rap	ráp
+hip	híp
+hop	hốp
+fan	phan
+win	uyn
+run	răn
+gun	găn
+hit	hít
+bit	bít
+kit	kít
+fit	phít
+cat	cát
+bat	bát
+hat	hát
+rat	rát
+dog	đốc
+god	gót
+day	đây
+way	uây
+bay	bây
+say	xây
+pay	pây
+key	ki
+sea	xi
+tea	ti
+bee	bi
+see	xi
+sky	xờ cai
+fly	phờ lai
+cry	cờ rai
+try	trai
+dry	đờ rai
+art	át
+air	e
+age	ết
+ace	ây
+
+[KOREAN]
+# Romanized Korean syllable inventory -> valid Vietnamese syllables
+jeong	châng
+seong	xâng
+gyeong	kiêng
+kyeong	kiêng
+myeong	miêng
+byeong	biêng
+pyeong	piêng
+hyeong	hiêng
+cheong	châng
+nyeong	niêng
+ryeong	riêng
+yeong	dâng
+young	dâng
+seung	xưng
+hyeon	hiên
+gyeon	kiên
+kyeon	kiên
+myeon	miên
+byeon	biên
+cheon	chơn
+hyeok	hiếc
+gyeok	kiếc
+kyeok	kiếc
+byeok	biếc
+syeok	xiếc
+yeok	diếc
+kwang	quang
+gwang	quang
+hwang	hoang
+chang	chang
+chong	chông
+chung	chung
+choon	chun
+jeung	chưng
+joong	chung
+hyung	hiêng
+kyung	kiêng
+myung	miêng
+byung	biêng
+pyung	piêng
+syung	xiêng
+jung	châng
+sung	xâng
+dung	đung
+gung	cung
+kung	cung
+hung	hung
+mung	mung
+nung	nung
+pung	pung
+rung	rung
+tung	tung
+yung	dung
+hyun	hiên
+kyun	kiên
+myun	miên
+byun	biên
+syun	xiên
+yeon	diên
+yoon	dun
+joon	chun
+hoon	hun
+moon	mun
+soon	xun
+boon	bun
+doon	đun
+goon	cun
+koon	cun
+noon	nun
+poon	pun
+roon	run
+toon	tun
+kook	cúc
+gook	cúc
+sook	xúc
+wook	úc
+book	búc
+dook	đúc
+jook	chúc
+mook	múc
+nook	núc
+pook	púc
+rook	rúc
+took	túc
+seok	xốc
+jeok	chốc
+deok	tốc
+beok	bốc
+geok	cốc
+keok	cốc
+heok	hốc
+meok	mốc
+neok	nốc
+peok	pốc
+reok	rốc
+teok	tốc
+baek	béc
+taek	téc
+jaek	chéc
+chaek	chéc
+daek	téc
+gaek	kéc
+haek	héc
+kaek	kéc
+maek	méc
+naek	néc
+paek	péc
+raek	réc
+saek	xéc
+waek	oéc
+kwon	cuôn
+gwon	cuôn
+hwon	huôn
+swon	xuôn
+jeon	chơn
+seon	xơn
+heon	hơn
+geon	cơn
+keon	cơn
+deon	tơn
+beon	bơn
+meon	mơn
+neon	nơn
+peon	pơn
+reon	rơn
+teon	tơn
+eun	ân
+seun	xân
+geun	cân
+keun	cân
+heun	hân
+deun	tân
+beun	bân
+meun	mân
+neun	nân
+peun	pân
+reun	rân
+teun	tân
+jeun	chân
+seul	xưn
+geul	cưn
+keul	cưn
+heul	hưn
+deul	tưn
+beul	bưn
+meul	mưn
+neul	nưn
+peul	pưn
+reul	rưn
+teul	tưn
+jeul	chưn
+eul	ưn
+deuk	tức
+geuk	cức
+keuk	cức
+heuk	hức
+beuk	bức
+meuk	mức
+neuk	nức
+peuk	pức
+reuk	rức
+seuk	xức
+teuk	tức
+jeuk	chức
+choi	chê
+park	pắc
+jang	chang
+kang	cang
+gang	cang
+sang	xang
+bang	bang
+dang	đang
+hang	hang
+lang	lang
+mang	mang
+nang	nang
+pang	pang
+rang	rang
+tang	tang
+wang	oang
+yang	dang
+dong	đông
+jong	chông
+hong	hông
+song	xông
+bong	bông
+gong	công
+kong	công
+long	lông
+mong	mông
+nong	nông
+pong	pông
+rong	rông
+tong	tông
+yong	dông
+shin	sin
+shim	sim
+shil	xin
+chan	chan
+chae	che
+chon	chôn
+choo	chu
+chee	chi
+chin	chin
+chul	chơn
+chur	chơ
+joo	chu
+soo	xu
+woo	u
+yoo	du
+goo	cu
+koo	cu
+boo	bu
+doo	đu
+hoo	hu
+moo	mu
+noo	nu
+poo	pu
+roo	ru
+too	tu
+hee	hi
+jee	chi
+lee	li
+mee	mi
+nee	ni
+kee	ki
+gee	ki
+bee	bi
+dee	đi
+pee	pi
+ree	ri
+see	xi
+tee	ti
+hui	hi
+sui	xuy
+gui	quy
+kui	quy
+bui	buy
+dui	đuy
+jui	chuy
+mui	muy
+nui	nuy
+pui	puy
+rui	ruy
+tui	tuy
+yui	duy
+hye	hê
+gye	kê
+kye	kê
+nye	nê
+rye	rê
+sye	xê
+yeo	dơ
+seo	xơ
+heo	hơ
+jeo	chơ
+deo	tơ
+geo	cơ
+keo	cơ
+beo	bơ
+meo	mơ
+neo	nơ
+peo	pơ
+reo	rơ
+teo	tơ
+tae	te
+jae	che
+bae	be
+dae	te
+gae	ke
+kae	ke
+hae	he
+mae	me
+nae	ne
+pae	pe
+rae	re
+sae	xe
+wae	oe
+gyu	kiu
+kyu	kiu
+ryu	riu
+hyu	hiu
+myu	miu
+byu	biu
+nyu	niu
+pyu	piu
+syu	xiu
+hyo	hi ô
+gyo	ki ô
+kyo	ki ô
+myo	mi ô
+byo	bi ô
+nyo	ni ô
+pyo	pi ô
+ryo	ri ô
+syo	xi ô
+won	uôn
+wan	oan
+ban	ban
+dan	đan
+gan	can
+han	han
+jan	chan
+kan	can
+lan	lan
+man	man
+nan	nan
+pan	pan
+ran	ran
+san	xan
+tan	tan
+yan	dan
+ahn	an
+kim	kim
+lim	im
+nim	nim
+bim	bim
+dim	đim
+gim	kim
+him	him
+jim	chim
+mim	mim
+pim	pim
+rim	rim
+sim	sim
+tim	tim
+nam	nam
+bam	bam
+dam	đam
+gam	cam
+ham	ham
+jam	cham
+kam	cam
+lam	lam
+mam	mam
+pam	pam
+ram	ram
+sam	xam
+tam	tam
+yam	dam
+jin	chin
+min	min
+bin	bin
+din	đin
+gin	kin
+hin	hin
+kin	kin
+lin	lin
+nin	nin
+pin	pin
+rin	rin
+sin	sin
+tin	tin
+win	uyn
+yin	din
+jun	chun
+hun	hun
+sun	xun
+yun	dun
+bun	bun
+dun	đun
+gun	cun
+kun	cun
+mun	mun
+nun	nun
+pun	pun
+run	run
+tun	tun
+guk	cúc
+kuk	cúc
+suk	xúc
+juk	chúc
+buk	búc
+duk	đúc
+huk	húc
+muk	múc
+nuk	núc
+puk	púc
+ruk	rúc
+tuk	túc
+wuk	úc
+yuk	dúc
+jok	chốc
+bok	bốc
+dok	đốc
+gok	cốc
+hok	hốc
+kok	cốc
+mok	mốc
+nok	nốc
+pok	pốc
+rok	rốc
+sok	xốc
+tok	tốc
+yok	dốc
+bak	bắc
+dak	đắc
+gak	cắc
+hak	hắc
+jak	chắc
+kak	cắc
+mak	mắc
+nak	nắc
+pak	pắc
+rak	rắc
+sak	xắc
+tak	tắc
+wak	oắc
+yak	dắc
+sik	xích
+jik	chích
+bik	bích
+dik	đích
+gik	kích
+hik	hích
+kik	kích
+mik	mích
+nik	ních
+pik	pích
+rik	rích
+tik	tích
+yik	dích
+che	chê
+chi	chi
+cha	cha
+cho	chô
+chu	chu
+shi	si
+sha	sa
+sho	sô
+shu	su
+ji	chi
+ja	cha
+jo	chô
+ju	chu
+je	chê
+gi	ki
+ga	ca
+go	cô
+gu	cu
+ge	kê
+ki	ki
+ka	ca
+ko	cô
+ku	cu
+ke	kê
+hi	hi
+ha	ha
+ho	hô
+hu	hu
+he	hê
+bi	bi
+ba	ba
+bo	bô
+bu	bu
+be	bê
+di	đi
+da	đa
+do	đô
+du	đu
+de	đê
+mi	mi
+ma	ma
+mo	mô
+mu	mu
+me	mê
+ni	ni
+na	na
+no	nô
+nu	nu
+ne	nê
+pi	pi
+pa	pa
+po	pô
+pu	pu
+pe	pê
+ri	ri
+ra	ra
+ro	rô
+ru	ru
+re	rê
+li	li
+la	la
+lo	lô
+lu	lu
+le	lê
+si	xi
+sa	xa
+so	xô
+su	xu
+se	xê
+ti	ti
+ta	ta
+to	tô
+tu	tu
+te	tê
+yi	di
+ya	da
+yo	dô
+yu	du
+ye	dê
+wi	uy
+wa	oa
+wo	uô
+we	uê
+eu	ư
+eo	ơ
+ae	e
+oe	uê
+ui	uy
+oh	ô
+in	in
+im	im
+il	in
+an	an
+am	am
+un	un
+on	ôn
+ok	ốc
+uk	úc
+ak	ắc
+ik	ích
+ul	un
+ol	ôn
+al	an
+el	en
+a	a
+e	ê
+i	i
+o	ô
+u	u

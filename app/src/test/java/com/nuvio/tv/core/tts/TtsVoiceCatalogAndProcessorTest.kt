@@ -84,7 +84,7 @@ class TtsVoiceCatalogAndProcessorTest {
     fun androidIcuSafeRegexesAndNormalizationWork() {
         // Reflectively inspect all Regex patterns on TTS singletons so an accidental unescaped '}'
         // (valid on OpenJDK JVM, fatal PatternSyntaxException on Android ICU4C) fails CI immediately.
-        val singletons = listOf<Any>(AssDialogueParser, VietnameseTextNormalizer, VietnameseG2P)
+        val singletons = listOf<Any>(AssDialogueParser, VietnameseTextNormalizer, VietnameseG2P, ForeignWordTransliterator)
         val regexes = mutableListOf<Regex>()
         for (target in singletons) {
             for (field in target::class.java.declaredFields) {
