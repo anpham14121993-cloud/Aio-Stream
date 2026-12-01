@@ -220,9 +220,12 @@ object ForeignWordTransliterator {
     )
 
     private val JAPANESE_ENDINGS: List<String> = listOf(
-        "ko", "to", "ro", "no", "mo", "yo", "ku", "su", "ru", "mu",
-        "ka", "ta", "ra", "na", "ma", "ha", "wa", "ki", "mi", "ri",
-        "ni", "hi", "shi", "chi", "tsu", "ji", "zu", "da", "ga", "ba", "sa"
+        "ko", "to", "ro", "no", "mo", "yo", "so", "ho", "go", "do", "bo", "po",
+        "ku", "su", "ru", "mu", "nu", "gu", "bu", "pu",
+        "ka", "ta", "ra", "na", "ma", "ha", "wa", "da", "ga", "ba", "sa", "pa",
+        "ki", "mi", "ri", "ni", "hi", "gi", "bi", "pi",
+        "ke", "te", "re", "ne", "me", "se", "de", "ge", "be", "pe",
+        "shi", "chi", "tsu", "ji", "zu", "fu"
     )
 
     // Common English/European suffixes -> Vietnamese phonetic tails
