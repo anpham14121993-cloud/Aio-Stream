@@ -7,6 +7,7 @@ import android.media.PlaybackParams
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
+import com.nuvio.tv.core.network.IPv4FirstDns
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +53,7 @@ object TtsVoicePreviewPlayer {
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .dns(IPv4FirstDns())
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
@@ -68,6 +70,14 @@ object TtsVoicePreviewPlayer {
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
 
+    private val previewPcmStream: PersistentTtsAudioStream by lazy {
+        PersistentTtsAudioStream(
+            audioAttributes = previewAttributes,
+            initialVolumePercent = 100,
+            hasQueuedNext = { false }
+        )
+    }
+
     @Volatile
     private var activeJob: Job? = null
 
@@ -75,7 +85,7 @@ object TtsVoicePreviewPlayer {
     private var activePlayer: MediaPlayer? = null
 
     @Volatile
-    private var activeWavTrack: ActiveWavAudioTrack? = null
+    private var activePcmToken: Any? = null
 
     @Volatile
     private var playbackGeneration = 0L
@@ -212,7 +222,6 @@ object TtsVoicePreviewPlayer {
             appContext.assets.open(assetPath).use { input ->
                 FileOutputStream(tmp).use { output ->
                     input.copyTo(output)
-                    output.fd.sync()
                 }
             }
             if (tmp.length() <= 512L) {
@@ -245,7 +254,6 @@ object TtsVoicePreviewPlayer {
                 body.byteStream().use { input ->
                     FileOutputStream(tmp).use { output ->
                         input.copyTo(output)
-                        output.fd.sync()
                     }
                 }
             }
@@ -271,42 +279,38 @@ object TtsVoicePreviewPlayer {
             releaseActiveOnPlayerThread()
 
             val clampedSpeed = speechSpeed.coerceIn(0.7f, 2.0f)
-            if (file.name.endsWith(".wav", ignoreCase = true)) {
-                var startedTrack: ActiveWavAudioTrack? = null
-                val wavAttempt = runCatching {
-                    lateinit var trackRef: ActiveWavAudioTrack
-                    trackRef = ActiveWavAudioTrack(
-                        handler = playerHandler,
-                        audioAttributes = previewAttributes,
-                        file = file,
-                        effectiveSpeed = clampedSpeed,
-                        volumePercent = 100,
-                        onCompleted = {
-                            playerHandler.post {
-                                if (activeWavTrack === trackRef) {
-                                    activeWavTrack = null
-                                }
-                                if (playbackGeneration == generation) {
-                                    _state.value = TtsVoicePreviewState()
-                                }
+            // Use the same persistent 48 kHz stereo PCM AudioTrack path as in-movie TTS playback for
+            // .wav (Piper), .mp3 (Google Online), and .m4a (bundled samples) so Chinese projector /
+            // Android TV OEM ROMs with broken MediaPlayer/22050Hz mono HALs never throw IllegalStateException.
+            val lowerName = file.name.lowercase()
+            if (lowerName.endsWith(".wav") || lowerName.endsWith(".mp3") || lowerName.endsWith(".m4a")) {
+                val pcmToken = Any()
+                activePcmToken = pcmToken
+                val accepted = previewPcmStream.submitAudioFile(
+                    file = file,
+                    speedRatio = clampedSpeed,
+                    onCompleted = {
+                        playerHandler.post {
+                            if (activePcmToken === pcmToken) {
+                                activePcmToken = null
                             }
-                        },
-                        onError = { err ->
-                            playerHandler.post {
-                                if (activeWavTrack === trackRef) {
-                                    activeWavTrack = null
-                                }
-                                if (playbackGeneration == generation) {
-                                    _state.value = TtsVoicePreviewState(errorMessage = "Không thể phát mẫu WAV: $err")
-                                }
+                            if (playbackGeneration == generation) {
+                                _state.value = TtsVoicePreviewState()
                             }
                         }
-                    )
-                    startedTrack = trackRef
-                    activeWavTrack = trackRef
-                    trackRef.start()
-                }
-                if (wavAttempt.isSuccess) {
+                    },
+                    onError = { err ->
+                        playerHandler.post {
+                            if (activePcmToken === pcmToken) {
+                                activePcmToken = null
+                            }
+                            if (playbackGeneration == generation) {
+                                _state.value = TtsVoicePreviewState(errorMessage = "Không thể phát mẫu giọng đọc: $err")
+                            }
+                        }
+                    }
+                )
+                if (accepted) {
                     _state.value = TtsVoicePreviewState(
                         activeVoiceId = voiceId,
                         isLoading = false,
@@ -315,8 +319,9 @@ object TtsVoicePreviewPlayer {
                     )
                     return@post
                 }
-                runCatching { startedTrack?.release() }
-                if (activeWavTrack === startedTrack) activeWavTrack = null
+                if (activePcmToken === pcmToken) {
+                    activePcmToken = null
+                }
             }
 
             val mp = MediaPlayer()
@@ -379,16 +384,19 @@ object TtsVoicePreviewPlayer {
     }
 
     private fun stopPlayerAsync() {
+        if (activePcmToken != null) {
+            runCatching { previewPcmStream.flushAndCancel() }
+        }
         runCatching {
             playerHandler.post { releaseActiveOnPlayerThread() }
         }
     }
 
     private fun releaseActiveOnPlayerThread() {
-        activeWavTrack?.let { wav ->
-            runCatching { wav.release() }
+        if (activePcmToken != null) {
+            activePcmToken = null
+            runCatching { previewPcmStream.flushAndCancel() }
         }
-        activeWavTrack = null
         activePlayer?.let { mp ->
             runCatching { if (mp.isPlaying) mp.stop() }
             runCatching { mp.release() }

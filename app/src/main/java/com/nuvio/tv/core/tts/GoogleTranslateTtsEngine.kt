@@ -1,6 +1,7 @@
 package com.nuvio.tv.core.tts
 
 import android.content.Context
+import com.nuvio.tv.core.network.IPv4FirstDns
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -38,6 +39,7 @@ import kotlin.coroutines.resume
 class GoogleTranslateTtsEngine(private val context: Context) {
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .dns(IPv4FirstDns())
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(12, TimeUnit.SECONDS)
             .connectionPool(ConnectionPool(5, 60, TimeUnit.SECONDS))
