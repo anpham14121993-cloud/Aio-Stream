@@ -177,6 +177,13 @@ internal fun PlayerRuntimeController.fetchAddonSubtitles() {
                     isLoadingAddonSubtitles = false
                 )
             }
+            if (!isUserExplicitSubtitleSelection && isCurrentStreamVietnameseAudio()) {
+                pendingRestoredAddonSubtitle = null
+                autoSubtitleSelected = true
+                autoDisabledSubtitlesForVietnameseStreamUrl = currentStreamUrl
+                disableSubtitles()
+                return@launch
+            }
             val pendingAddon = pendingRestoredAddonSubtitle
             if (pendingAddon != null) {
                 val match = visibleSubtitles.firstOrNull {

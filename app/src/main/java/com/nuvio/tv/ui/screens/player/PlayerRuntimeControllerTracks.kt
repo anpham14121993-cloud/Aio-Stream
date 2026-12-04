@@ -1725,6 +1725,13 @@ internal fun PlayerRuntimeController.tryAutoSelectPreferredSubtitleFromAvailable
         Log.d(PlayerRuntimeController.TAG, "AUTO_SUB stop: server is burning in a subtitle")
         return
     }
+    if (isCurrentStreamVietnameseAudio()) {
+        autoSubtitleSelected = true
+        autoDisabledSubtitlesForVietnameseStreamUrl = currentStreamUrl
+        Log.d(PlayerRuntimeController.TAG, "AUTO_SUB stop: Vietnamese audio present; disabling subtitles")
+        disableSubtitles()
+        return
+    }
     val state = _uiState.value
     val preferredTargets = subtitleLanguageTargets()
     val primaryTarget = preferredTargets.firstOrNull()

@@ -1728,21 +1728,18 @@ fun PlayerScreen(
             !postPlayRecommendationState.isTrailerPlaying &&
             (!postPlayRecommendationState.isVisible || !postPlayRecommendationState.hasAutoPlayedTrailer)
         ) {
-            LaunchedEffect(
-                postPlayRecommendationState.isVisible,
-                uiState.isTtsEffectivelyActive,
-                uiState.ttsSettings.hideSubtitlesOnTts
-            ) {
-                val hideForTts = uiState.isTtsEffectivelyActive && uiState.ttsSettings.hideSubtitlesOnTts
+            val hideSubtitlesForTts = uiState.isTtsEffectivelyActive && uiState.ttsSettings.hideSubtitlesOnTts
+            val hideSubtitlesVisually = postPlayRecommendationState.isVisible || hideSubtitlesForTts
+            LaunchedEffect(hideSubtitlesVisually, hideSubtitlesForTts) {
                 val playerView = viewModel.controller.exoPlayerView
-                val vis = if (postPlayRecommendationState.isVisible || hideForTts) {
+                val vis = if (hideSubtitlesVisually) {
                     android.view.View.GONE
                 } else {
                     android.view.View.VISIBLE
                 }
                 playerView?.subtitleView?.visibility = vis
                 playerView?.setAssOverlayVisibility(vis)
-                viewModel.controller.mpvView?.setHideSubtitlesVisually(hideForTts)
+                viewModel.controller.mpvView?.setHideSubtitlesVisually(hideSubtitlesForTts)
             }
 
             Box(modifier = playerSurfaceModifier) {
@@ -1758,6 +1755,7 @@ fun PlayerScreen(
                         subtitleStyle = uiState.effectiveSubtitleStyle,
                         subtitleLiftPx = subtitleLiftPx,
                         subtitleTrackKey = listOf(uiState.selectedSubtitleTrackIndex, uiState.selectedAddonSubtitle),
+                        hideSubtitlesVisually = hideSubtitlesForTts,
                         onSubtitleTextMetricsChanged = {},
                         modifier = Modifier.fillMaxSize()
                     )
@@ -1778,6 +1776,7 @@ fun PlayerScreen(
                             subtitleStyle = uiState.effectiveSubtitleStyle,
                             dimAssOnHdr = uiState.isEditingHdrSubtitleStyle,
                             subtitleLiftPx = subtitleLiftPx,
+                            hideSubtitlesVisually = hideSubtitlesVisually,
                             onBindSubtitleView = viewModel::bindExoSubtitleView,
                             onSubtitleTextMetricsChanged = {},
                             modifier = Modifier.fillMaxSize()
@@ -2922,6 +2921,7 @@ private fun MpvPlayerSurface(
     subtitleStyle: SubtitleStyleSettings,
     subtitleLiftPx: Float,
     subtitleTrackKey: Any?,
+    hideSubtitlesVisually: Boolean = false,
     onSubtitleTextMetricsChanged: (SubtitleTextMetrics?) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -2991,6 +2991,10 @@ private fun MpvPlayerSurface(
         mpvView.applySubtitleStyle(subtitleStyle)
     }
 
+    LaunchedEffect(mpvView, hideSubtitlesVisually) {
+        mpvView.setHideSubtitlesVisually(hideSubtitlesVisually)
+    }
+
     LaunchedEffect(mpvView, subtitleStyle, subtitleTrackKey) {
         latestMetricsCallback(mpvView.subtitleTextMetrics(subtitleStyle))
     }
@@ -3012,6 +3016,7 @@ private fun ExoPlayerSurface(
     subtitleStyle: SubtitleStyleSettings,
     dimAssOnHdr: Boolean,
     subtitleLiftPx: Float,
+    hideSubtitlesVisually: Boolean = false,
     onBindSubtitleView: (androidx.media3.ui.SubtitleView?) -> Unit = {},
     onSubtitleTextMetricsChanged: (SubtitleTextMetrics?) -> Unit = {},
     modifier: Modifier = Modifier
@@ -3027,6 +3032,7 @@ private fun ExoPlayerSurface(
     val latestDimAssOnHdr by rememberUpdatedState(dimAssOnHdr)
     val latestUseLibass by rememberUpdatedState(useLibass)
     val latestLibassRenderMode by rememberUpdatedState(libassRenderMode)
+    val latestHideSubtitlesVisually by rememberUpdatedState(hideSubtitlesVisually)
     val latestMetricsCallback by rememberUpdatedState(onSubtitleTextMetricsChanged)
     val playerView = remember(context, player) {
         PlayerView(context).apply {
@@ -3046,13 +3052,15 @@ private fun ExoPlayerSurface(
         factory = { playerView },
         modifier = modifier.focusProperties { canFocus = false },
         update = {
+            val subVis = if (hideSubtitlesVisually) android.view.View.GONE else android.view.View.VISIBLE
+            it.subtitleView?.visibility = subVis
             it.syncLibassOverlay(
                 player = player,
-                enabled = useLibass,
+                enabled = useLibass && !hideSubtitlesVisually,
                 renderMode = libassRenderMode
             )
             it.syncLetterboxMask(
-                letterboxMaskEnabled && useLibass && libassRenderMode == LibassRenderMode.OVERLAY
+                letterboxMaskEnabled && useLibass && !hideSubtitlesVisually && libassRenderMode == LibassRenderMode.OVERLAY
             )
             latestBindSubtitleView(it.subtitleView)
         }
@@ -3073,6 +3081,11 @@ private fun ExoPlayerSurface(
 
     DisposableEffect(playerView) {
         controller.exoPlayerView = playerView
+        val subVis = if (latestHideSubtitlesVisually) android.view.View.GONE else android.view.View.VISIBLE
+        playerView.subtitleView?.visibility = subVis
+        if (latestHideSubtitlesVisually) {
+            playerView.setAssOverlayVisibility(android.view.View.GONE)
+        }
         onDispose {
             if (controller.exoPlayerView === playerView) {
                 controller.exoPlayerView = null
@@ -3121,9 +3134,11 @@ private fun ExoPlayerSurface(
                         liftPx = latestSubtitleLiftPx,
                         dimAssOnHdr = latestDimAssOnHdr
                     )
+                    val subVis = if (latestHideSubtitlesVisually) android.view.View.GONE else android.view.View.VISIBLE
+                    playerView.subtitleView?.visibility = subVis
                     playerView.syncLibassOverlay(
                         player = player,
-                        enabled = latestUseLibass,
+                        enabled = latestUseLibass && !latestHideSubtitlesVisually,
                         renderMode = latestLibassRenderMode
                     )
                 }
@@ -3206,10 +3221,12 @@ private fun ExoPlayerSurface(
         )
     }
 
-    LaunchedEffect(playerView, player, useLibass, libassRenderMode) {
+    LaunchedEffect(playerView, player, useLibass, libassRenderMode, hideSubtitlesVisually) {
+        val subVis = if (hideSubtitlesVisually) android.view.View.GONE else android.view.View.VISIBLE
+        playerView.subtitleView?.visibility = subVis
         playerView.syncLibassOverlay(
             player = player,
-            enabled = useLibass,
+            enabled = useLibass && !hideSubtitlesVisually,
             renderMode = libassRenderMode
         )
     }
@@ -3222,10 +3239,17 @@ private fun ExoPlayerSurface(
         }
     }
 
-    LaunchedEffect(playerView, subtitleStyle, subtitleLiftPx, dimAssOnHdr) {
+    LaunchedEffect(playerView, subtitleStyle, subtitleLiftPx, dimAssOnHdr, hideSubtitlesVisually) {
         playerView.applySubtitleStyleIfNeeded(subtitleStyle, liftPx = subtitleLiftPx, dimAssOnHdr = dimAssOnHdr)
+        playerView.subtitleView?.visibility = if (hideSubtitlesVisually) {
+            android.view.View.GONE
+        } else {
+            android.view.View.VISIBLE
+        }
         if (!controller.isSidecarAddonSubtitleActive()) {
-            playerView.subtitleView?.setCues(player.currentCues.cues.map { controller.presentSubtitleCue(it) })
+            playerView.subtitleView?.setCues(
+                if (hideSubtitlesVisually) emptyList() else player.currentCues.cues.map { controller.presentSubtitleCue(it) }
+            )
         } else {
             controller.renderSidecarCuesAtCurrentPosition()
         }

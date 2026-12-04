@@ -1838,6 +1838,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                     // The effect is added on the rebuild that follows an ASS track; it re-renders
                     // every frame, which Dolby Vision, the native FEL plane and tunnelling cannot take.
                     val shouldApplyEffects = hasDetectedAssSsaTrackForCurrentStream &&
+                        !(isTtsEffectivelyActive() && ttsPreferences.current.hideSubtitlesOnTts) &&
                         requestedLibassRenderMode == LibassRenderMode.VIDEO_EFFECT &&
                         !hasDetectedDolbyVisionForCurrentStream &&
                         !nativeFelActive &&

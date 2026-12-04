@@ -85,6 +85,10 @@ internal fun PlayerRuntimeController.isSidecarAddonSubtitleActive(): Boolean {
 
 internal fun PlayerRuntimeController.bindExoSubtitleView(subtitleView: SubtitleView?) {
     exoSubtitleViewRef = subtitleView?.let { WeakReference(it) }
+    if (subtitleView != null) {
+        val hideVisual = isTtsEffectivelyActive() && ttsPreferences.current.hideSubtitlesOnTts
+        subtitleView.visibility = if (hideVisual) android.view.View.GONE else android.view.View.VISIBLE
+    }
     if (subtitleView == null && activeSidecarSubtitleKey != null) {
         // View unbound while sidecar still active; ticker will no-op until rebound.
         return

@@ -462,8 +462,20 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
     fun setHideSubtitlesVisually(hide: Boolean) {
         if (hideSubtitlesVisually == hide) return
         hideSubtitlesVisually = hide
-        val style = lastAppliedSubtitleStyle ?: return
-        applySubtitleStyle(style)
+        val style = lastAppliedSubtitleStyle
+        if (style != null) {
+            applySubtitleStyle(style)
+        } else if (initialized && hide) {
+            runCatching {
+                mpv.setPropertyString("sub-ass-override", "strip")
+                mpv.setPropertyDouble("sub-outline-size", 0.0)
+                mpv.setPropertyDouble("sub-shadow-offset", 0.0)
+                mpv.setPropertyString("sub-color", "#00000000")
+                mpv.setPropertyString("sub-back-color", "#00000000")
+                mpv.setPropertyString("sub-outline-color", "#00000000")
+                mpv.setPropertyString("sub-shadow-color", "#00000000")
+            }
+        }
     }
 
     /** Dialogue boost on mpv: a louder centre in mpv's own downmix to stereo. */
@@ -780,18 +792,23 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
             }
             mpv.setPropertyDouble("sub-pos", liftedSubPos)
             mpv.setPropertyInt("sub-margin-y", subMarginY)
-            mpv.setPropertyDouble("sub-shadow-offset", edges.shadowOffset)
             mpv.setPropertyString("sub-border-style", edges.borderStyle)
             if (hideSubtitlesVisually) {
-                mpv.setPropertyString("sub-ass-override", "force")
+                mpv.setPropertyString("sub-ass-override", "strip")
+                mpv.setPropertyDouble("sub-outline-size", 0.0)
+                mpv.setPropertyDouble("sub-shadow-offset", 0.0)
                 mpv.setPropertyString("sub-color", "#00000000")
                 mpv.setPropertyString("sub-back-color", "#00000000")
                 mpv.setPropertyString("sub-outline-color", "#00000000")
+                mpv.setPropertyString("sub-shadow-color", "#00000000")
             } else {
                 mpv.setPropertyString("sub-ass-override", "no")
+                mpv.setPropertyDouble("sub-outline-size", edges.outlineSize)
+                mpv.setPropertyDouble("sub-shadow-offset", edges.shadowOffset)
                 mpv.setPropertyString("sub-color", toMpvColor(style.textColor))
                 mpv.setPropertyString("sub-back-color", toMpvColor(edges.backColor))
                 mpv.setPropertyString("sub-outline-color", toMpvColor(style.outlineColor))
+                mpv.setPropertyString("sub-shadow-color", "#80000000")
             }
             mpv.setPropertyBoolean("sub-filter-sdh", style.stripSdh)
             mpv.setPropertyBoolean("sub-filter-sdh-harder", style.stripSdh)

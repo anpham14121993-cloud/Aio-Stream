@@ -23,6 +23,7 @@ internal fun PlayerRuntimeController.attachMpvView(view: NuvioMpvSurfaceView?) {
     mpvView = view
 
     if (view == null) return
+    view.setHideSubtitlesVisually(isTtsEffectivelyActive() && ttsPreferences.current.hideSubtitlesOnTts)
     startMpvOnAttachedView(view)
 }
 

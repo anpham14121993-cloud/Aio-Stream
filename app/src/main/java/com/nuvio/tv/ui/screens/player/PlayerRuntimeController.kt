@@ -1268,8 +1268,29 @@ class PlayerRuntimeController(
         }
     }
 
+    internal var autoDisabledSubtitlesForVietnameseStreamUrl: String? = null
+
     internal fun isTtsEffectivelyActive(): Boolean =
         ttsPreferences.current.enabled && !_uiState.value.ttsSuppressedByVietnameseAudio
+
+    internal fun isCurrentStreamVietnameseAudio(): Boolean {
+        val state = _uiState.value
+        val tracks = state.serverAudioTracks.ifEmpty { state.audioTracks }
+        val descriptors = tracks.map { track ->
+            TtsAudioTrackDescriptor(
+                language = track.language,
+                title = track.title,
+                name = track.name,
+                isSelected = track.isSelected
+            )
+        }
+        return VietnameseAudioTrackDetector.hasVietnameseAudio(
+            audioTracks = descriptors,
+            streamName = state.currentStreamName,
+            streamDescription = state.currentStreamDescription ?: currentStreamDescription,
+            filename = currentFilename
+        )
+    }
 
     private fun observeTtsSettings() {
         val audioContextFlow = _uiState
@@ -1305,6 +1326,7 @@ class PlayerRuntimeController(
                 val prevEffectiveActive = prevState.isTtsEffectivelyActive
                 val prevHideSubs = prevState.ttsSettings.hideSubtitlesOnTts
                 val effectiveActive = settings.enabled && !hasVietnameseAudio
+                val hideForTts = effectiveActive && settings.hideSubtitlesOnTts
 
                 _uiState.update {
                     it.copy(
@@ -1315,11 +1337,32 @@ class PlayerRuntimeController(
                 ttsCoordinator.setSuppressedByVietnameseAudio(hasVietnameseAudio)
                 ttsCoordinator.onSettingsUpdated(settings)
                 if (!isReleasingPlayer) {
-                    mpvView?.setHideSubtitlesVisually(effectiveActive && settings.hideSubtitlesOnTts)
+                    exoPlayerView?.subtitleView?.visibility = if (hideForTts) {
+                        android.view.View.GONE
+                    } else {
+                        android.view.View.VISIBLE
+                    }
+                    mpvView?.setHideSubtitlesVisually(hideForTts)
                     applyTtsForcePcm(effectiveActive && !settings.preserveTvPassthrough)
                     if (prevEffectiveActive != effectiveActive || prevHideSubs != settings.hideSubtitlesOnTts) {
                         lastSidecarCueSignature = null
                         renderSidecarCuesAtCurrentPosition()
+                    }
+                    // Automatically turn off subtitle selection when opening a Vietnamese-audio movie,
+                    // while still respecting any later manual subtitle pick by the user.
+                    if (hasVietnameseAudio) {
+                        val streamUrl = currentStreamUrl
+                        val hasSelectedSub = _uiState.value.selectedSubtitleTrackIndex >= 0 ||
+                            _uiState.value.selectedAddonSubtitle != null
+                        if (!isUserExplicitSubtitleSelection &&
+                            (autoDisabledSubtitlesForVietnameseStreamUrl != streamUrl || hasSelectedSub)
+                        ) {
+                            autoDisabledSubtitlesForVietnameseStreamUrl = streamUrl
+                            autoSubtitleSelected = true
+                            disableSubtitles()
+                        }
+                    } else if (autoDisabledSubtitlesForVietnameseStreamUrl == currentStreamUrl) {
+                        autoDisabledSubtitlesForVietnameseStreamUrl = null
                     }
                 }
             }
