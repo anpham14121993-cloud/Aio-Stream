@@ -71,9 +71,16 @@ data class ProxySession(
     }
 
     fun updateCdnTarget(url: String, resolvedHeaders: Map<String, String>) {
-        cachedCdnUrl = url
-        cachedCdnHeaders = resolvedHeaders
-        cachedCdnUrlAtMs = System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        // Only stamp a fresh TTL when the resolved CDN URL actually changes or the previous TTL expired.
+        // Extending cachedCdnUrlAtMs on every chunk reuse prevented presigned HF URLs from refreshing before expiry.
+        if (url != cachedCdnUrl || cachedCdnUrlAtMs <= 0L || now - cachedCdnUrlAtMs > CDN_CACHE_TTL_MS) {
+            cachedCdnUrl = url
+            cachedCdnHeaders = resolvedHeaders
+            cachedCdnUrlAtMs = now
+        } else {
+            cachedCdnHeaders = resolvedHeaders
+        }
     }
 
     fun invalidateCdnCache() {
@@ -699,13 +706,13 @@ class LocalProxyHttpServer(
 
     private fun ensureHfResolved(session: ProxySession): Pair<HfXor256Transform, Long?> {
         val existingTransform = session.resolvedTransform
-        if (existingTransform != null && session.resolvedRawTotalSize != null && session.validCdnTarget() != null) {
+        if (existingTransform != null && session.resolvedRawTotalSize != null) {
             return existingTransform to session.resolvedRawTotalSize
         }
 
         synchronized(session.metaLock) {
             val cachedTransform = session.resolvedTransform
-            if (cachedTransform != null && session.resolvedRawTotalSize != null && session.validCdnTarget() != null) {
+            if (cachedTransform != null && session.resolvedRawTotalSize != null) {
                 return cachedTransform to session.resolvedRawTotalSize
             }
 
@@ -785,14 +792,16 @@ class LocalProxyHttpServer(
                 }
             }
 
-            session.resolvedTransform = resolved
+            if (probeBytes.isNotEmpty()) {
+                session.resolvedTransform = resolved
+            }
             if (detectedMime != null) {
                 session.resolvedContentType = detectedMime
             }
             if (rawTotal != null) {
                 session.resolvedRawTotalSize = rawTotal
             }
-            return resolved to (session.resolvedRawTotalSize ?: rawTotal)
+            return (session.resolvedTransform ?: resolved) to (session.resolvedRawTotalSize ?: rawTotal)
         }
     }
 
@@ -908,22 +917,25 @@ class LocalProxyHttpServer(
         }
 
         val rawReq = transform.toRawRange(requestedRange.start, requestedRange.endInclusive)
-        val upstreamHeaders = session.activeHeaders.toMutableMap()
-        if (rawReq.start > 0L || rawReq.endInclusive != null) {
-            val endStr = rawReq.endInclusive?.toString() ?: ""
-            upstreamHeaders["Range"] = "bytes=${rawReq.start}-$endStr"
-        }
+        val (initialResp, initialFinalUrl) = openProgressiveUpstreamWithRetry(
+            session = session,
+            rawStart = rawReq.start,
+            rawEndInclusive = rawReq.endInclusive,
+            maxAttempts = PROGRESSIVE_OPEN_MAX_ATTEMPTS
+        )
 
-        val (response, finalUrl) = executeWithSessionCdn(session, upstreamHeaders, isHead = false)
-
-        response.use { resp ->
-            if (!resp.isSuccessful) {
-                return relayErrorResponse(resp, isHead = false, wantKeepAlive = wantKeepAlive, output = output)
+        var activeResp: Response? = initialResp
+        try {
+            if (!initialResp.isSuccessful) {
+                return relayErrorResponse(initialResp, isHead = false, wantKeepAlive = wantKeepAlive, output = output)
             }
-            session.updateCdnTarget(finalUrl, filterHeadersForRedirect(session.activeTargetUrl, finalUrl, session.activeHeaders))
+            session.updateCdnTarget(
+                initialFinalUrl,
+                filterHeadersForRedirect(session.activeTargetUrl, initialFinalUrl, session.activeHeaders)
+            )
 
-            val rawRespTotal = RangeHeaderParser.parseContentRangeTotal(resp.header("Content-Range"))
-                ?: (if (resp.code == 200) resp.header("Content-Length")?.toLongOrNull() else null)
+            val rawRespTotal = RangeHeaderParser.parseContentRangeTotal(initialResp.header("Content-Range"))
+                ?: (if (initialResp.code == 200) initialResp.header("Content-Length")?.toLongOrNull() else null)
                 ?: rawTotalSize
             if (rawRespTotal != null) {
                 session.resolvedRawTotalSize = rawRespTotal
@@ -931,15 +943,15 @@ class LocalProxyHttpServer(
             val effectiveDecodedTotal = transform.decodedTotalSize(rawRespTotal)
             val contentType = overrideContentType
                 ?: session.resolvedContentType
-                ?: resp.header("Content-Type")?.takeIf { !it.equals("application/octet-stream", ignoreCase = true) }
+                ?: initialResp.header("Content-Type")?.takeIf { !it.equals("application/octet-stream", ignoreCase = true) }
                 ?: "video/mp4"
 
             val respHeaders = LinkedHashMap<String, String>()
             respHeaders["Accept-Ranges"] = "bytes"
 
-            val rawBodyLen = resp.header("Content-Length")?.toLongOrNull()
+            val rawBodyLen = initialResp.header("Content-Length")?.toLongOrNull()
             // If upstream ignores Range and returns 200 full stream while requesting rawStart > 0, skip forward.
-            val skippedBytes = if (resp.code == 200 && rawReq.start > 0L) rawReq.start else 0L
+            val skippedBytes = if (initialResp.code == 200 && rawReq.start > 0L) rawReq.start else 0L
             val effectiveLen = when {
                 requestedRange.endInclusive != null -> (requestedRange.endInclusive - requestedRange.start + 1L).coerceAtLeast(0L)
                 rawBodyLen != null -> (rawBodyLen - skippedBytes).coerceAtLeast(0L)
@@ -964,38 +976,148 @@ class LocalProxyHttpServer(
             val code = if (isPartial) 206 else 200
             writeResponseHeader(output, code, statusReason(code), contentType, respHeaders, keepAlive = keepAliveForThisResponse)
 
-            val stream = resp.body?.byteStream() ?: run {
+            var stream: InputStream? = initialResp.body?.byteStream() ?: run {
                 if (effectiveLen != null && effectiveLen > 0L) {
                     throw EOFException("Empty upstream body while expecting $effectiveLen bytes")
                 }
                 return keepAliveForThisResponse
             }
             if (skippedBytes > 0L) {
-                skipFully(stream, skippedBytes)
+                skipFully(stream!!, skippedBytes)
             }
 
             val buf = ByteArray(256 * 1024)
             var decodedPos = requestedRange.start
             var remaining = effectiveLen ?: Long.MAX_VALUE
             var written = 0L
+            var consecutiveReconnects = 0
             val flushTracker = StreamFlushTracker(output)
+
             while (remaining > 0L) {
-                val maxRead = minOf(buf.size.toLong(), remaining).toInt()
-                val n = stream.read(buf, 0, maxRead)
-                if (n <= 0) break
-                transform.transformInPlace(buf, 0, n, decodedPos)
-                output.write(buf, 0, n)
-                decodedPos += n
-                remaining -= n
-                written += n
-                bytesServedCounter.addAndGet(n.toLong())
-                flushTracker.onBytesWritten(n)
+                val activeStream = stream
+                var upstreamReadError: IOException? = null
+                val n = if (activeStream != null) {
+                    val maxRead = minOf(buf.size.toLong(), remaining).toInt()
+                    try {
+                        activeStream.read(buf, 0, maxRead)
+                    } catch (e: IOException) {
+                        upstreamReadError = e
+                        -1
+                    }
+                } else {
+                    -1
+                }
+
+                if (n > 0) {
+                    consecutiveReconnects = 0
+                    transform.transformInPlace(buf, 0, n, decodedPos)
+                    // Client write failures propagate immediately (seek/close/cancel) without retrying upstream.
+                    output.write(buf, 0, n)
+                    decodedPos += n
+                    remaining -= n
+                    written += n
+                    bytesServedCounter.addAndGet(n.toLong())
+                    flushTracker.onBytesWritten(n)
+                    continue
+                }
+                if (n == 0 && upstreamReadError == null) continue
+
+                // Natural EOF when total length is unknown and no upstream error occurred.
+                if (effectiveLen == null && upstreamReadError == null && activeStream != null) break
+
+                // Upstream dropped connection early (EOF/timeout/reset) while more bytes remain.
+                // Seamlessly invalidate cached CDN URL and resume via Range from the exact current decodedPos.
+                val canResume = running && consecutiveReconnects < PROGRESSIVE_MIDSTREAM_MAX_RECONNECTS
+                if (!canResume) {
+                    session.invalidateCdnCache()
+                    throw upstreamReadError
+                        ?: EOFException("Upstream truncated response ($written/$effectiveLen bytes)")
+                }
+
+                runCatching { activeResp?.close() }
+                activeResp = null
+                stream = null
+                session.invalidateCdnCache()
+
+                val backoffMs = retryBackoffMs(consecutiveReconnects)
+                consecutiveReconnects++
+                if (!sleepInterruptibly(backoffMs, cancelled = null)) {
+                    throw upstreamReadError ?: EOFException("Proxy stopped during mid-stream reconnect")
+                }
+
+                val resumeRaw = transform.toRawRange(decodedPos, requestedRange.endInclusive)
+                val (resumedResp, resumedUrl) = try {
+                    openProgressiveUpstreamWithRetry(
+                        session = session,
+                        rawStart = resumeRaw.start,
+                        rawEndInclusive = resumeRaw.endInclusive,
+                        maxAttempts = 2
+                    )
+                } catch (e: IOException) {
+                    if (consecutiveReconnects >= PROGRESSIVE_MIDSTREAM_MAX_RECONNECTS) {
+                        throw e
+                    }
+                    continue
+                }
+
+                activeResp = resumedResp
+                if (!resumedResp.isSuccessful) {
+                    val statusCode = resumedResp.code
+                    runCatching { resumedResp.close() }
+                    activeResp = null
+                    session.invalidateCdnCache()
+                    if (consecutiveReconnects >= PROGRESSIVE_MIDSTREAM_MAX_RECONNECTS) {
+                        throw IOException("Mid-stream resume failed with HTTP $statusCode at offset $decodedPos")
+                    }
+                    continue
+                }
+
+                if (resumedResp.code == 206) {
+                    val crStart = parseContentRangeStart(resumedResp.header("Content-Range"))
+                    if (crStart != null && crStart != resumeRaw.start) {
+                        runCatching { resumedResp.close() }
+                        activeResp = null
+                        throw IOException("Mid-stream resume range mismatch ($crStart != ${resumeRaw.start})")
+                    }
+                } else if (resumedResp.code == 200 && resumeRaw.start > MAX_MIDSTREAM_200_SKIP_BYTES) {
+                    runCatching { resumedResp.close() }
+                    activeResp = null
+                    throw IOException("Upstream ignored Range during mid-stream resume at ${resumeRaw.start}")
+                }
+
+                session.updateCdnTarget(
+                    resumedUrl,
+                    filterHeadersForRedirect(session.activeTargetUrl, resumedUrl, session.activeHeaders)
+                )
+                val resumedStream = resumedResp.body?.byteStream()
+                if (resumedStream == null) {
+                    runCatching { resumedResp.close() }
+                    activeResp = null
+                    if (consecutiveReconnects >= PROGRESSIVE_MIDSTREAM_MAX_RECONNECTS) {
+                        throw EOFException("Empty upstream body during mid-stream resume at $decodedPos")
+                    }
+                    continue
+                }
+                if (resumedResp.code == 200 && resumeRaw.start > 0L) {
+                    try {
+                        skipFully(resumedStream, resumeRaw.start)
+                    } catch (e: IOException) {
+                        runCatching { resumedResp.close() }
+                        activeResp = null
+                        if (consecutiveReconnects >= PROGRESSIVE_MIDSTREAM_MAX_RECONNECTS) throw e
+                        continue
+                    }
+                }
+                stream = resumedStream
             }
+
             output.flush()
             if (effectiveLen != null && written != effectiveLen) {
                 throw EOFException("Upstream truncated response ($written/$effectiveLen bytes)")
             }
             return keepAliveForThisResponse
+        } finally {
+            runCatching { activeResp?.close() }
         }
     }
 
@@ -1137,8 +1259,13 @@ class LocalProxyHttpServer(
         val rawReq = transform.toRawRange(decodedOffset, decodedOffset + chunkSize - 1L)
         var lastError: IOException? = null
 
-        for (attempt in 0..2) {
+        for (attempt in 0 until MULTI_LANE_CHUNK_MAX_ATTEMPTS) {
             if (cancelled.get()) throw IOException("Proxy request cancelled")
+            if (attempt > 0) {
+                if (!sleepInterruptibly(retryBackoffMs(attempt - 1), cancelled)) {
+                    throw IOException("Proxy request cancelled")
+                }
+            }
             val headers = session.activeHeaders.toMutableMap().apply {
                 put("Range", "bytes=${rawReq.start}-${rawReq.endInclusive}")
             }
@@ -1154,7 +1281,7 @@ class LocalProxyHttpServer(
                     }
                 )
                 resp.use { r ->
-                    if (r.code == 401 || r.code == 403 || r.code == 404 || r.code == 410) {
+                    if (isCdnInvalidationStatus(r.code)) {
                         session.invalidateCdnCache()
                         throw IOException("HTTP ${r.code} fetching chunk")
                     }
@@ -1186,7 +1313,7 @@ class LocalProxyHttpServer(
             } catch (e: IOException) {
                 lastError = e
                 if (cancelled.get()) throw e
-                if (attempt == 1) {
+                if (attempt >= 1) {
                     session.invalidateCdnCache()
                 }
             } finally {
@@ -1227,6 +1354,85 @@ class LocalProxyHttpServer(
         }
     }
 
+    private fun openProgressiveUpstreamWithRetry(
+        session: ProxySession,
+        rawStart: Long,
+        rawEndInclusive: Long?,
+        maxAttempts: Int
+    ): Pair<Response, String> {
+        var lastError: IOException? = null
+        val attempts = maxAttempts.coerceAtLeast(1)
+        for (attempt in 0 until attempts) {
+            if (!running) throw IOException("Local proxy stopped")
+            if (attempt > 0) {
+                if (!sleepInterruptibly(retryBackoffMs(attempt - 1), cancelled = null)) {
+                    throw IOException("Local proxy interrupted during retry")
+                }
+            }
+            val upstreamHeaders = session.activeHeaders.toMutableMap()
+            if (rawStart > 0L || rawEndInclusive != null) {
+                val endStr = rawEndInclusive?.toString() ?: ""
+                upstreamHeaders["Range"] = "bytes=$rawStart-$endStr"
+            }
+            try {
+                val (resp, finalUrl) = executeWithSessionCdn(session, upstreamHeaders, isHead = false)
+                if (resp.isSuccessful) {
+                    return resp to finalUrl
+                }
+                val retryable = isRetryableUpstreamStatus(resp.code) ||
+                    (session.mode == LocalProxyMode.HF_XOR_256 && (resp.code == 401 || resp.code == 403))
+                if (retryable && attempt < attempts - 1) {
+                    runCatching { resp.close() }
+                    session.invalidateCdnCache()
+                    continue
+                }
+                return resp to finalUrl
+            } catch (e: IOException) {
+                lastError = e
+                session.invalidateCdnCache()
+                if (attempt >= attempts - 1) throw e
+            }
+        }
+        throw lastError ?: IOException("Failed to open upstream range $rawStart-${rawEndInclusive ?: ""}")
+    }
+
+    private fun parseContentRangeStart(header: String?): Long? {
+        if (header.isNullOrBlank()) return null
+        val match = CONTENT_RANGE_START_REGEX.find(header.trim()) ?: return null
+        return match.groupValues[1].toLongOrNull()
+    }
+
+    private fun isRetryableUpstreamStatus(code: Int): Boolean =
+        code == 408 || code == 429 || code in 500..599
+
+    private fun isCdnInvalidationStatus(code: Int): Boolean =
+        code == 401 || code == 403 || code == 404 || code == 410 || code == 429 || code in 500..599
+
+    private fun retryBackoffMs(retryIndex: Int): Long = when (retryIndex.coerceAtLeast(0)) {
+        0 -> 250L
+        1 -> 600L
+        2 -> 1_200L
+        3 -> 2_000L
+        else -> 3_000L
+    }
+
+    private fun sleepInterruptibly(delayMs: Long, cancelled: AtomicBoolean?): Boolean {
+        if (delayMs <= 0L) return running && cancelled?.get() != true
+        var remaining = delayMs
+        while (remaining > 0L) {
+            if (!running || cancelled?.get() == true) return false
+            val step = minOf(remaining, 100L)
+            try {
+                Thread.sleep(step)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
+            }
+            remaining -= step
+        }
+        return running && cancelled?.get() != true
+    }
+
     private fun executeWithSessionCdn(
         session: ProxySession,
         headers: Map<String, String>,
@@ -1240,7 +1446,7 @@ class LocalProxyHttpServer(
             val merged = mergeRequestHeaders(cdnBaseHeaders, null, filteredExtra)
             try {
                 val (resp, finalUrl) = executeWithRedirects(cdnUrl, merged, isHead, onCallCreated)
-                if (resp.code != 401 && resp.code != 403 && resp.code != 404 && resp.code != 410) {
+                if (!isCdnInvalidationStatus(resp.code)) {
                     return resp to finalUrl
                 }
                 resp.close()
@@ -1333,6 +1539,11 @@ class LocalProxyHttpServer(
         const val TARGET_AGGREGATE_BPS = 150_000_000L
         const val STREAM_FLUSH_THRESHOLD_BYTES = 32 * 1024
         const val STREAM_FLUSH_INTERVAL_NS = 25_000_000L
+        const val PROGRESSIVE_OPEN_MAX_ATTEMPTS = 4
+        const val PROGRESSIVE_MIDSTREAM_MAX_RECONNECTS = 5
+        const val MULTI_LANE_CHUNK_MAX_ATTEMPTS = 5
+        const val MAX_MIDSTREAM_200_SKIP_BYTES = 1024L * 1024L
+        val CONTENT_RANGE_START_REGEX = Regex("""^bytes\s+(\d+)-""", RegexOption.IGNORE_CASE)
         val moshi: Moshi = Moshi.Builder().build()
     }
 
@@ -1343,7 +1554,7 @@ class LocalProxyHttpServer(
         synchronized(clientLock) {
             cachedStreamingClient?.takeIf { cachedBaseClientId == id }?.let { return it }
             val built = base.newBuilder()
-                .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+                .connectionPool(ConnectionPool(16, 45, TimeUnit.SECONDS))
                 .dispatcher(
                     Dispatcher().apply {
                         maxRequests = 64
@@ -1354,9 +1565,10 @@ class LocalProxyHttpServer(
                 .eventListener(EventListener.NONE)
                 .followRedirects(false)
                 .followSslRedirects(false)
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(45, TimeUnit.SECONDS)
-                .writeTimeout(30, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(25, TimeUnit.SECONDS)
+                .writeTimeout(25, TimeUnit.SECONDS)
                 .callTimeout(0, TimeUnit.MILLISECONDS)
                 .build()
             cachedBaseClientId = id

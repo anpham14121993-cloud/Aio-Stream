@@ -10,6 +10,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -796,6 +797,145 @@ class LocalProxyHttpServerTest {
             server.localJsAddonHandler = null
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun hfXor256MediaResumesSeamlesslyOnMidStreamDisconnectAndExpiredCdn() {
+        val totalDecoded = 512 * 1024
+        val plain = ByteArray(totalDecoded) { idx ->
+            when (idx) {
+                0 -> 0x1A
+                1 -> 0x45
+                2 -> 0xDF.toByte()
+                3 -> 0xA3.toByte()
+                else -> ((idx * 31 + 7) and 0xFF).toByte()
+            }
+        }
+        val encrypted = plain.copyOf()
+        HfXor256Transform().transformInPlace(encrypted, 0, encrypted.size, 0L)
+        val fullRaw = ByteArray(64) { 0x62 } + encrypted
+
+        val redirectCount = AtomicInteger(0)
+        val cdnV1StreamCalls = AtomicInteger(0)
+        upstream.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/entry") -> {
+                        val n = redirectCount.incrementAndGet()
+                        val target = if (n == 1) "/cdn-v1/movie.h5" else "/cdn-v2/movie.h5"
+                        MockResponse()
+                            .setResponseCode(302)
+                            .addHeader("Location", upstream.url(target).toString())
+                    }
+                    path.startsWith("/cdn-v1/movie.h5") -> {
+                        val range = request.getHeader("Range").orEmpty()
+                        if (range == "bytes=0-511") {
+                            serveRangedBytes(request, fullRaw, "application/octet-stream")
+                        } else if (cdnV1StreamCalls.incrementAndGet() == 1) {
+                            // Promise the full range then drop the TCP connection mid-body like HF CDN disconnect
+                            val parsed = RangeHeaderParser.parse(range, fullRaw.size.toLong()) as RangeParseResult.SingleRange
+                            val start = parsed.spec.start.toInt()
+                            val end = (parsed.spec.endInclusive ?: (fullRaw.size - 1L)).toInt()
+                            val fullSlice = fullRaw.copyOfRange(start, end + 1)
+                            MockResponse()
+                                .setResponseCode(206)
+                                .addHeader("Accept-Ranges", "bytes")
+                                .addHeader("Content-Range", "bytes $start-$end/${fullRaw.size}")
+                                .setBody(Buffer().write(fullSlice))
+                                .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY)
+                        } else {
+                            // Simulate presigned URL now expired after disconnect
+                            MockResponse().setResponseCode(403)
+                        }
+                    }
+                    path.startsWith("/cdn-v2/movie.h5") -> {
+                        serveRangedBytes(request, fullRaw, "application/octet-stream")
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val session = server.registerSession(
+            originalUrl = upstream.url("/entry").toString(),
+            targetUrl = upstream.url("/entry").toString(),
+            mode = LocalProxyMode.HF_XOR_256,
+            headers = emptyMap(),
+            hints = LocalProxyHints(enabled = true, mode = "hf-xor-256")
+        )
+        val mediaUrl = server.buildSessionEntryUrl(session, "media")
+
+        // Open-ended ExoPlayer Range request survives mid-stream disconnect + CDN expiry without breaking socket
+        client.newCall(
+            Request.Builder().url(mediaUrl).addHeader("Range", "bytes=0-").get().build()
+        ).execute().use { resp ->
+            assertEquals(206, resp.code)
+            assertEquals(totalDecoded.toString(), resp.header("Content-Length"))
+            assertArrayEquals(plain, resp.body!!.bytes())
+        }
+        assertEquals(2, redirectCount.get())
+    }
+
+    @Test
+    fun hfXor256MediaRetriesTransient503AndDoesNotExtendCdnTtlOnSameUrl() {
+        val totalDecoded = 64 * 1024
+        val plain = ByteArray(totalDecoded) { idx ->
+            when (idx) {
+                0 -> 0x1A
+                1 -> 0x45
+                2 -> 0xDF.toByte()
+                3 -> 0xA3.toByte()
+                else -> ((idx * 13 + 5) and 0xFF).toByte()
+            }
+        }
+        val encrypted = plain.copyOf()
+        HfXor256Transform().transformInPlace(encrypted, 0, encrypted.size, 0L)
+        val fullRaw = ByteArray(64) { 0x33 } + encrypted
+
+        val cdn503Left = AtomicInteger(2)
+        upstream.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/entry") -> MockResponse()
+                        .setResponseCode(302)
+                        .addHeader("Location", upstream.url("/cdn/movie.h5").toString())
+                    path.startsWith("/cdn/movie.h5") -> {
+                        val range = request.getHeader("Range").orEmpty()
+                        if (range != "bytes=0-511" && cdn503Left.getAndDecrement() > 0) {
+                            MockResponse().setResponseCode(503)
+                        } else {
+                            serveRangedBytes(request, fullRaw, "application/octet-stream")
+                        }
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val session = server.registerSession(
+            originalUrl = upstream.url("/entry").toString(),
+            targetUrl = upstream.url("/entry").toString(),
+            mode = LocalProxyMode.HF_XOR_256,
+            headers = emptyMap(),
+            hints = LocalProxyHints(enabled = true, mode = "hf-xor-256")
+        )
+        val mediaUrl = server.buildSessionEntryUrl(session, "media")
+
+        client.newCall(
+            Request.Builder().url(mediaUrl).addHeader("Range", "bytes=0-65535").get().build()
+        ).execute().use { resp ->
+            assertEquals(206, resp.code)
+            assertArrayEquals(plain, resp.body!!.bytes())
+        }
+
+        // Verify updateCdnTarget preserves original stamp when called again with the same URL
+        val initialStamp = session.cachedCdnUrlAtMs
+        assertTrue(initialStamp > 0L)
+        Thread.sleep(15L)
+        session.updateCdnTarget(session.cachedCdnUrl!!, session.cachedCdnHeaders)
+        assertEquals(initialStamp, session.cachedCdnUrlAtMs)
     }
 
     private fun serveRangedBytes(
