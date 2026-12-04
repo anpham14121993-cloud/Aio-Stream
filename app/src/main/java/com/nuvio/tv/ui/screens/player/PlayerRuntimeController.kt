@@ -28,8 +28,10 @@ import com.nuvio.tv.core.cloud.CloudLibraryRepository
 import com.nuvio.tv.core.plugin.PluginManager
 import com.nuvio.tv.core.tracking.TrackingMediaReference
 import com.nuvio.tv.core.tracking.TrackingScrobbleCoordinator
+import com.nuvio.tv.core.tts.TtsAudioTrackDescriptor
 import com.nuvio.tv.core.tts.TtsPreferencesStore
 import com.nuvio.tv.core.tts.TtsSubtitleCoordinator
+import com.nuvio.tv.core.tts.VietnameseAudioTrackDetector
 import com.nuvio.tv.core.torrent.TorrentService
 import com.nuvio.tv.data.local.AutoSkipSegmentType
 import com.nuvio.tv.data.local.InternalPlayerEngine
@@ -68,6 +70,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -1265,14 +1268,59 @@ class PlayerRuntimeController(
         }
     }
 
+    internal fun isTtsEffectivelyActive(): Boolean =
+        ttsPreferences.current.enabled && !_uiState.value.ttsSuppressedByVietnameseAudio
+
     private fun observeTtsSettings() {
+        val audioContextFlow = _uiState
+            .map { state ->
+                val tracks = state.serverAudioTracks.ifEmpty { state.audioTracks }
+                val descriptors = tracks.map { track ->
+                    TtsAudioTrackDescriptor(
+                        language = track.language,
+                        title = track.title,
+                        name = track.name,
+                        isSelected = track.isSelected
+                    )
+                }
+                Triple(
+                    descriptors,
+                    state.currentStreamName,
+                    (state.currentStreamDescription ?: currentStreamDescription) to (state.currentStreamUrl to currentFilename)
+                )
+            }
+            .distinctUntilChanged()
+
         scope.launch {
-            ttsPreferences.state.collect { settings ->
-                _uiState.update { it.copy(ttsSettings = settings) }
+            combine(ttsPreferences.state, audioContextFlow) { settings, (tracks, streamName, descAndFile) ->
+                val hasVietnameseAudio = VietnameseAudioTrackDetector.hasVietnameseAudio(
+                    audioTracks = tracks,
+                    streamName = streamName,
+                    streamDescription = descAndFile.first,
+                    filename = descAndFile.second.second
+                )
+                settings to hasVietnameseAudio
+            }.collect { (settings, hasVietnameseAudio) ->
+                val prevState = _uiState.value
+                val prevEffectiveActive = prevState.isTtsEffectivelyActive
+                val prevHideSubs = prevState.ttsSettings.hideSubtitlesOnTts
+                val effectiveActive = settings.enabled && !hasVietnameseAudio
+
+                _uiState.update {
+                    it.copy(
+                        ttsSettings = settings,
+                        ttsSuppressedByVietnameseAudio = hasVietnameseAudio
+                    )
+                }
+                ttsCoordinator.setSuppressedByVietnameseAudio(hasVietnameseAudio)
                 ttsCoordinator.onSettingsUpdated(settings)
                 if (!isReleasingPlayer) {
-                    mpvView?.setHideSubtitlesVisually(settings.enabled && settings.hideSubtitlesOnTts)
-                    applyTtsForcePcm(settings.enabled && !settings.preserveTvPassthrough)
+                    mpvView?.setHideSubtitlesVisually(effectiveActive && settings.hideSubtitlesOnTts)
+                    applyTtsForcePcm(effectiveActive && !settings.preserveTvPassthrough)
+                    if (prevEffectiveActive != effectiveActive || prevHideSubs != settings.hideSubtitlesOnTts) {
+                        lastSidecarCueSignature = null
+                        renderSidecarCuesAtCurrentPosition()
+                    }
                 }
             }
         }

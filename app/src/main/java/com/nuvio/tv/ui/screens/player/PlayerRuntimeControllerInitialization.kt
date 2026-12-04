@@ -1526,7 +1526,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                 },
                 gainAudioProcessor = gainAudioProcessor,
                 ttsAudioTapProcessor = ttsCoordinator.audioTapProcessor,
-                ttsForcePcm = ttsPreferences.current.let { it.enabled && !it.preserveTvPassthrough },
+                ttsForcePcm = isTtsEffectivelyActive() && !ttsPreferences.current.preserveTvPassthrough,
                 downmixEnabled = surroundDownmixEnabled,
                 audioOutputChannels = surroundAudioOutputChannels,
                 downmixNormalizationEnabled = !playerSettings.maintainOriginalAudioOnDownmix,
@@ -1545,7 +1545,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                 nativeMelEnabled = am9SystemProperty("debug.nuvio.native_dv7_mel") != "0",
                 playbackSpeedProvider = { _uiState.value.playbackSpeed },
                 initialForcePcm = hasTriedAudioPcmFallback || isBluetoothAudioOutput ||
-                    ttsPreferences.current.let { it.enabled && !it.preserveTvPassthrough },
+                    (isTtsEffectivelyActive() && !ttsPreferences.current.preserveTvPassthrough),
                 vendorUnstablePts = am9SystemProperty("debug.nuvio.aml_unstable_pts") == "1",
                 forceSoftwareAv1 = am9SystemProperty("debug.nuvio.sw_av1") == "1",
                 mapDv7ToHevc = mapDv7ToHevcEnabled,

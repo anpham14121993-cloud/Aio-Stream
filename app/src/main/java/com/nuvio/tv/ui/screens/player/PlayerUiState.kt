@@ -286,8 +286,13 @@ data class PlayerUiState(
     val controlLayout: com.nuvio.tv.data.local.PlayerControlLayout? = null,
     val isLive: Boolean = false,
     val playerNotice: String? = null,
-    val ttsSettings: TtsSettingsState = TtsSettingsState()
+    val ttsSettings: TtsSettingsState = TtsSettingsState(),
+    val ttsSuppressedByVietnameseAudio: Boolean = false
 ) {
+    /** True only when TTS is in automatic mode AND the movie has no Vietnamese audio track. */
+    val isTtsEffectivelyActive: Boolean
+        get() = ttsSettings.enabled && !ttsSuppressedByVietnameseAudio
+
     /** Subtitle style to render with, after applying the HDR override for the current video. */
     val effectiveSubtitleStyle: SubtitleStyleSettings
         get() = subtitleStyle.forVideo(isHdrVideo)

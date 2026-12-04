@@ -1730,10 +1730,10 @@ fun PlayerScreen(
         ) {
             LaunchedEffect(
                 postPlayRecommendationState.isVisible,
-                uiState.ttsSettings.enabled,
+                uiState.isTtsEffectivelyActive,
                 uiState.ttsSettings.hideSubtitlesOnTts
             ) {
-                val hideForTts = uiState.ttsSettings.enabled && uiState.ttsSettings.hideSubtitlesOnTts
+                val hideForTts = uiState.isTtsEffectivelyActive && uiState.ttsSettings.hideSubtitlesOnTts
                 val playerView = viewModel.controller.exoPlayerView
                 val vis = if (postPlayRecommendationState.isVisible || hideForTts) {
                     android.view.View.GONE
@@ -2831,6 +2831,7 @@ fun PlayerScreen(
                 useLibass = uiState.useLibass,
                 isUsingMpv = uiState.internalPlayerEngine == InternalPlayerEngine.MVP_PLAYER,
                 ttsSettings = uiState.ttsSettings,
+                ttsSuppressedByVietnameseAudio = uiState.ttsSuppressedByVietnameseAudio,
                 onInternalTrackSelected = { viewModel.onEvent(PlayerEvent.OnSelectSubtitleTrack(it)) },
                 onAddonSubtitleSelected = { viewModel.onEvent(PlayerEvent.OnSelectAddonSubtitle(it)) },
                 onDisableSubtitles = { viewModel.onEvent(PlayerEvent.OnDisableSubtitles) },
@@ -2848,6 +2849,7 @@ fun PlayerScreen(
             TtsPlayerOverlay(
                 visible = uiState.showTtsOverlay,
                 ttsSettings = uiState.ttsSettings,
+                ttsSuppressedByVietnameseAudio = uiState.ttsSuppressedByVietnameseAudio,
                 onEvent = { viewModel.onEvent(it) },
                 onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissTtsOverlay) },
                 onBackgroundDismiss = {

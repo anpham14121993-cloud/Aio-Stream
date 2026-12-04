@@ -16,7 +16,7 @@ data class TtsSettingsState(
     val speechSpeed: Float = 1.0f,
     val ttsVolumePercent: Int = 100,
     val movieVolumePercent: Int = 70,
-    val hideSubtitlesOnTts: Boolean = false,
+    val hideSubtitlesOnTts: Boolean = true,
     val preserveTvPassthrough: Boolean = false
 )
 
@@ -37,7 +37,19 @@ class TtsPreferencesStore(context: Context) {
     }
 
     init {
+        migrateDefaultsIfNeeded()
+        _state.value = readState()
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
+    }
+
+    private fun migrateDefaultsIfNeeded() {
+        val version = prefs.getInt(KEY_PREFS_VERSION, 1)
+        if (version < CURRENT_PREFS_VERSION) {
+            prefs.edit()
+                .putBoolean(KEY_HIDE_SUBS, true)
+                .putInt(KEY_PREFS_VERSION, CURRENT_PREFS_VERSION)
+                .apply()
+        }
     }
 
     val current: TtsSettingsState
@@ -99,7 +111,7 @@ class TtsPreferencesStore(context: Context) {
         speechSpeed = prefs.getFloat(KEY_SPEED, 1.0f).coerceIn(MIN_SPEECH_SPEED, MAX_SPEECH_SPEED),
         ttsVolumePercent = prefs.getInt(KEY_TTS_VOLUME, 100).coerceIn(0, 150),
         movieVolumePercent = prefs.getInt(KEY_MOVIE_VOLUME, 70).coerceIn(0, 100),
-        hideSubtitlesOnTts = prefs.getBoolean(KEY_HIDE_SUBS, false),
+        hideSubtitlesOnTts = prefs.getBoolean(KEY_HIDE_SUBS, true),
         preserveTvPassthrough = prefs.getBoolean(KEY_PRESERVE_PASSTHROUGH, false)
     )
 
@@ -121,6 +133,7 @@ class TtsPreferencesStore(context: Context) {
             .putInt(KEY_MOVIE_VOLUME, state.movieVolumePercent)
             .putBoolean(KEY_HIDE_SUBS, state.hideSubtitlesOnTts)
             .putBoolean(KEY_PRESERVE_PASSTHROUGH, state.preserveTvPassthrough)
+            .putInt(KEY_PREFS_VERSION, CURRENT_PREFS_VERSION)
             .apply()
     }
 
@@ -139,5 +152,7 @@ class TtsPreferencesStore(context: Context) {
         private const val KEY_MOVIE_VOLUME = "tts_movie_volume_percent"
         private const val KEY_HIDE_SUBS = "tts_hide_subtitles"
         private const val KEY_PRESERVE_PASSTHROUGH = "tts_preserve_tv_passthrough"
+        private const val KEY_PREFS_VERSION = "tts_prefs_version"
+        private const val CURRENT_PREFS_VERSION = 2
     }
 }

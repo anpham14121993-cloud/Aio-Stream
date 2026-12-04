@@ -84,7 +84,7 @@ class TtsVoiceCatalogAndProcessorTest {
     fun androidIcuSafeRegexesAndNormalizationWork() {
         // Reflectively inspect all Regex patterns on TTS singletons so an accidental unescaped '}'
         // (valid on OpenJDK JVM, fatal PatternSyntaxException on Android ICU4C) fails CI immediately.
-        val singletons = listOf<Any>(AssDialogueParser, VietnameseTextNormalizer, VietnameseG2P, ForeignWordTransliterator)
+        val singletons = listOf<Any>(AssDialogueParser, VietnameseTextNormalizer, VietnameseG2P, ForeignWordTransliterator, VietnameseAudioTrackDetector)
         val regexes = mutableListOf<Regex>()
         for (target in singletons) {
             for (field in target::class.java.declaredFields) {
@@ -542,5 +542,74 @@ class TtsVoiceCatalogAndProcessorTest {
             retryAfterElapsedMs = { retryAfter[it] }
         )
         assertEquals(listOf(12, 13), slidWave)
+    }
+
+    @Test
+    fun automaticTtsDetectsVietnameseAudioAndDefaultsToHidingSubtitles() {
+        // Default TTS settings must hide visual subtitles when narrating
+        assertTrue(TtsSettingsState().hideSubtitlesOnTts)
+
+        // ISO Vietnamese language codes suppress automatic TTS
+        assertTrue(
+            VietnameseAudioTrackDetector.hasVietnameseAudio(
+                audioTracks = listOf(
+                    TtsAudioTrackDescriptor(language = "en", name = "English (AAC 2.0)"),
+                    TtsAudioTrackDescriptor(language = "vi", name = "Vietnamese (AAC 2.0)")
+                )
+            )
+        )
+        assertTrue(
+            VietnameseAudioTrackDetector.hasVietnameseAudio(
+                audioTracks = listOf(TtsAudioTrackDescriptor(language = "vie", name = "Track 1"))
+            )
+        )
+        assertTrue(
+            VietnameseAudioTrackDetector.hasVietnameseAudio(
+                audioTracks = listOf(TtsAudioTrackDescriptor(language = "vi-VN", name = "Track 1"))
+            )
+        )
+
+        // Undetermined audio track with Vietnamese audio label suppresses automatic TTS
+        assertTrue(
+            VietnameseAudioTrackDetector.hasVietnameseAudio(
+                audioTracks = listOf(TtsAudioTrackDescriptor(language = "und", title = "Thuyết Minh 5.1"))
+            )
+        )
+        assertTrue(
+            VietnameseAudioTrackDetector.hasVietnameseAudio(
+                audioTracks = listOf(TtsAudioTrackDescriptor(language = null, name = "Tiếng Việt (AC3)"))
+            )
+        )
+
+        // Foreign audio tracks enable automatic TTS (Vietsub is subtitles, NOT Vietnamese audio)
+        assertFalse(
+            VietnameseAudioTrackDetector.hasVietnameseAudio(
+                audioTracks = listOf(
+                    TtsAudioTrackDescriptor(language = "en", name = "English"),
+                    TtsAudioTrackDescriptor(language = "ja", name = "Japanese")
+                ),
+                streamName = "Movie.2025.Vietsub.ThuyetMinh"
+            )
+        )
+        assertFalse(
+            VietnameseAudioTrackDetector.hasVietnameseAudio(
+                audioTracks = listOf(TtsAudioTrackDescriptor(language = "und", name = "Vietsub")),
+                streamName = "Phim hay Vietsub HD"
+            )
+        )
+
+        // Single-track web/HLS stream with "und" audio uses explicit Vietnamese dub stream hints
+        assertTrue(
+            VietnameseAudioTrackDetector.hasVietnameseAudio(
+                audioTracks = listOf(TtsAudioTrackDescriptor(language = "und", name = "Audio 1")),
+                streamName = "Hành động 2026 - Thuyết Minh Full HD"
+            )
+        )
+        assertTrue(
+            VietnameseAudioTrackDetector.hasVietnameseAudio(
+                audioTracks = emptyList(),
+                streamDescription = "Nguồn VIP [LT] 1080p"
+            )
+        )
     }
 }

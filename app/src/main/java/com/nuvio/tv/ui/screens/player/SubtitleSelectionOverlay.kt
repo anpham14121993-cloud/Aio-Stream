@@ -120,6 +120,7 @@ internal fun SubtitleSelectionOverlay(
     useLibass: Boolean = false,
     isUsingMpv: Boolean = false,
     ttsSettings: TtsSettingsState = TtsSettingsState(),
+    ttsSuppressedByVietnameseAudio: Boolean = false,
     onInternalTrackSelected: (Int) -> Unit,
     onAddonSubtitleSelected: (Subtitle) -> Unit,
     onDisableSubtitles: () -> Unit,
@@ -348,8 +349,9 @@ internal fun SubtitleSelectionOverlay(
                     PanelActionRow(
                         label = when {
                             ttsOpen -> stringResource(R.string.panel_audio_back_to_tracks)
-                            ttsSettings.enabled -> "Thuyết minh • Bật"
-                            else -> "Thuyết minh"
+                            ttsSettings.enabled && ttsSuppressedByVietnameseAudio -> "Thuyết minh • Tiếng Việt"
+                            ttsSettings.enabled -> "Thuyết minh • Tự động"
+                            else -> "Thuyết minh • Tắt"
                         },
                         onClick = {
                             val next = !ttsOpen
@@ -374,6 +376,7 @@ internal fun SubtitleSelectionOverlay(
             if (ttsOpen) {
                 TtsSettingsPanel(
                     ttsSettings = ttsSettings,
+                    ttsSuppressedByVietnameseAudio = ttsSuppressedByVietnameseAudio,
                     onEvent = onEvent,
                     initialFocusRequester = if (tvFocusMode) listFocusRequester else null
                 )

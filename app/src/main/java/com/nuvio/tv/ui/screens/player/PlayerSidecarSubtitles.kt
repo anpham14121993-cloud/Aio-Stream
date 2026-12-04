@@ -289,7 +289,7 @@ internal fun PlayerRuntimeController.renderSidecarCuesAtCurrentPosition() {
 }
 
 private fun PlayerRuntimeController.showSidecarCues(view: SubtitleView, cues: List<Cue>) {
-    val hideVisual = ttsPreferences.current.let { it.enabled && it.hideSubtitlesOnTts }
+    val hideVisual = isTtsEffectivelyActive() && ttsPreferences.current.hideSubtitlesOnTts
     view.setCues(if (hideVisual) emptyList() else cues)
     subtitleCueTracker.update(cues)
 }

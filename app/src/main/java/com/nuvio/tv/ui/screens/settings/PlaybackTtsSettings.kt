@@ -90,8 +90,12 @@ internal fun PlaybackTtsSection() {
     SettingsSectionLabel(text = "Cài đặt thuyết minh")
 
     SettingsToggleRow(
-        title = "Bật thuyết minh phụ đề",
-        subtitle = "Tự động đọc phụ đề bằng Piper AI Offline hoặc Google Dịch Online",
+        title = "Thuyết minh phụ đề (Tự động / Tắt)",
+        subtitle = if (ttsSettings.enabled) {
+            "Tự động • Đọc khi phim không có âm thanh tiếng Việt, phim có tiếng Việt sẽ tự tắt"
+        } else {
+            "Tắt • Không bao giờ đọc thuyết minh"
+        },
         checked = ttsSettings.enabled,
         onToggle = { prefs.setEnabled(!ttsSettings.enabled) }
     )
@@ -222,7 +226,7 @@ internal fun PlaybackTtsSection() {
 
     SettingsToggleRow(
         title = "Ẩn phụ đề hiển thị khi thuyết minh",
-        subtitle = "Giấu chữ phụ đề trên màn hình nhưng vẫn chạy ngầm để thuyết minh",
+        subtitle = "Mặc định bật: ẩn chữ phụ đề khi đang thuyết minh, vẫn hiện bình thường khi không đọc",
         checked = ttsSettings.hideSubtitlesOnTts,
         onToggle = { prefs.setHideSubtitlesOnTts(!ttsSettings.hideSubtitlesOnTts) }
     )

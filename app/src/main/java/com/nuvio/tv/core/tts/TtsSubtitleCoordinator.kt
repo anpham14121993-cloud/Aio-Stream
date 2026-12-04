@@ -150,6 +150,9 @@ class TtsSubtitleCoordinator(
     @Volatile
     private var isSpeaking = false
 
+    @Volatile
+    private var suppressedByVietnameseAudio = false
+
     private var lookaheadJob: Job? = null
     private var liveWorkerJob: Job? = null
     private var warmupJob: Job? = null
@@ -187,14 +190,27 @@ class TtsSubtitleCoordinator(
         TtsModelManager.refreshInstalled(appContext)
         scope.launch {
             TtsModelManager.installedIds.drop(1).collect {
-                if (!released.get() && preferences.current.enabled) {
+                if (!released.get() && effectiveSettings().enabled) {
                     onSettingsUpdated(preferences.current)
                 }
             }
         }
     }
 
-    fun onSettingsUpdated(settings: TtsSettingsState) {
+    private fun effectiveSettings(base: TtsSettingsState = preferences.current): TtsSettingsState =
+        if (suppressedByVietnameseAudio && base.enabled) base.copy(enabled = false) else base
+
+    fun setSuppressedByVietnameseAudio(suppressed: Boolean) {
+        if (released.get()) return
+        val changed = suppressedByVietnameseAudio != suppressed
+        suppressedByVietnameseAudio = suppressed
+        if (changed) {
+            onSettingsUpdated(preferences.current)
+        }
+    }
+
+    fun onSettingsUpdated(rawSettings: TtsSettingsState) {
+        val settings = effectiveSettings(rawSettings)
         audioTapProcessor.isTapActive = settings.enabled && settings.dualVoiceEnabled && !settings.preserveTvPassthrough
         playerQueue.updateVolumePercent(settings.ttsVolumePercent)
 
@@ -208,7 +224,13 @@ class TtsSubtitleCoordinator(
             cancelAllPrefetches()
             clearTriggeredKeys()
             pitchAnalyzer.reset()
-            publishRuntimeStatus(null)
+            publishRuntimeStatus(
+                if (rawSettings.enabled && suppressedByVietnameseAudio) {
+                    "Tự động tắt • Phim đã có âm thanh tiếng Việt"
+                } else {
+                    null
+                }
+            )
         } else {
             val sig = synthesisSignatureFor(settings)
             val prevSig = lastSynthesisSignature
@@ -291,7 +313,7 @@ class TtsSubtitleCoordinator(
                 publishRuntimeStatus("Đang nạp giọng offline • ${candidateVoice.displayName}...")
             }
             val loaded = piperEngine.warmUp(candidateVoice.id)
-            if (released.get() || !preferences.current.enabled) return@launch
+            if (released.get() || !effectiveSettings().enabled) return@launch
             if (!loaded) {
                 val err = piperEngine.lastErrorMessage()
                 publishRuntimeStatus(err ?: "Không nạp được giọng Piper ${candidateVoice.displayName}")
@@ -352,7 +374,7 @@ class TtsSubtitleCoordinator(
             streamingTimelineDirty = true
             streamingTimelineBuffer.size == 1 || lookaheadJob?.isActive != true
         }
-        if (preferences.current.enabled) {
+        if (effectiveSettings().enabled) {
             if (shouldStartLookahead) {
                 refreshStreamingTimelineSnapshot()
                 ensureLookaheadRunningIfNeeded()
@@ -446,7 +468,7 @@ class TtsSubtitleCoordinator(
      * instead of dropping sentences mid-synthesis.
      */
     fun onLiveCueText(rawText: String, positionMs: Long, force: Boolean = false) {
-        val settings = preferences.current
+        val settings = effectiveSettings()
         if (!settings.enabled) return
         if (!isPlayerPlaying && !force) return
         if (timelineCues.isNotEmpty() && !force) return
@@ -518,7 +540,7 @@ class TtsSubtitleCoordinator(
                         if (livePendingQueue.isEmpty()) null else livePendingQueue.removeFirst()
                     } ?: break
 
-                    val currentSettings = preferences.current
+                    val currentSettings = effectiveSettings()
                     if (!currentSettings.enabled) {
                         nextItem.googlePrefetchDeferred?.cancel()
                         continue
@@ -559,13 +581,13 @@ class TtsSubtitleCoordinator(
                             nativeSpeedBoost = nativeBoost,
                             shouldAbort = {
                                 released.get() ||
-                                    !preferences.current.enabled ||
+                                    !effectiveSettings().enabled ||
                                     (!isPlayerPlaying && !nextItem.force)
                             }
                         )
                     } ?: continue
 
-                    val latestSettings = preferences.current
+                    val latestSettings = effectiveSettings()
                     if (latestSettings.enabled && (isPlayerPlaying || nextItem.force)) {
                         playerQueue.enqueue(
                             TtsPlaybackItem(
@@ -622,7 +644,7 @@ class TtsSubtitleCoordinator(
     }
 
     private fun ensureLookaheadRunningIfNeeded() {
-        val settings = preferences.current
+        val settings = effectiveSettings()
         val cues = refreshStreamingTimelineSnapshot()
         if (released.get() || !settings.enabled || cues.isEmpty()) {
             stopLookahead()
@@ -631,11 +653,11 @@ class TtsSubtitleCoordinator(
         synchronized(lookaheadLock) {
             if (released.get() || lookaheadJob?.isActive == true) return
             lookaheadJob = scope.launch {
-                while (isActive && !released.get() && preferences.current.enabled) {
+                while (isActive && !released.get() && effectiveSettings().enabled) {
                     val currentCues = refreshStreamingTimelineSnapshot()
                     if (currentCues.isEmpty()) break
                     val posMs = (positionProviderMs() + subtitleOffsetMsProvider()).coerceAtLeast(0L)
-                    processTimelineTick(posMs, preferences.current, triggerPlayback = isPlayerPlaying)
+                    processTimelineTick(posMs, effectiveSettings(), triggerPlayback = isPlayerPlaying)
                     withTimeoutOrNull(LOOKAHEAD_TICK_MS) {
                         refillSignal.receive()
                     }
@@ -816,7 +838,7 @@ class TtsSubtitleCoordinator(
             prefetchedClips.remove(key)
             requestRollingRefill()
 
-            val latestSettings = preferences.current
+            val latestSettings = effectiveSettings()
             if (latestSettings.enabled && isPlayerPlaying) {
                 val nowPos = (positionProviderMs() + subtitleOffsetMsProvider()).coerceAtLeast(0L)
                 val queueDepth = playerQueue.queueDepth()
@@ -860,7 +882,7 @@ class TtsSubtitleCoordinator(
                 val shouldAbortPrefetch = {
                     val nowPos = (positionProviderMs() + subtitleOffsetMsProvider()).coerceAtLeast(0L)
                     released.get() ||
-                        !preferences.current.enabled ||
+                        !effectiveSettings().enabled ||
                         nowPos > cue.endTimeMs + PLAY_LATE_TOLERANCE_MS
                 }
                 if (shouldAbortPrefetch()) return@async null
@@ -1126,7 +1148,7 @@ class TtsSubtitleCoordinator(
 
     private fun scheduleDuckTransition() {
         if (released.get()) return
-        val settings = preferences.current
+        val settings = effectiveSettings()
         val targetDuck = if (settings.enabled && !settings.preserveTvPassthrough && isSpeaking) {
             (settings.movieVolumePercent / 100.0f).coerceIn(0.0f, 1.0f)
         } else {

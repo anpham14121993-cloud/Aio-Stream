@@ -528,7 +528,7 @@ internal fun PlayerRuntimeController.startProgressUpdates() {
                     }
                 }
                 reportServerPlayback()
-                delay(if (ttsPreferences.current.enabled) 120L else 500L)
+                delay(if (isTtsEffectivelyActive()) 120L else 500L)
                 continue
             }
 
@@ -663,7 +663,7 @@ internal fun PlayerRuntimeController.startProgressUpdates() {
                 }
             }
             reportServerPlayback()
-            delay(if (ttsPreferences.current.enabled) 120L else 500L)
+            delay(if (isTtsEffectivelyActive()) 120L else 500L)
         }
     }
 }
@@ -2884,7 +2884,7 @@ fun PlayerRuntimeController.onEvent(
             }
             ttsPreferences.setEnabled(event.enabled)
             ttsCoordinator.onPlaybackStateChanged(playingNow)
-            if (event.enabled) {
+            if (event.enabled && !_uiState.value.ttsSuppressedByVietnameseAudio) {
                 val activeCueText = subtitleCueTracker.state.value.text
                 if (activeCueText.isNotBlank()) {
                     ttsCoordinator.onLiveCueText(activeCueText, posMs, force = true)

@@ -92,6 +92,7 @@ private enum class VoicePickerTarget {
 internal fun TtsPlayerOverlay(
     visible: Boolean,
     ttsSettings: TtsSettingsState,
+    ttsSuppressedByVietnameseAudio: Boolean = false,
     onEvent: (PlayerEvent) -> Unit,
     onDismiss: () -> Unit,
     onBackgroundDismiss: () -> Unit = onDismiss,
@@ -145,6 +146,7 @@ internal fun TtsPlayerOverlay(
             Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
             TtsSettingsPanel(
                 ttsSettings = ttsSettings,
+                ttsSuppressedByVietnameseAudio = ttsSuppressedByVietnameseAudio,
                 onEvent = onEvent,
                 initialFocusRequester = if (tvFocusMode) panelFocusRequester else null
             )
@@ -158,6 +160,7 @@ internal fun TtsPlayerOverlay(
 @Composable
 internal fun TtsSettingsPanel(
     ttsSettings: TtsSettingsState,
+    ttsSuppressedByVietnameseAudio: Boolean = false,
     onEvent: (PlayerEvent) -> Unit,
     initialFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier
@@ -367,13 +370,14 @@ internal fun TtsSettingsPanel(
     ) {
         item(key = "tts_toggle_enable") {
             PlayerPanelRow(
-                title = "Bật thuyết minh phụ đề",
+                title = "Thuyết minh phụ đề",
                 subtitle = when {
-                    !ttsSettings.enabled -> "Đang tắt"
+                    !ttsSettings.enabled -> "Tắt • Không bao giờ đọc thuyết minh"
+                    ttsSuppressedByVietnameseAudio -> "Tự động tắt • Phim đã có âm thanh tiếng Việt"
                     !runtimeStatus.isNullOrBlank() -> runtimeStatus
-                    else -> "Đang bật • Chờ phụ đề..."
+                    else -> "Tự động • Tự đọc khi phim không có âm thanh tiếng Việt"
                 },
-                titleEnd = if (ttsSettings.enabled) "Bật" else "Tắt",
+                titleEnd = if (ttsSettings.enabled) "Tự động" else "Tắt",
                 selected = ttsSettings.enabled,
                 onClick = { onEvent(PlayerEvent.OnSetTtsEnabled(!ttsSettings.enabled)) },
                 focusRequester = enableRowFocusRequester
