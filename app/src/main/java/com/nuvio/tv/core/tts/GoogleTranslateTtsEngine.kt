@@ -3,6 +3,9 @@ package com.nuvio.tv.core.tts
 import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -82,10 +85,19 @@ class GoogleTranslateTtsEngine(private val context: Context) {
             if (chunks.isEmpty()) return@withLock null
 
             val mergedAudio = ByteArrayOutputStream(chunks.size * 8192)
-            for (chunk in chunks) {
-                currentCoroutineContext().ensureActive()
-                val bytes = fetchChunkWithRetry(chunk) ?: return@withLock null
+            if (chunks.size == 1) {
+                val bytes = fetchChunkWithRetry(chunks[0]) ?: return@withLock null
                 mergedAudio.write(bytes)
+            } else {
+                val fetchedChunks = coroutineScope {
+                    chunks.map { chunk ->
+                        async { fetchChunkWithRetry(chunk) }
+                    }.awaitAll()
+                }
+                for (bytes in fetchedChunks) {
+                    if (bytes == null) return@withLock null
+                    mergedAudio.write(bytes)
+                }
             }
 
             val payload = mergedAudio.toByteArray()
@@ -95,7 +107,6 @@ class GoogleTranslateTtsEngine(private val context: Context) {
             try {
                 FileOutputStream(tmpFile).use { fos ->
                     fos.write(payload)
-                    fos.fd.sync()
                 }
                 if (outFile.exists()) outFile.delete()
                 if (!tmpFile.renameTo(outFile)) {
@@ -234,7 +245,7 @@ class GoogleTranslateTtsEngine(private val context: Context) {
     }
 
     internal fun splitIntoChunks(text: String, maxChars: Int): List<String> {
-        val words = text.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+        val words = text.split(WHITESPACE_REGEX).filter { it.isNotEmpty() }
         if (words.isEmpty()) return emptyList()
 
         val chunks = ArrayList<String>()
@@ -272,10 +283,20 @@ class GoogleTranslateTtsEngine(private val context: Context) {
 
     private fun sha256Short(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())
-        return digest.take(12).joinToString("") { "%02x".format(it) }
+        val hex = CharArray(24)
+        for (i in 0 until 12) {
+            val v = digest[i].toInt() and 0xFF
+            hex[i * 2] = HEX_CHARS[v ushr 4]
+            hex[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return String(hex)
     }
 
     companion object {
+        private val WHITESPACE_REGEX = Regex("""\s+""")
+        private val HEX_CHARS = charArrayOf(
+            '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'
+        )
         private const val MAX_CHUNK_CHARS = 190
         private const val MAX_TRANSIENT_RETRIES = 1
         private const val RETRY_DELAY_MS = 250L

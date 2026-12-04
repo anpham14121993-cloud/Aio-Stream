@@ -3,9 +3,13 @@ package com.nuvio.tv.core.tts
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.PlaybackParams
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Handler
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -31,6 +35,14 @@ internal data class WavPcmHeader(
  */
 internal object TtsWavPcmHelper {
     private const val TARGET_FALLBACK_RATE = 48_000
+    private const val MAX_DECODED_COMPRESSED_PCM_BYTES = 4 * 1024 * 1024
+    private const val MAX_CODEC_DEQUEUE_LOOPS = 8_000
+
+    private fun readLeShort(bytes: ByteArray, offset: Int): Int {
+        val lo = bytes[offset].toInt() and 0xFF
+        val hi = bytes[offset + 1].toInt()
+        return (hi shl 8) or lo
+    }
 
     fun parseWavHeader(bytes: ByteArray): WavPcmHeader? {
         if (bytes.size < 44) return null
@@ -96,40 +108,92 @@ internal object TtsWavPcmHelper {
     fun resamplePcm16To48kStereo(
         wavBytes: ByteArray,
         header: WavPcmHeader
+    ): ByteArray = resampleRawPcm16To48kStereo(
+        pcmBytes = wavBytes,
+        dataOffset = header.dataOffset,
+        dataLength = header.dataLength,
+        sampleRate = header.sampleRate,
+        channelCount = header.channelCount
+    )
+
+    internal fun resampleRawPcm16To48kStereo(
+        pcmBytes: ByteArray,
+        dataOffset: Int,
+        dataLength: Int,
+        sampleRate: Int,
+        channelCount: Int
     ): ByteArray {
-        val srcFrameSize = header.channelCount * 2
-        val srcFrames = header.dataLength / srcFrameSize
+        val srcFrameSize = channelCount * 2
+        if (srcFrameSize <= 0 || sampleRate <= 0) return ByteArray(0)
+        val srcFrames = dataLength / srcFrameSize
         if (srcFrames <= 0) return ByteArray(0)
 
-        val dstFrames = ((srcFrames.toLong() * TARGET_FALLBACK_RATE) / header.sampleRate.toLong())
+        if (sampleRate == TARGET_FALLBACK_RATE) {
+            if (channelCount == 2) {
+                return pcmBytes.copyOfRange(dataOffset, dataOffset + srcFrames * 4)
+            }
+            if (channelCount == 1) {
+                val out = ByteArray(srcFrames * 4)
+                var inOff = dataOffset
+                var outOff = 0
+                for (i in 0 until srcFrames) {
+                    val lo = pcmBytes[inOff++]
+                    val hi = pcmBytes[inOff++]
+                    out[outOff++] = lo
+                    out[outOff++] = hi
+                    out[outOff++] = lo
+                    out[outOff++] = hi
+                }
+                return out
+            }
+        }
+
+        val dstFrames = ((srcFrames.toLong() * TARGET_FALLBACK_RATE) / sampleRate.toLong())
             .toInt()
             .coerceAtLeast(1)
         val out = ByteArray(dstFrames * 4)
-        val inBb = ByteBuffer.wrap(wavBytes).order(ByteOrder.LITTLE_ENDIAN)
-        val outBb = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+        val stepFp = ((sampleRate.toLong() shl 32) + (TARGET_FALLBACK_RATE / 2L)) / TARGET_FALLBACK_RATE.toLong()
+        var posFp = 0L
+        val lastSrcIdx = srcFrames - 1
+        var outOff = 0
 
-        for (i in 0 until dstFrames) {
-            val srcPos = (i.toDouble() * header.sampleRate.toDouble()) / TARGET_FALLBACK_RATE.toDouble()
-            val idx0 = srcPos.toInt().coerceIn(0, srcFrames - 1)
-            val idx1 = min(idx0 + 1, srcFrames - 1)
-            val frac = (srcPos - idx0).toFloat()
-
-            val off0 = header.dataOffset + idx0 * srcFrameSize
-            val off1 = header.dataOffset + idx1 * srcFrameSize
-            val l0 = inBb.getShort(off0).toFloat()
-            val l1 = inBb.getShort(off1).toFloat()
-            val left = (l0 + (l1 - l0) * frac).roundToInt().coerceIn(-32768, 32767).toShort()
-
-            val right = if (header.channelCount == 2) {
-                val r0 = inBb.getShort(off0 + 2).toFloat()
-                val r1 = inBb.getShort(off1 + 2).toFloat()
-                (r0 + (r1 - r0) * frac).roundToInt().coerceIn(-32768, 32767).toShort()
-            } else {
-                left
+        if (channelCount == 1) {
+            for (i in 0 until dstFrames) {
+                val idx0 = (posFp ushr 32).toInt().coerceAtMost(lastSrcIdx)
+                val idx1 = if (idx0 < lastSrcIdx) idx0 + 1 else lastSrcIdx
+                val frac15 = ((posFp ushr 17) and 0x7FFFL).toInt()
+                val off0 = dataOffset + (idx0 shl 1)
+                val off1 = dataOffset + (idx1 shl 1)
+                val s0 = readLeShort(pcmBytes, off0)
+                val s1 = readLeShort(pcmBytes, off1)
+                val sample = (s0 + (((s1 - s0) * frac15) shr 15)).coerceIn(-32768, 32767)
+                val lo = (sample and 0xFF).toByte()
+                val hi = ((sample ushr 8) and 0xFF).toByte()
+                out[outOff++] = lo
+                out[outOff++] = hi
+                out[outOff++] = lo
+                out[outOff++] = hi
+                posFp += stepFp
             }
-
-            outBb.putShort(left)
-            outBb.putShort(right)
+        } else {
+            for (i in 0 until dstFrames) {
+                val idx0 = (posFp ushr 32).toInt().coerceAtMost(lastSrcIdx)
+                val idx1 = if (idx0 < lastSrcIdx) idx0 + 1 else lastSrcIdx
+                val frac15 = ((posFp ushr 17) and 0x7FFFL).toInt()
+                val off0 = dataOffset + idx0 * srcFrameSize
+                val off1 = dataOffset + idx1 * srcFrameSize
+                val l0 = readLeShort(pcmBytes, off0)
+                val l1 = readLeShort(pcmBytes, off1)
+                val r0 = readLeShort(pcmBytes, off0 + 2)
+                val r1 = readLeShort(pcmBytes, off1 + 2)
+                val left = (l0 + (((l1 - l0) * frac15) shr 15)).coerceIn(-32768, 32767)
+                val right = (r0 + (((r1 - r0) * frac15) shr 15)).coerceIn(-32768, 32767)
+                out[outOff++] = (left and 0xFF).toByte()
+                out[outOff++] = ((left ushr 8) and 0xFF).toByte()
+                out[outOff++] = (right and 0xFF).toByte()
+                out[outOff++] = ((right ushr 8) and 0xFF).toByte()
+                posFp += stepFp
+            }
         }
         return out
     }
@@ -161,47 +225,219 @@ internal object TtsWavPcmHelper {
         speedRatio: Float = 1.0f
     ): ByteArray? {
         val header = parseWavHeader(wavBytes) ?: return null
-        val srcFrames = header.dataLength / (header.channelCount * 2)
+        return decodeRawPcm16To48kStereo(
+            pcmBytes = wavBytes,
+            dataOffset = header.dataOffset,
+            dataLength = header.dataLength,
+            sampleRate = header.sampleRate,
+            channelCount = header.channelCount,
+            speedRatio = speedRatio
+        )
+    }
+
+    internal fun decodeRawPcm16To48kStereo(
+        pcmBytes: ByteArray,
+        dataOffset: Int,
+        dataLength: Int,
+        sampleRate: Int,
+        channelCount: Int,
+        speedRatio: Float = 1.0f
+    ): ByteArray? {
+        if (channelCount != 1 && channelCount != 2) return null
+        if (sampleRate !in 8000..192_000) return null
+        val srcFrames = dataLength / (channelCount * 2)
         if (srcFrames <= 0) return null
 
         if (abs(speedRatio - 1.0f) <= 0.03f) {
-            return resamplePcm16To48kStereo(wavBytes, header)
+            return resampleRawPcm16To48kStereo(
+                pcmBytes = pcmBytes,
+                dataOffset = dataOffset,
+                dataLength = dataLength,
+                sampleRate = sampleRate,
+                channelCount = channelCount
+            )
         }
 
-        val inBb = ByteBuffer.wrap(wavBytes).order(ByteOrder.LITTLE_ENDIAN)
         val monoFloat = FloatArray(srcFrames)
-        if (header.channelCount == 1) {
+        if (channelCount == 1) {
+            var off = dataOffset
             for (i in 0 until srcFrames) {
-                monoFloat[i] = inBb.getShort(header.dataOffset + i * 2) / 32768.0f
+                monoFloat[i] = readLeShort(pcmBytes, off) * (1.0f / 32768.0f)
+                off += 2
             }
         } else {
+            var off = dataOffset
             for (i in 0 until srcFrames) {
-                val off = header.dataOffset + i * 4
-                val l = inBb.getShort(off).toFloat()
-                val r = inBb.getShort(off + 2).toFloat()
-                monoFloat[i] = ((l + r) * 0.5f) / 32768.0f
+                val l = readLeShort(pcmBytes, off).toFloat()
+                val r = readLeShort(pcmBytes, off + 2).toFloat()
+                monoFloat[i] = (l + r) * (0.5f / 32768.0f)
+                off += 4
             }
         }
 
-        val stretched = WsolaTimeStretcher.timeStretch(monoFloat, header.sampleRate, speedRatio)
+        val stretched = WsolaTimeStretcher.timeStretch(monoFloat, sampleRate, speedRatio)
         if (stretched.isEmpty()) return ByteArray(0)
 
-        val dstFrames = ((stretched.size.toLong() * TARGET_FALLBACK_RATE) / header.sampleRate.toLong())
+        val dstFrames = ((stretched.size.toLong() * TARGET_FALLBACK_RATE) / sampleRate.toLong())
             .toInt()
             .coerceAtLeast(1)
         val out = ByteArray(dstFrames * 4)
-        val outBb = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+        val stepFp = ((sampleRate.toLong() shl 32) + (TARGET_FALLBACK_RATE / 2L)) / TARGET_FALLBACK_RATE.toLong()
+        var posFp = 0L
+        val lastIdx = stretched.lastIndex
+        var outOff = 0
         for (i in 0 until dstFrames) {
-            val srcPos = (i.toDouble() * header.sampleRate.toDouble()) / TARGET_FALLBACK_RATE.toDouble()
-            val idx0 = srcPos.toInt().coerceIn(0, stretched.lastIndex)
-            val idx1 = min(idx0 + 1, stretched.lastIndex)
-            val frac = (srcPos - idx0).toFloat()
+            val idx0 = (posFp ushr 32).toInt().coerceAtMost(lastIdx)
+            val idx1 = if (idx0 < lastIdx) idx0 + 1 else lastIdx
+            val frac = ((posFp ushr 16) and 0xFFFFL).toFloat() * (1.0f / 65536.0f)
             val sampleFloat = stretched[idx0] + (stretched[idx1] - stretched[idx0]) * frac
-            val pcm16 = (sampleFloat * 32767.0f).roundToInt().coerceIn(-32768, 32767).toShort()
-            outBb.putShort(pcm16)
-            outBb.putShort(pcm16)
+            val pcm16 = (sampleFloat * 32767.0f).toInt().coerceIn(-32768, 32767)
+            val lo = (pcm16 and 0xFF).toByte()
+            val hi = ((pcm16 ushr 8) and 0xFF).toByte()
+            out[outOff++] = lo
+            out[outOff++] = hi
+            out[outOff++] = lo
+            out[outOff++] = hi
+            posFp += stepFp
         }
         return out
+    }
+
+    /**
+     * Decodes a short compressed audio clip (e.g. Google Translate `.mp3`) via [MediaExtractor] +
+     * [MediaCodec] directly into 48 kHz stereo PCM16 so [PersistentTtsAudioStream] can play it
+     * without allocating/preparing a fresh `MediaPlayer` on every subtitle line.
+     */
+    internal fun decodeCompressedAudioTo48kStereoPcm16(
+        file: File,
+        speedRatio: Float = 1.0f
+    ): ByteArray? {
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        try {
+            extractor.setDataSource(file.absolutePath)
+            var audioTrackIdx = -1
+            var trackFormat: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("audio/")) {
+                    audioTrackIdx = i
+                    trackFormat = fmt
+                    break
+                }
+            }
+            if (audioTrackIdx < 0 || trackFormat == null) return null
+            val mime = trackFormat.getString(MediaFormat.KEY_MIME) ?: return null
+            extractor.selectTrack(audioTrackIdx)
+
+            var sampleRate = if (trackFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                trackFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            } else {
+                24_000
+            }
+            var channelCount = if (trackFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                trackFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            } else {
+                1
+            }
+
+            val decoder = MediaCodec.createDecoderByType(mime)
+            codec = decoder
+            decoder.configure(trackFormat, null, null, 0)
+            decoder.start()
+
+            val pcmOut = ByteArrayOutputStream(32 * 1024)
+            val bufferInfo = MediaCodec.BufferInfo()
+            var scratch = ByteArray(8 * 1024)
+            var inputDone = false
+            var outputDone = false
+            var loops = 0
+
+            while (!outputDone && loops < MAX_CODEC_DEQUEUE_LOOPS) {
+                loops++
+                if (!inputDone) {
+                    val inIdx = decoder.dequeueInputBuffer(5_000L)
+                    if (inIdx >= 0) {
+                        val inBuf = decoder.getInputBuffer(inIdx)
+                        if (inBuf != null) {
+                            val sampleSize = extractor.readSampleData(inBuf, 0)
+                            if (sampleSize < 0) {
+                                decoder.queueInputBuffer(
+                                    inIdx,
+                                    0,
+                                    0,
+                                    0L,
+                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                                )
+                                inputDone = true
+                            } else {
+                                val ptsUs = extractor.sampleTime.coerceAtLeast(0L)
+                                decoder.queueInputBuffer(inIdx, 0, sampleSize, ptsUs, 0)
+                                extractor.advance()
+                            }
+                        }
+                    }
+                }
+
+                val outIdx = decoder.dequeueOutputBuffer(bufferInfo, 5_000L)
+                when {
+                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        val outFmt = decoder.outputFormat
+                        if (outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                            val enc = outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                            if (enc != AudioFormat.ENCODING_PCM_16BIT) return null
+                        }
+                        if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            sampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        }
+                        if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                            channelCount = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        }
+                    }
+                    outIdx >= 0 -> {
+                        val size = bufferInfo.size
+                        if (size > 0) {
+                            val outBuf = decoder.getOutputBuffer(outIdx)
+                            if (outBuf != null) {
+                                if (scratch.size < size) {
+                                    scratch = ByteArray(size)
+                                }
+                                outBuf.position(bufferInfo.offset)
+                                outBuf.limit(bufferInfo.offset + size)
+                                outBuf.get(scratch, 0, size)
+                                if (pcmOut.size() + size > MAX_DECODED_COMPRESSED_PCM_BYTES) {
+                                    decoder.releaseOutputBuffer(outIdx, false)
+                                    return null
+                                }
+                                pcmOut.write(scratch, 0, size)
+                            }
+                        }
+                        decoder.releaseOutputBuffer(outIdx, false)
+                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                            outputDone = true
+                        }
+                    }
+                }
+            }
+
+            if (!outputDone || pcmOut.size() <= 0) return null
+            val rawPcm = pcmOut.toByteArray()
+            return decodeRawPcm16To48kStereo(
+                pcmBytes = rawPcm,
+                dataOffset = 0,
+                dataLength = rawPcm.size,
+                sampleRate = sampleRate,
+                channelCount = channelCount,
+                speedRatio = speedRatio
+            )
+        } catch (_: Throwable) {
+            return null
+        } finally {
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
+            runCatching { extractor.release() }
+        }
     }
 }
 
@@ -530,15 +766,19 @@ internal class PersistentTtsAudioStream(
         start()
     }
 
-    fun submitWav(
+    fun submitAudioFile(
         file: File,
         speedRatio: Float,
         onCompleted: () -> Unit,
         onError: (String) -> Unit
     ): Boolean {
         if (released || !file.exists() || file.length() < 44L) return false
-        val wavBytes = runCatching { file.readBytes() }.getOrNull() ?: return false
-        val pcm48k = TtsWavPcmHelper.decodeWavTo48kStereoPcm16(wavBytes, speedRatio) ?: return false
+        val pcm48k = if (file.name.endsWith(".wav", ignoreCase = true)) {
+            val wavBytes = runCatching { file.readBytes() }.getOrNull() ?: return false
+            TtsWavPcmHelper.decodeWavTo48kStereoPcm16(wavBytes, speedRatio)
+        } else {
+            TtsWavPcmHelper.decodeCompressedAudioTo48kStereoPcm16(file, speedRatio)
+        } ?: return false
         if (pcm48k.isEmpty()) return false
 
         // Pre-verify AudioTrack can initialize on this device before committing away from MediaPlayer fallback.
@@ -556,6 +796,13 @@ internal class PersistentTtsAudioStream(
         }
         return true
     }
+
+    fun submitWav(
+        file: File,
+        speedRatio: Float,
+        onCompleted: () -> Unit,
+        onError: (String) -> Unit
+    ): Boolean = submitAudioFile(file, speedRatio, onCompleted, onError)
 
     fun updateVolumePercent(percent: Int) {
         volumePercent = percent.coerceIn(0, 150)

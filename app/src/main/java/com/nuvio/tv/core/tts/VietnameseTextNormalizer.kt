@@ -40,9 +40,7 @@ object VietnameseTextNormalizer {
         "không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"
     )
 
-    private val UNIT_REPLACEMENTS: List<Pair<Regex, String>> = listOf(
-        Regex("""\bTP\.?\s*HCM\b""", RegexOption.IGNORE_CASE) to "thành phố Hồ Chí Minh",
-        Regex("""\bTp\.\s*""", RegexOption.IGNORE_CASE) to "thành phố ",
+    private val DIGIT_UNIT_REPLACEMENTS: List<Pair<Regex, String>> = listOf(
         Regex("""(\d+)\s*km/h\b""", RegexOption.IGNORE_CASE) to "$1 ki lô mét trên giờ",
         Regex("""(\d+)\s*m/s\b""", RegexOption.IGNORE_CASE) to "$1 mét trên giây",
         Regex("""(\d+)\s*°C\b""", RegexOption.IGNORE_CASE) to "$1 độ xê",
@@ -55,7 +53,12 @@ object VietnameseTextNormalizer {
         Regex("""(\d+)\s*MB\b""", RegexOption.IGNORE_CASE) to "$1 mê ga bai",
         Regex("""(\d+)\s*KB\b""", RegexOption.IGNORE_CASE) to "$1 ki lô bai",
         Regex("""(\d+)\s*kHz\b""", RegexOption.IGNORE_CASE) to "$1 ki lô héc",
-        Regex("""(\d+)\s*Hz\b""", RegexOption.IGNORE_CASE) to "$1 héc",
+        Regex("""(\d+)\s*Hz\b""", RegexOption.IGNORE_CASE) to "$1 héc"
+    )
+
+    private val TEXT_UNIT_REPLACEMENTS: List<Pair<Regex, String>> = listOf(
+        Regex("""\bTP\.?\s*HCM\b""", RegexOption.IGNORE_CASE) to "thành phố Hồ Chí Minh",
+        Regex("""\bTp\.\s*""", RegexOption.IGNORE_CASE) to "thành phố ",
         Regex("""\bDr\.\s*""", RegexOption.IGNORE_CASE) to "Bác sĩ ",
         Regex("""\bMr\.\s*""", RegexOption.IGNORE_CASE) to "Ông ",
         Regex("""\bMrs\.\s*""", RegexOption.IGNORE_CASE) to "Bà ",
@@ -111,12 +114,24 @@ object VietnameseTextNormalizer {
     }
 
     fun cleanSubtitleFormatting(rawText: String): String {
-        var text = Normalizer.normalize(rawText, Normalizer.Form.NFC)
-        text = ASS_OVERRIDE_REGEX.replace(text, " ")
-        text = HTML_TAG_REGEX.replace(text, " ")
-        text = STAGE_NOTES_REGEX.replace(text, " ")
+        var text = if (Normalizer.isNormalized(rawText, Normalizer.Form.NFC)) {
+            rawText
+        } else {
+            Normalizer.normalize(rawText, Normalizer.Form.NFC)
+        }
+        if ('{' in text) {
+            text = ASS_OVERRIDE_REGEX.replace(text, " ")
+        }
+        if ('<' in text) {
+            text = HTML_TAG_REGEX.replace(text, " ")
+        }
+        if (text.any { it == '[' || it == '(' || it == '{' || it == '【' || it == '（' }) {
+            text = STAGE_NOTES_REGEX.replace(text, " ")
+        }
         text = MUSIC_SYMBOLS_REGEX.replace(text, " ")
-        text = SPEAKER_DASH_PREFIX_REGEX.replace(text, ", ")
+        if (text.any { it == '-' || it == '–' || it == '—' }) {
+            text = SPEAKER_DASH_PREFIX_REGEX.replace(text, ", ")
+        }
         text = text.replace('\n', ' ').replace('\r', ' ')
         text = text.replace("…", "...").replace('“', '"').replace('”', '"')
         text = MULTI_WHITESPACE_REGEX.replace(text, " ").trim().trimStart(',', ' ')
@@ -127,77 +142,91 @@ object VietnameseTextNormalizer {
 
     fun normalizeForSpeech(text: String): String {
         if (text.isBlank()) return ""
-        var out = Normalizer.normalize(text, Normalizer.Form.NFC)
+        var out = if (Normalizer.isNormalized(text, Normalizer.Form.NFC)) {
+            text
+        } else {
+            Normalizer.normalize(text, Normalizer.Form.NFC)
+        }
 
         // Normalize ellipsis before numeric rules
-        out = out.replace("...", " , ")
+        if ("..." in out) {
+            out = out.replace("...", " , ")
+        }
 
-        // Dates dd/mm/yyyy or dd-mm-yyyy
-        out = DATE_DMY_REGEX.replace(out) { m ->
-            val d = m.groupValues[1].toIntOrNull()
-            val mo = m.groupValues[2].toIntOrNull()
-            val y = m.groupValues[3].toIntOrNull()
-            if (d != null && mo != null && y != null && d in 1..31 && mo in 1..12) {
-                val fullYear = if (y < 100) 2000 + y else y
-                "ngày $d tháng $mo năm $fullYear"
-            } else {
-                m.value
+        val hasDigit = out.any { it in '0'..'9' }
+        if (hasDigit) {
+            // Dates dd/mm/yyyy or dd-mm-yyyy
+            out = DATE_DMY_REGEX.replace(out) { m ->
+                val d = m.groupValues[1].toIntOrNull()
+                val mo = m.groupValues[2].toIntOrNull()
+                val y = m.groupValues[3].toIntOrNull()
+                if (d != null && mo != null && y != null && d in 1..31 && mo in 1..12) {
+                    val fullYear = if (y < 100) 2000 + y else y
+                    "ngày $d tháng $mo năm $fullYear"
+                } else {
+                    m.value
+                }
+            }
+
+            // Dates dd/mm
+            out = DATE_DM_REGEX.replace(out) { m ->
+                val d = m.groupValues[1].toIntOrNull()
+                val mo = m.groupValues[2].toIntOrNull()
+                if (d != null && mo != null && d in 1..31 && mo in 1..12) {
+                    "ngày $d tháng $mo"
+                } else {
+                    m.value
+                }
+            }
+
+            // Times HH:MM(:SS) and XhYY
+            out = TIME_HMS_REGEX.replace(out) { m ->
+                val h = m.groupValues[1]
+                val min = m.groupValues[2].toIntOrNull() ?: 0
+                val sec = m.groupValues[3].toIntOrNull()
+                if (sec != null) "$h giờ $min phút $sec giây" else "$h giờ $min phút"
+            }
+            out = TIME_VH_REGEX.replace(out) { m ->
+                val h = m.groupValues[1]
+                val min = m.groupValues[2]
+                if (min.isNotEmpty()) "$h giờ $min" else "$h giờ"
+            }
+
+            // Currencies
+            out = CURRENCY_PREFIX_REGEX.replace(out) { m ->
+                val unit = when (m.groupValues[1]) {
+                    "$" -> "đô la"
+                    "€" -> "ơ rô"
+                    "£" -> "bảng Anh"
+                    "¥" -> "yên"
+                    else -> "đồng"
+                }
+                "${m.groupValues[2]} $unit"
+            }
+            out = CURRENCY_SUFFIX_REGEX.replace(out) { m ->
+                val unit = when (m.groupValues[2].lowercase()) {
+                    "usd" -> "đô la"
+                    "eur" -> "ơ rô"
+                    "k" -> "nghìn"
+                    "triệu" -> "triệu"
+                    "tỷ" -> "tỷ"
+                    else -> "đồng"
+                }
+                "${m.groupValues[1]} $unit"
+            }
+
+            // Percentages and decimals
+            out = PERCENT_REGEX.replace(out) { m -> "${m.groupValues[1]} phần trăm" }
+            out = DECIMAL_REGEX.replace(out) { m -> "${m.groupValues[1]} phẩy ${m.groupValues[2]}" }
+
+            // Digit-bearing units (km/h, °C, GB, ...)
+            for ((regex, replacement) in DIGIT_UNIT_REPLACEMENTS) {
+                out = regex.replace(out, replacement)
             }
         }
 
-        // Dates dd/mm
-        out = DATE_DM_REGEX.replace(out) { m ->
-            val d = m.groupValues[1].toIntOrNull()
-            val mo = m.groupValues[2].toIntOrNull()
-            if (d != null && mo != null && d in 1..31 && mo in 1..12) {
-                "ngày $d tháng $mo"
-            } else {
-                m.value
-            }
-        }
-
-        // Times HH:MM(:SS) and XhYY
-        out = TIME_HMS_REGEX.replace(out) { m ->
-            val h = m.groupValues[1]
-            val min = m.groupValues[2].toIntOrNull() ?: 0
-            val sec = m.groupValues[3].toIntOrNull()
-            if (sec != null) "$h giờ $min phút $sec giây" else "$h giờ $min phút"
-        }
-        out = TIME_VH_REGEX.replace(out) { m ->
-            val h = m.groupValues[1]
-            val min = m.groupValues[2]
-            if (min.isNotEmpty()) "$h giờ $min" else "$h giờ"
-        }
-
-        // Currencies
-        out = CURRENCY_PREFIX_REGEX.replace(out) { m ->
-            val unit = when (m.groupValues[1]) {
-                "$" -> "đô la"
-                "€" -> "ơ rô"
-                "£" -> "bảng Anh"
-                "¥" -> "yên"
-                else -> "đồng"
-            }
-            "${m.groupValues[2]} $unit"
-        }
-        out = CURRENCY_SUFFIX_REGEX.replace(out) { m ->
-            val unit = when (m.groupValues[2].lowercase()) {
-                "usd" -> "đô la"
-                "eur" -> "ơ rô"
-                "k" -> "nghìn"
-                "triệu" -> "triệu"
-                "tỷ" -> "tỷ"
-                else -> "đồng"
-            }
-            "${m.groupValues[1]} $unit"
-        }
-
-        // Percentages and decimals
-        out = PERCENT_REGEX.replace(out) { m -> "${m.groupValues[1]} phần trăm" }
-        out = DECIMAL_REGEX.replace(out) { m -> "${m.groupValues[1]} phẩy ${m.groupValues[2]}" }
-
-        // Units, titles, symbols, loanwords
-        for ((regex, replacement) in UNIT_REPLACEMENTS) {
+        // Titles, symbols, loanwords
+        for ((regex, replacement) in TEXT_UNIT_REPLACEMENTS) {
             out = regex.replace(out, replacement)
         }
         for ((regex, replacement) in LOANWORD_REPLACEMENTS) {
@@ -205,9 +234,11 @@ object VietnameseTextNormalizer {
         }
 
         // Numbers -> Vietnamese spoken words
-        out = NUMBER_REGEX.replace(out) { m ->
-            val value = m.groupValues[1].toLongOrNull()
-            if (value != null) numberToVietnameseWords(value) else m.value
+        if (hasDigit) {
+            out = NUMBER_REGEX.replace(out) { m ->
+                val value = m.groupValues[1].toLongOrNull()
+                if (value != null) numberToVietnameseWords(value) else m.value
+            }
         }
 
         // Normalize punctuation spacing

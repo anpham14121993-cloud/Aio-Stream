@@ -205,13 +205,14 @@ class TtsAudioPlayerQueue(
                 latenessMs = latenessMs
             )
 
-            // Prefer persistent 48 kHz stereo AudioTrack for PCM WAV (Piper / System TTS) to bypass
-            // Android TV OEM HAL track-reopen mutes and 22050 Hz mono NuPlayer quirks; fall back to
-            // MediaPlayer on non-PCM formats (.mp3 Google Translate) or if AudioTrack init fails.
-            if (next.audioFile.name.endsWith(".wav", ignoreCase = true)) {
+            // Prefer persistent 48 kHz stereo AudioTrack for BOTH PCM WAV (Piper) and MP3 (Google Online)
+            // to eliminate per-sentence MediaPlayer.prepare() IPC overhead and OEM TV HAL track-reopen mutes;
+            // fall back to MediaPlayer only if MediaCodec/AudioTrack init fails.
+            val lowerName = next.audioFile.name.lowercase()
+            if (lowerName.endsWith(".wav") || lowerName.endsWith(".mp3")) {
                 val wavToken = Any()
                 activeWavToken = wavToken
-                val accepted = persistentWavStream.submitWav(
+                val accepted = persistentWavStream.submitAudioFile(
                     file = next.audioFile,
                     speedRatio = effectiveSpeed,
                     onCompleted = {
@@ -227,7 +228,7 @@ class TtsAudioPlayerQueue(
                         postOnPlayerThread {
                             if (activeWavToken === wavToken) {
                                 activeWavToken = null
-                                runCatching { onPlaybackError("AudioTrack WAV: $err") }
+                                runCatching { onPlaybackError("AudioTrack PCM: $err") }
                                 playNextOnPlayerThread()
                             }
                         }

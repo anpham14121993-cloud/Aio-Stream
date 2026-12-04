@@ -27,6 +27,11 @@ data class PitchSpanMeasurement(
  */
 class VoicePitchAnalyzer {
     private val lock = Any()
+    private val ingestLock = Any()
+
+    // Reusable hot-path buffers for ExoPlayer audio thread to avoid per-callback GC churn
+    private var ingestMonoBuf = FloatArray(4096)
+    private var ingestResampleBuf = FloatArray(2048)
 
     // 3.0 seconds circular buffer at 16 kHz
     private val ringSize = 48_000
@@ -87,71 +92,81 @@ class VoicePitchAnalyzer {
         if (frameCount <= 0) return
 
         val work = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
-        val mono = FloatArray(frameCount)
+        synchronized(ingestLock) {
+            if (ingestMonoBuf.size < frameCount) {
+                ingestMonoBuf = FloatArray(frameCount)
+            }
+            val mono = ingestMonoBuf
 
-        if (encoding == C.ENCODING_PCM_16BIT) {
-            when (channels) {
-                1 -> {
-                    for (i in 0 until frameCount) {
-                        val s = work.short / 32768.0f
-                        mono[i] = (s * INPUT_PREGAIN).coerceIn(-1f, 1f)
+            if (encoding == C.ENCODING_PCM_16BIT) {
+                when (channels) {
+                    1 -> {
+                        for (i in 0 until frameCount) {
+                            val s = work.short / 32768.0f
+                            mono[i] = (s * INPUT_PREGAIN).coerceIn(-1f, 1f)
+                        }
+                    }
+                    2 -> {
+                        for (i in 0 until frameCount) {
+                            val l = work.short / 32768.0f
+                            val r = work.short / 32768.0f
+                            mono[i] = midSideSpeechExtract(l, r)
+                        }
+                    }
+                    else -> {
+                        for (i in 0 until frameCount) {
+                            val l = work.short / 32768.0f
+                            val r = work.short / 32768.0f
+                            val c = work.short / 32768.0f
+                            for (ch in 3 until channels) work.short
+                            val mix = if (abs(c) > 1e-4f) 0.35f * (l + r) + 0.65f * c else midSideSpeechExtract(l, r)
+                            mono[i] = (mix * INPUT_PREGAIN).coerceIn(-1f, 1f)
+                        }
                     }
                 }
-                2 -> {
-                    for (i in 0 until frameCount) {
-                        val l = work.short / 32768.0f
-                        val r = work.short / 32768.0f
-                        mono[i] = midSideSpeechExtract(l, r)
+            } else {
+                when (channels) {
+                    1 -> {
+                        for (i in 0 until frameCount) {
+                            mono[i] = (work.float * INPUT_PREGAIN).coerceIn(-1f, 1f)
+                        }
                     }
-                }
-                else -> {
-                    for (i in 0 until frameCount) {
-                        val l = work.short / 32768.0f
-                        val r = work.short / 32768.0f
-                        val c = work.short / 32768.0f
-                        for (ch in 3 until channels) work.short
-                        val mix = if (abs(c) > 1e-4f) 0.35f * (l + r) + 0.65f * c else midSideSpeechExtract(l, r)
-                        mono[i] = (mix * INPUT_PREGAIN).coerceIn(-1f, 1f)
+                    2 -> {
+                        for (i in 0 until frameCount) {
+                            val l = work.float
+                            val r = work.float
+                            mono[i] = midSideSpeechExtract(l, r)
+                        }
+                    }
+                    else -> {
+                        for (i in 0 until frameCount) {
+                            val l = work.float
+                            val r = work.float
+                            val c = work.float
+                            for (ch in 3 until channels) work.float
+                            val mix = if (abs(c) > 1e-4f) 0.35f * (l + r) + 0.65f * c else midSideSpeechExtract(l, r)
+                            mono[i] = (mix * INPUT_PREGAIN).coerceIn(-1f, 1f)
+                        }
                     }
                 }
             }
-        } else {
-            when (channels) {
-                1 -> {
-                    for (i in 0 until frameCount) {
-                        mono[i] = (work.float * INPUT_PREGAIN).coerceIn(-1f, 1f)
-                    }
-                }
-                2 -> {
-                    for (i in 0 until frameCount) {
-                        val l = work.float
-                        val r = work.float
-                        mono[i] = midSideSpeechExtract(l, r)
-                    }
-                }
-                else -> {
-                    for (i in 0 until frameCount) {
-                        val l = work.float
-                        val r = work.float
-                        val c = work.float
-                        for (ch in 3 until channels) work.float
-                        val mix = if (abs(c) > 1e-4f) 0.35f * (l + r) + 0.65f * c else midSideSpeechExtract(l, r)
-                        mono[i] = (mix * INPUT_PREGAIN).coerceIn(-1f, 1f)
-                    }
-                }
-            }
-        }
 
-        val resampled = downsampleTo16k(mono, sampleRate)
-        if (resampled.isEmpty()) return
+            val resampledLen = downsampleTo16kIntoScratch(mono, frameCount, sampleRate)
+            if (resampledLen <= 0) return
 
-        val chunkDurationMs = (frameCount * 1000L) / sampleRate
-        synchronized(lock) {
-            latestMediaPosMs = mediaPositionMs + chunkDurationMs
-            for (sample in resampled) {
-                ringSamples[ringWritePos] = sample
-                ringWritePos = (ringWritePos + 1) % ringSize
-                totalWritten16k++
+            val srcBuf = if (sampleRate == TARGET_SAMPLE_RATE) mono else ingestResampleBuf
+            val chunkDurationMs = (frameCount * 1000L) / sampleRate
+            synchronized(lock) {
+                latestMediaPosMs = mediaPositionMs + chunkDurationMs
+                var i = 0
+                while (i < resampledLen) {
+                    val space = min(resampledLen - i, ringSize - ringWritePos)
+                    System.arraycopy(srcBuf, i, ringSamples, ringWritePos, space)
+                    ringWritePos += space
+                    if (ringWritePos >= ringSize) ringWritePos = 0
+                    totalWritten16k += space
+                    i += space
+                }
             }
         }
     }
@@ -253,57 +268,47 @@ class VoicePitchAnalyzer {
         return (attenuated * INPUT_PREGAIN).coerceIn(-1f, 1f)
     }
 
-    private fun downsampleTo16k(input: FloatArray, srcRate: Int): FloatArray {
-        if (srcRate == TARGET_SAMPLE_RATE) return input
+    private fun downsampleTo16kIntoScratch(input: FloatArray, inputLen: Int, srcRate: Int): Int {
+        if (srcRate == TARGET_SAMPLE_RATE) return inputLen
         if (srcRate == 32_000) {
-            val outLen = input.size / 2
-            val out = FloatArray(outLen)
+            val outLen = inputLen / 2
+            if (outLen <= 0) return 0
+            if (ingestResampleBuf.size < outLen) ingestResampleBuf = FloatArray(outLen)
+            val out = ingestResampleBuf
             for (i in 0 until outLen) {
-                val idx = i * 2
+                val idx = i shl 1
                 out[i] = 0.5f * (input[idx] + input[idx + 1])
             }
-            return out
+            return outLen
         }
         if (srcRate == 48_000) {
-            val outLen = input.size / 3
-            val out = FloatArray(outLen)
+            val outLen = inputLen / 3
+            if (outLen <= 0) return 0
+            if (ingestResampleBuf.size < outLen) ingestResampleBuf = FloatArray(outLen)
+            val out = ingestResampleBuf
             for (i in 0 until outLen) {
                 val idx = i * 3
                 out[i] = 0.25f * input[idx] + 0.5f * input[idx + 1] + 0.25f * input[idx + 2]
             }
-            return out
+            return outLen
         }
-        // General 8-tap Hann-windowed sinc resampler (`Lxl2.b` parity)
-        val ratio = srcRate.toDouble() / TARGET_SAMPLE_RATE.toDouble()
-        val outLen = (input.size / ratio).toInt()
-        if (outLen <= 0) return FloatArray(0)
-        val out = FloatArray(outLen)
-        val cutoff = min(1.0, TARGET_SAMPLE_RATE.toDouble() / srcRate.toDouble())
-        val tapsHalf = 4
-
+        // Fast linear resampling for arbitrary rates (e.g. 44.1 kHz) — avoids sin/cos on audio thread
+        val ratio = srcRate.toFloat() / TARGET_SAMPLE_RATE.toFloat()
+        val outLen = (inputLen / ratio).toInt()
+        if (outLen <= 0) return 0
+        if (ingestResampleBuf.size < outLen) ingestResampleBuf = FloatArray(outLen)
+        val out = ingestResampleBuf
+        val lastIdx = inputLen - 1
+        var srcPos = 0.0f
         for (i in 0 until outLen) {
-            val center = i * ratio
-            val centerInt = center.toInt()
-            var acc = 0.0
-            var wSum = 0.0
-            for (k in (centerInt - tapsHalf + 1)..(centerInt + tapsHalf)) {
-                if (k in input.indices) {
-                    val x = k - center
-                    val sinc = if (abs(x) < 1e-6) {
-                        1.0
-                    } else {
-                        val px = PI * x * cutoff
-                        sin(px) / px
-                    }
-                    val hann = 0.5 * (1.0 + cos(PI * x / tapsHalf))
-                    val w = sinc * hann
-                    acc += input[k] * w
-                    wSum += w
-                }
-            }
-            out[i] = if (wSum > 1e-6) (acc / wSum).toFloat() else input[centerInt.coerceIn(input.indices)]
+            val idx0 = srcPos.toInt().coerceAtMost(lastIdx)
+            val idx1 = if (idx0 < lastIdx) idx0 + 1 else lastIdx
+            val frac = srcPos - idx0
+            val s0 = input[idx0]
+            out[i] = s0 + (input[idx1] - s0) * frac
+            srcPos += ratio
         }
-        return out
+        return outLen
     }
 
     private fun detectGenderFromWindow(window: FloatArray, len: Int): Pair<SpeakerGender, Float>? {
@@ -350,22 +355,25 @@ class VoicePitchAnalyzer {
 
     private fun estimateFrameYinF0(samples: FloatArray, offset: Int): Float? {
         // Compute frame RMS energy to reject silence/noise frames
-        var energy = 0.0
+        var energy = 0.0f
         for (i in 0 until FRAME_SIZE) {
-            val s = samples[offset + i].toDouble()
+            val s = samples[offset + i]
             energy += s * s
         }
-        if (sqrt(energy / FRAME_SIZE) < 0.012) return null
+        if (sqrt(energy / FRAME_SIZE) < 0.012f) return null
 
-        // Difference function
+        // Difference function (stride-2 float inner loop: 8 kHz effective rate easily resolves 88..320 Hz)
         diffBuf[0] = 0f
+        val diffLen = FRAME_SIZE - LAG_MAX
         for (tau in 1..LAG_MAX) {
-            var sum = 0.0
-            for (j in 0 until (FRAME_SIZE - LAG_MAX)) {
+            var sum = 0.0f
+            var j = 0
+            while (j < diffLen) {
                 val d = samples[offset + j] - samples[offset + j + tau]
                 sum += d * d
+                j += 2
             }
-            diffBuf[tau] = sum.toFloat()
+            diffBuf[tau] = sum
         }
 
         // Cumulative mean normalized difference function (CMNDF)

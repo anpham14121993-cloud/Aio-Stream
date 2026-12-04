@@ -9,7 +9,6 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.tanh
 
 /**
  * TTS PCM post-processing (`Ll26.e` silence trim + `Lqo4.t` normalization, soft-clipping & WAV export).
@@ -101,17 +100,23 @@ object TtsAudioPostProcessor {
         val pcmDataSize = samples.size * 2
         val header = buildWavHeader(sampleRate = sampleRate, dataByteCount = pcmDataSize)
         val pcmBytes = ByteArray(pcmDataSize)
-        val bb = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
 
-        for (s in samples) {
-            val scaled = s * totalGain
-            val limited = if (useSoftClip) {
-                (0.98 * tanh(0.92 * scaled.toDouble())).toFloat()
-            } else {
-                scaled.coerceIn(-1.0f, 1.0f)
+        var outIdx = 0
+        if (useSoftClip) {
+            for (s in samples) {
+                val x = 0.92f * (s * totalGain)
+                val limited = 0.98f * fastTanh(x)
+                val pcm16 = (limited * 32767.0f).toInt().coerceIn(-32768, 32767)
+                pcmBytes[outIdx++] = (pcm16 and 0xFF).toByte()
+                pcmBytes[outIdx++] = ((pcm16 ushr 8) and 0xFF).toByte()
             }
-            val pcm16 = (limited * 32767.0f).toInt().coerceIn(-32768, 32767).toShort()
-            bb.putShort(pcm16)
+        } else {
+            for (s in samples) {
+                val limited = (s * totalGain).coerceIn(-1.0f, 1.0f)
+                val pcm16 = (limited * 32767.0f).toInt().coerceIn(-32768, 32767)
+                pcmBytes[outIdx++] = (pcm16 and 0xFF).toByte()
+                pcmBytes[outIdx++] = ((pcm16 ushr 8) and 0xFF).toByte()
+            }
         }
 
         outFile.parentFile?.mkdirs()
@@ -131,6 +136,13 @@ object TtsAudioPostProcessor {
             tmpFile.delete()
             false
         }
+    }
+
+    private fun fastTanh(x: Float): Float {
+        if (x >= 3.0f) return 1.0f
+        if (x <= -3.0f) return -1.0f
+        val x2 = x * x
+        return x * (27.0f + x2) / (27.0f + 9.0f * x2)
     }
 
     private fun buildWavHeader(sampleRate: Int, dataByteCount: Int): ByteArray {

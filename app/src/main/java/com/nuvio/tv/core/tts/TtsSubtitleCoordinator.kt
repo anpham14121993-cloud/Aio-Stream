@@ -27,8 +27,10 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
  * Orchestrates VAX-parity subtitle dubbing (`Lz26` + `Ls26` + `Lxa4`):
@@ -109,6 +111,12 @@ class TtsSubtitleCoordinator(
     private val lookaheadLock = Any()
     private val triggeredLock = Any()
     private val triggeredCueKeys = LinkedHashSet<String>(128)
+    private val parsedCueCacheLock = Any()
+    private val parsedCueCache = object : LinkedHashMap<String, ParsedSubtitleCueText>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ParsedSubtitleCueText>?): Boolean =
+            size > MAX_PARSED_CUE_CACHE
+    }
+    private val piperWavWriteCounter = AtomicInteger(0)
     private val liveQueueLock = Any()
     private val livePendingQueue = ArrayDeque<PendingLiveCue>()
     private val streamingTimelineBuffer = ArrayList<SubtitleSyncCue>(256)
@@ -218,10 +226,27 @@ class TtsSubtitleCoordinator(
         scheduleDuckTransition()
     }
 
+    private fun parseCueCached(rawText: String): ParsedSubtitleCueText {
+        synchronized(parsedCueCacheLock) {
+            parsedCueCache[rawText]?.let { return it }
+        }
+        val parsed = VietnameseTextNormalizer.parseAndCleanCue(rawText)
+        synchronized(parsedCueCacheLock) {
+            parsedCueCache[rawText] = parsed
+        }
+        return parsed
+    }
+
+    private fun clearParsedCueCache() {
+        synchronized(parsedCueCacheLock) {
+            parsedCueCache.clear()
+        }
+    }
+
     private fun isVoicePiperReady(voiceId: String): Boolean {
         val voice = TtsVoiceCatalog.findVoice(voiceId)
         return voice.backend == TtsBackendType.PIPER_ONNX &&
-            TtsVoiceCatalog.isVoiceReady(appContext, voice.id)
+            voice.id in TtsModelManager.installedIds.value
     }
 
     private fun isGoogleOnlineActive(settings: TtsSettingsState): Boolean {
@@ -285,6 +310,7 @@ class TtsSubtitleCoordinator(
             timelineCues = merged
         }
         clearTriggeredKeys()
+        clearParsedCueCache()
         lastTimelinePosMs = -1L
         cancelAllPrefetches()
         ensureLookaheadRunningIfNeeded()
@@ -297,7 +323,7 @@ class TtsSubtitleCoordinator(
      */
     fun appendStreamingTimelineCue(cue: SubtitleSyncCue) {
         if (released.get()) return
-        val parsed = VietnameseTextNormalizer.parseAndCleanCue(cue.text)
+        val parsed = parseCueCached(cue.text)
         if (parsed.speakableText.isBlank()) return
 
         val shouldStartLookahead = synchronized(timelineLock) {
@@ -345,6 +371,7 @@ class TtsSubtitleCoordinator(
         }
         if (hadCues) {
             clearTriggeredKeys()
+            clearParsedCueCache()
             lastTimelinePosMs = -1L
             cancelAllPrefetches()
             stopLookahead()
@@ -699,7 +726,7 @@ class TtsSubtitleCoordinator(
                 if (cue.endTimeMs < posMs) continue
                 val key = cueKey(cue, i)
                 val existing = prefetchedClips[key] ?: continue
-                val parsed = VietnameseTextNormalizer.parseAndCleanCue(cue.text)
+                val parsed = parseCueCached(cue.text)
                 if (parsed.speakableText.isBlank()) continue
                 val desiredGender = resolveGenderForSpan(settings, parsed.tagGender, cue.startTimeMs, cue.endTimeMs)
                 val desiredVoiceId = resolveVoiceId(settings, desiredGender)
@@ -725,7 +752,7 @@ class TtsSubtitleCoordinator(
             maxWindowCues = maxWindowCues,
             maxConcurrentPrefetches = activePrefetchCap,
             currentInFlightCount = inFlightPrefetches.size,
-            isSpeakable = { cue -> VietnameseTextNormalizer.parseAndCleanCue(cue.text).speakableText.isNotBlank() },
+            isSpeakable = { cue -> parseCueCached(cue.text).speakableText.isNotBlank() },
             isReady = { key -> prefetchedClips.containsKey(key) },
             isInFlight = { key -> inFlightPrefetches.containsKey(key) },
             isTriggered = { key -> key in triggeredSnapshot },
@@ -736,7 +763,7 @@ class TtsSubtitleCoordinator(
             if (!googleRolling && urgentSynthWaiters.get() > 0) break
             val cue = cues[idx]
             val key = cueKey(cue, idx)
-            val parsed = VietnameseTextNormalizer.parseAndCleanCue(cue.text)
+            val parsed = parseCueCached(cue.text)
             if (parsed.speakableText.isBlank()) continue
             val desiredGender = resolveGenderForSpan(settings, parsed.tagGender, cue.startTimeMs, cue.endTimeMs)
             val desiredVoiceId = resolveVoiceId(settings, desiredGender)
@@ -767,7 +794,7 @@ class TtsSubtitleCoordinator(
             return
         }
 
-        val parsed = VietnameseTextNormalizer.parseAndCleanCue(cue.text)
+        val parsed = parseCueCached(cue.text)
         if (parsed.speakableText.isBlank()) return
         val gender = resolveGenderForSpan(settings, parsed.tagGender, cue.startTimeMs, cue.endTimeMs)
         val voiceId = resolveVoiceId(settings, gender)
@@ -925,7 +952,7 @@ class TtsSubtitleCoordinator(
     ): SynthesizedClipResult? {
         if (shouldAbort()) return null
         val voice = TtsVoiceCatalog.findVoice(voiceId)
-        val piperReady = voice.backend == TtsBackendType.PIPER_ONNX && TtsVoiceCatalog.isVoiceReady(appContext, voice.id)
+        val piperReady = isVoicePiperReady(voice.id)
         val primaryBackend = if (piperReady) TtsBackendType.PIPER_ONNX else TtsBackendType.GOOGLE_TRANSLATE
 
         val attempts: List<TtsBackendType> = when (primaryBackend) {
@@ -1012,9 +1039,14 @@ class TtsSubtitleCoordinator(
             when (backend) {
                 TtsBackendType.PIPER_ONNX -> {
                     val piperSpeechSpeed = (speechSpeed * nativeSpeedBoost).coerceIn(0.6f, 2.0f)
-                    val hash = sha256Short("v2|${voice.id}|$backend|$piperSpeechSpeed|$ttsVolumePercent|$targetWindowMs|$text")
+                    val speedBucket = (piperSpeechSpeed * 20f).roundToInt()
+                    val windowBucket = targetWindowMs?.let { ((it + 125L) / 250L) * 250L }
+                    val hash = sha256Short("v2|${voice.id}|$backend|$speedBucket|$ttsVolumePercent|$windowBucket|$text")
                     val outWav = File(wavCacheDir, "piper_$hash.wav")
-                    if (outWav.exists() && outWav.length() > 256L) return outWav
+                    if (outWav.exists() && outWav.length() > 256L) {
+                        runCatching { outWav.setLastModified(System.currentTimeMillis()) }
+                        return outWav
+                    }
 
                     val synthStartedNs = System.nanoTime()
                     val synth = piperEngine.synthesize(
@@ -1051,7 +1083,14 @@ class TtsSubtitleCoordinator(
                         ttsVolumePercent = ttsVolumePercent,
                         outFile = outWav
                     )
-                    if (written) outWav else null
+                    if (written) {
+                        if (piperWavWriteCounter.incrementAndGet() % PIPER_PRUNE_INTERVAL_WRITES == 0) {
+                            scope.launch(Dispatchers.IO) { prunePiperWavCache() }
+                        }
+                        outWav
+                    } else {
+                        null
+                    }
                 }
                 TtsBackendType.GOOGLE_TRANSLATE -> {
                     // Cache purely by normalized Vietnamese text so speed/volume adjustments hit disk cache immediately.
@@ -1133,9 +1172,50 @@ class TtsSubtitleCoordinator(
         prefetchFailures.clear()
     }
 
+    private fun prunePiperWavCache() {
+        runCatching {
+            val now = System.currentTimeMillis()
+            val files = wavCacheDir.listFiles() ?: return
+            val wavFiles = ArrayList<File>()
+            var totalBytes = 0L
+            for (file in files) {
+                val name = file.name
+                if (name.startsWith("piper_") && name.endsWith(".tmp")) {
+                    if (now - file.lastModified() > 60_000L) {
+                        file.delete()
+                    }
+                } else if (name.startsWith("piper_") && name.endsWith(".wav")) {
+                    wavFiles.add(file)
+                    totalBytes += file.length()
+                }
+            }
+            if (wavFiles.size <= PIPER_MAX_CACHED_FILES && totalBytes <= PIPER_MAX_CACHE_BYTES) return
+
+            wavFiles.sortBy { it.lastModified() }
+            var remainingCount = wavFiles.size
+            var remainingBytes = totalBytes
+            val targetCount = (PIPER_MAX_CACHED_FILES * 3) / 4
+            val targetBytes = (PIPER_MAX_CACHE_BYTES * 3L) / 4L
+            for (file in wavFiles) {
+                if (remainingCount <= targetCount && remainingBytes <= targetBytes) break
+                val len = file.length()
+                if (file.delete()) {
+                    remainingCount--
+                    remainingBytes -= len
+                }
+            }
+        }
+    }
+
     private fun sha256Short(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())
-        return digest.take(12).joinToString("") { "%02x".format(it) }
+        val hex = CharArray(24)
+        for (i in 0 until 12) {
+            val v = digest[i].toInt() and 0xFF
+            hex[i * 2] = HEX_CHARS[v ushr 4]
+            hex[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return String(hex)
     }
 
     fun release() {
@@ -1148,6 +1228,7 @@ class TtsSubtitleCoordinator(
         duckAnimJob?.cancel()
         cancelAllPrefetches()
         clearTriggeredKeys()
+        clearParsedCueCache()
         playerQueue.release()
         piperEngine.release()
         publishRuntimeStatus(null)
@@ -1177,6 +1258,13 @@ class TtsSubtitleCoordinator(
         private const val DUCK_DOWN_MS = 180L
         private const val DUCK_RESTORE_MS = 900L
         private const val MAX_STREAMING_TIMELINE_CUES = 12_000
+        private const val MAX_PARSED_CUE_CACHE = 512
+        private const val PIPER_PRUNE_INTERVAL_WRITES = 25
+        private const val PIPER_MAX_CACHED_FILES = 120
+        private const val PIPER_MAX_CACHE_BYTES = 24L * 1024L * 1024L
+        private val HEX_CHARS = charArrayOf(
+            '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'
+        )
 
         /**
          * Key deliberately omits the list index so out-of-order streaming cue insertions never
@@ -1229,10 +1317,9 @@ class TtsSubtitleCoordinator(
                 val cue = cues[i]
                 if (cue.startTimeMs > horizonMs) break
                 if (cue.endTimeMs < posMs) continue
-                if (!isSpeakable(cue)) continue
-
                 val key = cueKeyFor(cue, i)
                 if (isTriggered(key)) continue
+                if (!isSpeakable(cue)) continue
 
                 windowCount++
                 if (windowCount > maxWindowCues) break
