@@ -166,6 +166,20 @@ internal fun PlaybackAudioSection(
             onToggle = { onUpdate { setForceOpticalPassthrough(!settings.forceOpticalPassthrough) } },
             enabled = enabled && settings.decoderPriority != 0
         )
+        SettingsToggleRow(
+            title = stringResource(R.string.audio_ac3_transcode_stereo_upmix),
+            subtitle = stringResource(R.string.audio_ac3_transcode_stereo_upmix_sub),
+            checked = settings.ac3TranscodeStereoUpmix && settings.decoderPriority != 0,
+            onToggle = { onUpdate { setAc3TranscodeStereoUpmix(!settings.ac3TranscodeStereoUpmix) } },
+            enabled = enabled && settings.decoderPriority != 0
+        )
+        SettingsToggleRow(
+            title = stringResource(R.string.audio_ac3_transcode_keep_dsp),
+            subtitle = stringResource(R.string.audio_ac3_transcode_keep_dsp_sub),
+            checked = settings.ac3TranscodeKeepDsp && settings.decoderPriority != 0,
+            onToggle = { onUpdate { setAc3TranscodeKeepDsp(!settings.ac3TranscodeKeepDsp) } },
+            enabled = enabled && settings.decoderPriority != 0
+        )
     }
 }
 

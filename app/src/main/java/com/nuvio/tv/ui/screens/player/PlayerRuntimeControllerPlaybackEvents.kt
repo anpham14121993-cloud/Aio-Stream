@@ -246,15 +246,36 @@ internal fun PlayerRuntimeController.skipInterval(interval: SkipInterval): Boole
     return true
 }
 
+internal fun PlayerRuntimeController.syncFfmpegAc3DspAndUpmix() {
+    val settings = currentPlayerSettingsForReport
+    val isBluetooth = currentAudioOutputRoute?.isBluetooth == true
+    val stereoUpmix = !isBluetooth && settings.ac3TranscodeStereoUpmix && settings.decoderPriority != 0
+    playbackSpeedAwareAudioSink?.setStereoUpmixToAc3(stereoUpmix)
+    ffmpegAudioRenderer?.setStereoUpmixToAc3(stereoUpmix)
+    val state = _uiState.value
+    val nightLevelInt = when (state.nightMode) {
+        NightModeLevel.OFF -> 0
+        NightModeLevel.LIGHT -> 1
+        NightModeLevel.MEDIUM -> 2
+        NightModeLevel.STRONG -> 3
+    }
+    ffmpegAudioRenderer?.setAc3DspParams(
+        settings.ac3TranscodeKeepDsp,
+        state.audioAmplificationDb.coerceIn(AUDIO_AMPLIFICATION_MIN_DB, AUDIO_AMPLIFICATION_MAX_DB),
+        nightLevelInt,
+        state.centerMixLevelDb.coerceIn(DIALOGUE_BOOST_MIN_DB, DIALOGUE_BOOST_MAX_DB)
+    )
+}
+
 internal fun PlayerRuntimeController.applyAudioAmplification(db: Int) {
     val clampedDb = db.coerceIn(AUDIO_AMPLIFICATION_MIN_DB, AUDIO_AMPLIFICATION_MAX_DB)
-    // Gain is a PCM processor: during bitstream bypass it is
-    // a silent no-op, so the control reports unavailable instead of offering a
-    // dead slider. MPV always decodes, so bypass only applies on ExoPlayer.
+    // Gain is a PCM processor: during raw bitstream bypass it is a silent no-op,
+    // except when FFmpeg AC-3 transcoding keeps DSP active before the AC-3 encoder (Kodi MODE_TRANSCODE).
+    val ac3DspActive = ffmpegAudioRenderer?.isAc3DspActive() == true
     val isAudioAmplificationAvailable =
-        isUsingMpvEngine() || (_exoPlayer != null && !isAudioOutputBypassing)
+        isUsingMpvEngine() || (_exoPlayer != null && (!isAudioOutputBypassing || ac3DspActive))
     val wasActive = gainAudioProcessor.isProcessingEnabled()
-    gainAudioProcessor.setGainDb(if (isAudioAmplificationAvailable) clampedDb else AUDIO_AMPLIFICATION_MIN_DB)
+    gainAudioProcessor.setGainDb(if (isAudioAmplificationAvailable && !ac3DspActive) clampedDb else AUDIO_AMPLIFICATION_MIN_DB)
     onSoundProcessingChanged(wasActive)
 
     if (isUsingMpvEngine()) {
@@ -266,6 +287,7 @@ internal fun PlayerRuntimeController.applyAudioAmplification(db: Int) {
             isAudioAmplificationAvailable = isAudioAmplificationAvailable
         )
     }
+    syncFfmpegAc3DspAndUpmix()
 }
 
 internal fun PlayerRuntimeController.applyNightMode(level: NightModeLevel) {
@@ -278,6 +300,7 @@ internal fun PlayerRuntimeController.applyNightMode(level: NightModeLevel) {
     if (isUsingMpvEngine()) {
         mpvView?.applyAudioAmplificationDb(_uiState.value.audioAmplificationDb, level)
     }
+    syncFfmpegAc3DspAndUpmix()
 }
 
 /**
@@ -306,6 +329,7 @@ internal fun PlayerRuntimeController.applyCenterMixLevel(db: Int) {
     _uiState.update { state ->
         state.copy(centerMixLevelDb = clampedDb)
     }
+    syncFfmpegAc3DspAndUpmix()
 }
 
 internal fun PlayerRuntimeController.updateAudioControlAvailability(
@@ -313,23 +337,26 @@ internal fun PlayerRuntimeController.updateAudioControlAvailability(
     selectedAudioIndex: Int = _uiState.value.selectedAudioTrackIndex
 ) {
     val selectedTrack = audioTracks.getOrNull(selectedAudioIndex)
+    val ac3DspActive = ffmpegAudioRenderer?.isAc3DspActive() == true
     // See applyAudioAmplification.
     val isAudioAmplificationAvailable =
-        isUsingMpvEngine() || (_exoPlayer != null && !isAudioOutputBypassing)
+        isUsingMpvEngine() || (_exoPlayer != null && (!isAudioOutputBypassing || ac3DspActive))
     val dialogueBoostState = dialogueBoostState(
         isMpv = isUsingMpvEngine(),
         isBypassing = _exoPlayer != null && isAudioOutputBypassing,
         trackChannels = selectedTrack?.channelCount ?: 0,
         ffmpegDownmixActive = ffmpegAudioRenderer?.isCenterMixActive() == true,
         pcmChannels = gainAudioProcessor.pcmChannelCount,
-        mpvOutputChannels = if (isUsingMpvEngine()) mpvView?.audioOutputChannelCount() ?: 0 else 0
+        mpvOutputChannels = if (isUsingMpvEngine()) mpvView?.audioOutputChannelCount() ?: 0 else 0,
+        ffmpegAc3DspActive = ac3DspActive
     )
     val isCenterMixAvailable = dialogueBoostState == DialogueBoostState.AVAILABLE
     val clampedDb = _uiState.value.audioAmplificationDb
         .coerceIn(AUDIO_AMPLIFICATION_MIN_DB, AUDIO_AMPLIFICATION_MAX_DB)
     gainAudioProcessor.setGainDb(
-        if (isAudioAmplificationAvailable) clampedDb else AUDIO_AMPLIFICATION_MIN_DB
+        if (isAudioAmplificationAvailable && !ac3DspActive) clampedDb else AUDIO_AMPLIFICATION_MIN_DB
     )
+    syncFfmpegAc3DspAndUpmix()
     _uiState.update { state ->
         state.copy(
             isAudioAmplificationAvailable = isAudioAmplificationAvailable,

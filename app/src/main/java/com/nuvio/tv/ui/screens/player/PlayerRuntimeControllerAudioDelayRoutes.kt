@@ -336,6 +336,7 @@ internal fun PlayerRuntimeController.applyBluetoothAudioRouteInPlace(isBluetooth
         ffmpegAudioRenderer?.setAudioOutputChannels(null, 0)
         ffmpegAudioRenderer?.setDownmixNormalizationEnabled(false)
     }
+    syncFfmpegAc3DspAndUpmix()
 
     sink?.notifyAudioProcessingRequirementChanged()
     _exoPlayer?.let { player ->

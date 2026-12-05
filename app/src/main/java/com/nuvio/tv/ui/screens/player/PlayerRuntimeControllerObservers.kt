@@ -481,6 +481,7 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
             if (resolvedCenterMixLevelDb != currentState.centerMixLevelDb) {
                 applyCenterMixLevel(resolvedCenterMixLevelDb)
             }
+            syncFfmpegAc3DspAndUpmix()
             activeHdrToneMapEffect?.updateParams(
                 method = settings.hdrToneMapMethod,
                 param = settings.hdrToneMapParam,

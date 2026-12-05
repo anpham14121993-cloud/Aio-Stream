@@ -189,6 +189,14 @@ class PlaybackSettingsViewModel @Inject constructor(
         playerSettingsDataStore.setMpvAc3TranscodeEnabled(enabled)
     }
 
+    suspend fun setAc3TranscodeStereoUpmix(enabled: Boolean) {
+        playerSettingsDataStore.setAc3TranscodeStereoUpmix(enabled)
+    }
+
+    suspend fun setAc3TranscodeKeepDsp(enabled: Boolean) {
+        playerSettingsDataStore.setAc3TranscodeKeepDsp(enabled)
+    }
+
     fun resetIecPassthroughProbe() {
         _iecProbeFeedback.tryEmit(IecProbeFeedback.STARTED)
         PlatformIecAudioTrackFactory.resetIec61937Probe { usable ->

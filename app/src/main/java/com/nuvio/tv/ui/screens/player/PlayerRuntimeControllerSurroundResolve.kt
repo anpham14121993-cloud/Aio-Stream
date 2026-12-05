@@ -223,6 +223,7 @@ private fun PlayerRuntimeController.commitSurroundResolution(
         forceOpticalPassthrough = inputs.forceOpticalActive,
         deniedTranscodeMimes = surround.deniedTranscodeMimes
     )
+    syncFfmpegAc3DspAndUpmix()
     val changed = surroundResolveNeedsReselect(lastAppliedSurroundResolve, surround) || policyChanged
     lastAppliedSurroundResolve = surround
     if (changed) lastAppliedSurroundHdmi = AudioChainProbe.hdmiPlugSnapshot(context)

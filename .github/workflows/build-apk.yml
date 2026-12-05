@@ -140,6 +140,72 @@ jobs:
           yes | "${SDK_MANAGER}" --licenses >/dev/null || true
           "${SDK_MANAGER}" "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
 
+      - name: Cache FFmpeg 7.0.2 static libs (armeabi-v7a + arm64-v8a)
+        id: ffmpeg_cache
+        uses: actions/cache@v4
+        with:
+          path: .ffmpeg-cache
+          key: ffmpeg-n7.0.2-ndk29-arm-v1
+
+      - name: Build FFmpeg 7.0.2 static libs for local :ffmpeg-decoder-downmix
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          SRC_DIR="${GITHUB_WORKSPACE}/.ffmpeg-cache/src"
+          BUILD_ROOT="${GITHUB_WORKSPACE}/.ffmpeg-cache/build"
+          if [[ ! -f "${BUILD_ROOT}/armeabi-v7a/libavcodec.a" || ! -f "${BUILD_ROOT}/arm64-v8a/libavcodec.a" || ! -f "${SRC_DIR}/libavutil/avconfig.h" ]]; then
+            rm -rf "${SRC_DIR}" "${BUILD_ROOT}"
+            mkdir -p "${BUILD_ROOT}"
+            git clone --depth 1 --branch n7.0.2 https://github.com/FFmpeg/FFmpeg "${SRC_DIR}"
+            TOOLCHAIN="${ANDROID_HOME}/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64"
+            API_LEVEL=24
+            AUDIO_DECODERS="aac aac_latm ac3 eac3 dca mlp truehd flac alac vorbis opus mp1 mp2 mp3 \
+              wmav1 wmav2 wmapro wmalossless wmavoice ape wavpack tta shorten tak \
+              atrac1 atrac3 atrac3p cook nellymoser ra_144 ra_288 sipr \
+              gsm gsm_ms amrnb amrwb \
+              pcm_alaw pcm_mulaw pcm_bluray pcm_dvd pcm_f32be pcm_f32le pcm_f64be pcm_f64le \
+              pcm_s8 pcm_s8_planar pcm_s16be pcm_s16le pcm_s16le_planar pcm_s24be pcm_s24le \
+              pcm_s24le_planar pcm_s32be pcm_s32le pcm_s32le_planar pcm_s64be pcm_s64le \
+              pcm_u8 pcm_u16be pcm_u16le pcm_u24be pcm_u24le pcm_u32be pcm_u32le \
+              adpcm_ima_wav adpcm_ima_qt adpcm_ms adpcm_swf adpcm_yamaha adpcm_g726"
+            DECODER_FLAGS=""
+            for d in $AUDIO_DECODERS; do DECODER_FLAGS+=" --enable-decoder=$d"; done
+            COMMON="--target-os=android --enable-cross-compile --enable-static --disable-shared \
+              --disable-programs --disable-doc --disable-everything \
+              --disable-avdevice --disable-avformat --disable-swscale --disable-postproc \
+              --disable-avfilter --disable-symver --disable-network \
+              --enable-swresample --enable-encoder=ac3 --extra-ldexeflags=-pie \
+              --ar=${TOOLCHAIN}/bin/llvm-ar --nm=${TOOLCHAIN}/bin/llvm-nm \
+              --ranlib=${TOOLCHAIN}/bin/llvm-ranlib --strip=${TOOLCHAIN}/bin/llvm-strip"
+            build_abi () {
+              ABI="$1"; ARCH="$2"; CC_PREFIX="$3"; EXTRA="$4"
+              echo "=== Cross-compiling FFmpeg n7.0.2 for ${ABI} ==="
+              cd "${SRC_DIR}"
+              make distclean > /dev/null 2>&1 || true
+              ./configure ${COMMON} ${DECODER_FLAGS} \
+                --arch="${ARCH}" \
+                --cc="${TOOLCHAIN}/bin/${CC_PREFIX}${API_LEVEL}-clang" \
+                --cxx="${TOOLCHAIN}/bin/${CC_PREFIX}${API_LEVEL}-clang++" \
+                ${EXTRA}
+              make -j"$(nproc)"
+              mkdir -p "${BUILD_ROOT}/${ABI}"
+              cp libavcodec/libavcodec.a libavutil/libavutil.a libswresample/libswresample.a "${BUILD_ROOT}/${ABI}/"
+            }
+            build_abi armeabi-v7a arm     armv7a-linux-androideabi "--cpu=armv7-a --enable-neon"
+            build_abi arm64-v8a   aarch64 aarch64-linux-android    ""
+            # Keep headers and generated avconfig.h; strip compiled .o files to keep cache small.
+            find "${SRC_DIR}" -name '*.o' -o -name '*.d' -o -name '*.a' | xargs rm -f || true
+            rm -rf "${SRC_DIR}/.git"
+          else
+            echo "Restored FFmpeg 7.0.2 static libs from cache."
+          fi
+          {
+            echo "USE_LOCAL_FFMPEG_DECODER=true"
+            echo "FFMPEG_SOURCE_DIR=${SRC_DIR}"
+            echo "FFMPEG_BUILD_DIR=${BUILD_ROOT}"
+            echo "FFMPEG_ABIS=armeabi-v7a,arm64-v8a"
+          } >> "${GITHUB_ENV}"
+
       - name: Prepare build properties and signing config
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.AIOSTREAM_KEYSTORE_BASE64 }}
@@ -221,6 +287,10 @@ jobs:
             --tests 'com.nuvio.tv.ui.screens.player.tonemap.*' \
             --tests 'com.nuvio.tv.ui.screens.player.MpvSoundFiltersTest' \
             --tests 'com.nuvio.tv.ui.screens.player.MpvPassthroughTest' \
+            --tests 'com.nuvio.tv.ui.screens.player.DialogueBoostTest' \
+            --tests 'com.nuvio.tv.core.player.FfmpegForkRoutingTest' \
+            --tests 'com.nuvio.tv.core.player.Ac3TranscodeSampleRateTest' \
+            --tests 'com.nuvio.tv.core.player.Ac3EncoderFlushTest' \
             --tests 'com.nuvio.tv.ui.screens.player.SubtitleAlignmentTagTest' \
             --tests 'com.nuvio.tv.ui.screens.player.SubtitleCuePositionTest' \
             --tests 'com.nuvio.tv.ui.screens.player.SubtitleNudgeTest' \

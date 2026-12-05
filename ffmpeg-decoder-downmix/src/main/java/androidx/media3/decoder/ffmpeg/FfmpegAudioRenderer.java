@@ -64,6 +64,11 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
   private volatile boolean rendererEnabled;
   private volatile boolean downmixActive;
   private volatile boolean forceOpticalPassthrough;
+  private volatile boolean stereoUpmixToAc3;
+  private volatile boolean ac3DspEnabled = true;
+  private volatile int ac3GainDb;
+  private volatile int ac3NightModeLevel;
+  private volatile int ac3DialogueBoostDb;
   private volatile Set<String> deniedTranscodeMimes = Collections.emptySet();
 
   public FfmpegAudioRenderer() {
@@ -204,6 +209,7 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
             outputEncoding);
     decoder.setUserCenterMixLevelDb(userCenterMixLevelDb);
     decoder.setDownmixNormalizationEnabled(downmixNormalizationEnabled);
+    decoder.setAc3DspParams(ac3DspEnabled, ac3GainDb, ac3NightModeLevel, ac3DialogueBoostDb);
     activeDecoder = decoder;
     TraceUtil.endSection();
     return decoder;
@@ -256,6 +262,26 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
     this.forceOpticalPassthrough = enabled;
   }
 
+  public void setStereoUpmixToAc3(boolean enabled) {
+    this.stereoUpmixToAc3 = enabled;
+  }
+
+  public void setAc3DspParams(
+      boolean enabled, int gainDb, int nightModeLevel, int dialogueBoostDb) {
+    this.ac3DspEnabled = enabled;
+    this.ac3GainDb = gainDb;
+    this.ac3NightModeLevel = nightModeLevel;
+    this.ac3DialogueBoostDb = dialogueBoostDb;
+    @Nullable FfmpegAudioDecoder decoder = activeDecoder;
+    if (decoder != null) {
+      decoder.setAc3DspParams(enabled, gainDb, nightModeLevel, dialogueBoostDb);
+    }
+  }
+
+  public boolean isAc3DspActive() {
+    return isTranscodingToAc3() && ac3DspEnabled;
+  }
+
   public void setDeniedTranscodeMimes(@Nullable Set<String> mimeTypes) {
     deniedTranscodeMimes =
         mimeTypes == null || mimeTypes.isEmpty()
@@ -296,12 +322,16 @@ public final class FfmpegAudioRenderer extends DecoderAudioRenderer<FfmpegAudioD
     boolean isDtsOrTrueHd = MimeTypes.AUDIO_DTS.equals(mimeType)
         || MimeTypes.AUDIO_DTS_HD.equals(mimeType)
         || MimeTypes.AUDIO_TRUEHD.equals(mimeType);
-    boolean eligible = format.channelCount > 2 || format.channelCount <= 0 || isDtsOrTrueHd;
+    boolean stereoEligible = stereoUpmixToAc3 && format.channelCount == 2;
+    boolean eligible = format.channelCount > 2 || format.channelCount <= 0 || isDtsOrTrueHd || stereoEligible;
     if (!eligible) {
       return false;
     }
     if (forceOpticalPassthrough) {
       return true;
+    }
+    if (stereoEligible && !deniedTranscodeMimes.isEmpty()) {
+      return sinkSupportsFormat(ac3OutputFormat(format));
     }
     return deniedTranscodeMimes.contains(mimeType) && sinkSupportsFormat(ac3OutputFormat(format));
   }

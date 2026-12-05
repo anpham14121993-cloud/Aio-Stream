@@ -57,4 +57,30 @@ class FfmpegForkRoutingTest {
         assertTrue(transcodes(renderer, MimeTypes.AUDIO_DTS, -1))
         assertFalse(transcodes(renderer, MimeTypes.AUDIO_AC3, -1))
     }
+
+    @Test fun stereoUpmixToAc3TranscodesStereoTracksButNeverNativeAc3() {
+        val renderer = renderer()
+        renderer.setForceOpticalPassthrough(true)
+        assertFalse(transcodes(renderer, MimeTypes.AUDIO_AAC, 2))
+        renderer.setStereoUpmixToAc3(true)
+        assertTrue(transcodes(renderer, MimeTypes.AUDIO_AAC, 2))
+        assertTrue(transcodes(renderer, MimeTypes.AUDIO_OPUS, 2))
+        assertFalse(transcodes(renderer, MimeTypes.AUDIO_AC3, 2))
+
+        val arcRenderer = renderer()
+        arcRenderer.setDeniedTranscodeMimes(setOf(MimeTypes.AUDIO_TRUEHD))
+        arcRenderer.setStereoUpmixToAc3(true)
+        assertTrue(transcodes(arcRenderer, MimeTypes.AUDIO_AAC, 2))
+
+        val noAc3Sink = renderer(sinkTakesAc3 = false)
+        noAc3Sink.setDeniedTranscodeMimes(setOf(MimeTypes.AUDIO_TRUEHD))
+        noAc3Sink.setStereoUpmixToAc3(true)
+        assertFalse(transcodes(noAc3Sink, MimeTypes.AUDIO_AAC, 2))
+    }
+
+    @Test fun ac3DspParamsCanBeUpdatedWithoutActiveDecoder() {
+        val renderer = renderer()
+        renderer.setAc3DspParams(true, 6, 2, 4)
+        assertFalse(renderer.isAc3DspActive())
+    }
 }

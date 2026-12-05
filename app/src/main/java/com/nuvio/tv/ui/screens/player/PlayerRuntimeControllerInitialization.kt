@@ -1568,6 +1568,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                         forceOpticalPassthrough = isForcePassthroughActive,
                         deniedTranscodeMimes = deniedTranscodeMimes
                     )
+                    syncFfmpegAc3DspAndUpmix()
                     applyCenterMixLevel(_uiState.value.centerMixLevelDb)
                     updateAudioControlAvailability()
                 },

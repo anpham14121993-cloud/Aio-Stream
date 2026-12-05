@@ -18,6 +18,11 @@ fun localPath(name: String): String? {
 
 val ffmpegSourceDir = localPath("FFMPEG_SOURCE_DIR")
 val ffmpegBuildDir = localPath("FFMPEG_BUILD_DIR")
+val ffmpegAbis = localPath("FFMPEG_ABIS")
+    ?.split(',')
+    ?.map { it.trim() }
+    ?.filter { it.isNotEmpty() }
+    .orEmpty()
 
 android {
     namespace = "androidx.media3.decoder.ffmpeg"
@@ -26,6 +31,12 @@ android {
 
     defaultConfig {
         minSdk = 24
+
+        if (ffmpegAbis.isNotEmpty()) {
+            ndk {
+                abiFilters += ffmpegAbis
+            }
+        }
 
         externalNativeBuild {
             cmake {

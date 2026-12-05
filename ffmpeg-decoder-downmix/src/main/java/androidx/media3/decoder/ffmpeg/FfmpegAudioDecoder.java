@@ -57,6 +57,10 @@ import java.util.List;
   private final @C.PcmEncoding int outputEncoding;
   private volatile int userCenterMixLevelDb;
   private volatile boolean downmixNormalizationEnabled;
+  private volatile boolean ac3DspEnabled = true;
+  private volatile int ac3GainDb;
+  private volatile int ac3NightModeLevel;
+  private volatile int ac3DialogueBoostDb;
   private int outputBufferSize;
 
   private long nativeContext; // May be reassigned on resetting the codec.
@@ -143,6 +147,10 @@ import java.util.List;
             outputBufferSize,
             userCenterMixLevelDb,
             downmixNormalizationEnabled,
+            ac3DspEnabled,
+            ac3GainDb,
+            ac3NightModeLevel,
+            ac3DialogueBoostDb,
             inputBuffer.isEndOfStream());
     if (result == AUDIO_DECODER_ERROR_OTHER) {
       return new FfmpegDecoderException("Error decoding (see logcat).");
@@ -216,6 +224,18 @@ import java.util.List;
   /** Enables or disables downmix normalization. */
   public void setDownmixNormalizationEnabled(boolean downmixNormalizationEnabled) {
     this.downmixNormalizationEnabled = downmixNormalizationEnabled;
+  }
+
+  /**
+   * Configures live pre-encode DSP applied to 5.1 planar float PCM before AC-3 encoding
+   * (matching Kodi ActiveAE MODE_TRANSCODE).
+   */
+  public void setAc3DspParams(
+      boolean enabled, int gainDb, int nightModeLevel, int dialogueBoostDb) {
+    this.ac3DspEnabled = enabled;
+    this.ac3GainDb = gainDb;
+    this.ac3NightModeLevel = nightModeLevel;
+    this.ac3DialogueBoostDb = dialogueBoostDb;
   }
 
   /**
@@ -350,6 +370,10 @@ import java.util.List;
       int outputSize,
       int userCenterMixLevelDb,
       boolean downmixNormalizationEnabled,
+      boolean ac3DspEnabled,
+      int ac3GainDb,
+      int ac3NightModeLevel,
+      int ac3DialogueBoostDb,
       boolean endOfStream);
 
   private native int ffmpegGetChannelCount(long context);

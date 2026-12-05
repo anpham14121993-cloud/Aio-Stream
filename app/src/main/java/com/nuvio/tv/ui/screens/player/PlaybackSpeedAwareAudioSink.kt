@@ -133,8 +133,15 @@ internal class PlaybackSpeedAwareAudioSink(
     @Volatile
     private var ac3TranscodeMimes: Set<String> = emptySet()
 
+    @Volatile
+    private var stereoUpmixToAc3: Boolean = false
+
     fun setAc3TranscodeMimes(mimeTypes: Set<String>) {
         ac3TranscodeMimes = mimeTypes
+    }
+
+    fun setStereoUpmixToAc3(enabled: Boolean) {
+        stereoUpmixToAc3 = enabled
     }
 
     /** Surround AAC goes to the FFmpeg renderer, which sends it on as Dolby Digital 5.1. */
@@ -145,6 +152,18 @@ internal class PlaybackSpeedAwareAudioSink(
             format.initializationData.isNotEmpty() &&
             format.codecs?.contains("mp4a.40.42") != true &&
             MimeTypes.AUDIO_AAC in ac3TranscodeMimes
+
+    /** Stereo tracks routed to FFmpeg when the user enables Stereo (2.0) -> AC-3 5.1 upmix. */
+    fun isStereoUpmixTranscodedToAc3(format: Format): Boolean {
+        if (!stereoUpmixToAc3 || shouldForcePcmForFormat(format)) return false
+        if (format.channelCount != 2 || format.cryptoType != C.CRYPTO_TYPE_NONE) return false
+        val mime = format.sampleMimeType ?: return false
+        if (mime == MimeTypes.AUDIO_AC3 || mime == MimeTypes.AUDIO_RAW) return false
+        if (mime == MimeTypes.AUDIO_AAC && (format.initializationData.isEmpty() || format.codecs?.contains("mp4a.40.42") == true)) {
+            return false
+        }
+        return ac3TranscodeMimes.isNotEmpty() || !passthroughPolicy.allowEac3 || !passthroughPolicy.allowTrueHd
+    }
 
     fun setPassthroughPolicy(policy: AudioPassthroughPolicy): Boolean {
         if (policy == passthroughPolicy) return false

@@ -88,6 +88,39 @@ static const float LIMITER_DEFAULT_SAMPLE_RATE = 48000.0f;
 static const float LIMITER_HOLD_SECONDS = 0.025f;
 static const float LIMITER_RELEASE_SECONDS = 0.1f;
 
+// Pre-AC-3 planar-float DSP constants synchronized with PcmDynamics.kt
+static const int AC3_DSP_BLOCK_FRAMES = 16;
+static const float AC3_DSP_LIMITER_CEILING = 0.891f;
+static const float AC3_DSP_GAIN_SMOOTH_SECONDS = 0.02f;
+static const float AC3_DSP_ENV_ATTACK_SECONDS = 0.002f;
+static const float AC3_DSP_ENV_RELEASE_SECONDS = 0.15f;
+static const float AC3_DSP_COMP_ATTACK_SECONDS = 0.01f;
+static const float AC3_DSP_COMP_RELEASE_SECONDS = 0.35f;
+static const float AC3_DSP_KNEE_DB = 6.0f;
+static const float AC3_DSP_MAKEUP_FADE_START_DB = -66.0f;
+static const float AC3_DSP_MAKEUP_FADE_RANGE_DB = 12.0f;
+static const int AC3_NIGHT_MODE_OFF = 0;
+static const int AC3_NIGHT_MODE_LIGHT = 1;
+static const int AC3_NIGHT_MODE_MEDIUM = 2;
+static const int AC3_NIGHT_MODE_STRONG = 3;
+
+struct Ac3DspState {
+  float sample_rate;
+  float gain_smooth_coef;
+  float env_attack_coef;
+  float env_release_coef;
+  float comp_attack_coef;
+  float comp_release_coef;
+  float gain_linear;
+  float center_linear;
+  float envelope;
+  float comp_gain_db;
+  float comp_linear;
+  float comp_step;
+  int block_position;
+  bool configured;
+};
+
 // LINT.IfChange
 static const int AUDIO_DECODER_ERROR_INVALID_DATA = -1;
 static const int AUDIO_DECODER_ERROR_OTHER = -2;
@@ -127,6 +160,8 @@ struct DecoderContext {
   AVFrame* encoder_frame;
   AVPacket* encoder_packet;
   bool encoder_initialized;
+  bool stereo_upmix_active;
+  Ac3DspState ac3_dsp;
 };
 
 static jmethodID growOutputBufferMethod;
@@ -164,6 +199,10 @@ int decodePacket(DecoderContext* decoderContext, AVPacket* packet,
                  uint8_t* outputBuffer, int outputSize,
                  jint userCenterMixLevelDb,
                  jboolean downmixNormalizationEnabled,
+                 jboolean ac3DspEnabled,
+                 jint ac3GainDb,
+                 jint ac3NightModeLevel,
+                 jint ac3DialogueBoostDb,
                  GrowOutputBufferCallback growBuffer, jboolean endOfStream);
 
 int ac3TrailingSilenceSamples(int queuedSamples, int frameSize);
@@ -216,7 +255,18 @@ void limitInterleavedFloat(AudioLimiter* limiter, float* samples,
                            int sampleRate);
 
 void limitPlanarFloat(AudioLimiter* limiter, uint8_t** samples,
-                      int frameCount, int channelCount, int sampleRate);
+                      int frameCount, int channelCount, int sampleRate,
+                      float ceiling = 1.0f);
+
+void resetAc3Dsp(Ac3DspState* dsp);
+
+void configureAc3DspIfNeeded(Ac3DspState* dsp, int sampleRate,
+                             float initialGainDb, float initialCenterDb);
+
+void applyAc3PlanarFloatDsp(Ac3DspState* dsp, uint8_t** samples,
+                            int frameCount, int channelCount, int sampleRate,
+                            int gainDb, int nightModeLevel,
+                            int dialogueBoostDb);
 
 bool copyChannelLayout(const AVChannelLayout* source, AVChannelLayout* destination);
 
@@ -293,6 +343,10 @@ AUDIO_DECODER_FUNC(jint, ffmpegDecode, jlong context, jobject inputData,
                    jobject outputData, jint outputSize,
                    jint userCenterMixLevelDb,
                    jboolean downmixNormalizationEnabled,
+                   jboolean ac3DspEnabled,
+                   jint ac3GainDb,
+                   jint ac3NightModeLevel,
+                   jint ac3DialogueBoostDb,
                    jboolean endOfStream) {
   if (!context) {
     LOGE("Context must be non-NULL.");
@@ -323,6 +377,10 @@ AUDIO_DECODER_FUNC(jint, ffmpegDecode, jlong context, jobject inputData,
       decodePacket((DecoderContext*)context, packet, outputBuffer, outputSize,
                    userCenterMixLevelDb,
                    downmixNormalizationEnabled,
+                   ac3DspEnabled,
+                   ac3GainDb,
+                   ac3NightModeLevel,
+                   ac3DialogueBoostDb,
                    GrowOutputBufferCallback{env, thiz, decoderOutputBuffer},
                    endOfStream);
   av_packet_free(&packet);
@@ -409,6 +467,7 @@ AUDIO_DECODER_FUNC(jlong, ffmpegReset, jlong jContext, jbyteArray extraData) {
   avcodec_flush_buffers(codecContext);
   clearResampler(decoderContext);
   resetLimiter(&decoderContext->limiter);
+  resetAc3Dsp(&decoderContext->ac3_dsp);
   return (jlong)decoderContext;
 }
 
@@ -443,6 +502,7 @@ DecoderContext* createContext(JNIEnv* env, const AVCodec* codec,
   }
   decoderContext->transcode_to_ac3 = transcodeToAc3;
   resetLimiter(&decoderContext->limiter);
+  resetAc3Dsp(&decoderContext->ac3_dsp);
 
   AVCodecContext* codecContext = avcodec_alloc_context3(codec);
   if (!codecContext) {
@@ -664,6 +724,10 @@ int decodePacket(DecoderContext* decoderContext, AVPacket* packet,
                  uint8_t* outputBuffer, int outputSize,
                  jint userCenterMixLevelDb,
                  jboolean downmixNormalizationEnabled,
+                 jboolean ac3DspEnabled,
+                 jint ac3GainDb,
+                 jint ac3NightModeLevel,
+                 jint ac3DialogueBoostDb,
                  GrowOutputBufferCallback growBuffer, jboolean endOfStream) {
   AVCodecContext* codecContext = decoderContext->codec_context;
   bool deliverInput = packet->size > 0 || !endOfStream;
@@ -736,10 +800,22 @@ int decodePacket(DecoderContext* decoderContext, AVPacket* packet,
         return AUDIO_DECODER_ERROR_INVALID_DATA;
       }
 
-      if (decoderContext->downmix_active) {
+      const int encSampleRate = decoderContext->encoder_context->sample_rate;
+      const bool dspActive = ac3DspEnabled &&
+          (ac3GainDb != 0 || ac3NightModeLevel != AC3_NIGHT_MODE_OFF ||
+           (ac3DialogueBoostDb != 0 && nb_channels == 6));
+      if (dspActive) {
+        applyAc3PlanarFloatDsp(&decoderContext->ac3_dsp, converted_data,
+                               convertedSamples, nb_channels, encSampleRate,
+                               ac3GainDb, ac3NightModeLevel,
+                               ac3DialogueBoostDb);
         limitPlanarFloat(&decoderContext->limiter, converted_data,
-                         convertedSamples, nb_channels,
-                         decoderContext->encoder_context->sample_rate);
+                         convertedSamples, nb_channels, encSampleRate,
+                         AC3_DSP_LIMITER_CEILING);
+      } else if (decoderContext->downmix_active ||
+                 decoderContext->stereo_upmix_active) {
+        limitPlanarFloat(&decoderContext->limiter, converted_data,
+                         convertedSamples, nb_channels, encSampleRate, 1.0f);
       }
 
       av_audio_fifo_write(decoderContext->fifo, (void**)converted_data, convertedSamples);
@@ -884,6 +960,11 @@ int configureResampler(DecoderContext* decoderContext, AVFrame* frame,
     return result;
   }
 
+  bool isStereoUpmix =
+      decoderContext->transcode_to_ac3 &&
+      inputLayout.nb_channels == 2 &&
+      outputLayout.nb_channels == 6;
+
   if (isDownmixActive) {
     av_opt_set_double(resampleContext, "center_mix_level", centerMixLevel, 0);
     av_opt_set_double(resampleContext, "lfe_mix_level", LFE_MIX_LEVEL, 0);
@@ -893,6 +974,21 @@ int configureResampler(DecoderContext* decoderContext, AVFrame* frame,
          inputSampleFormat == AV_SAMPLE_FMT_FLTP) &&
         applyNormalization) {
       av_opt_set_double(resampleContext, "rematrix_maxval", 1.0, 0);
+    }
+  } else if (isStereoUpmix) {
+    // Kodi-inspired balanced Stereo (2.0) -> 5.1 (FL, FR, FC, LFE, BL/SL, BR/SR) upmix matrix.
+    // Rows are output channels (6), columns are input channels (2).
+    static const double STEREO_TO_51_MATRIX[6 * 2] = {
+        0.85,  0.00,  // FL
+        0.00,  0.85,  // FR
+        0.45,  0.45,  // FC (clean vocal phantom center)
+        0.25,  0.25,  // LFE (gentle sub fill)
+        0.50, -0.15,  // SL / BL (ambient width)
+       -0.15,  0.50   // SR / BR (ambient width)
+    };
+    int matrixResult = swr_set_matrix(resampleContext, STEREO_TO_51_MATRIX, 2);
+    if (matrixResult < 0) {
+      logError("swr_set_matrix (stereo->5.1)", matrixResult);
     }
   }
 
@@ -921,6 +1017,7 @@ int configureResampler(DecoderContext* decoderContext, AVFrame* frame,
   decoderContext->downmix_normalization_enabled = applyNormalization;
   decoderContext->has_center_mix_level = isDownmixActive;
   decoderContext->downmix_active = isDownmixActive;
+  decoderContext->stereo_upmix_active = isStereoUpmix;
   decoderContext->limiter.sample_rate =
       inputSampleRate > 0 ? static_cast<float>(inputSampleRate)
                           : LIMITER_DEFAULT_SAMPLE_RATE;
@@ -1036,6 +1133,7 @@ void clearResampler(DecoderContext* decoderContext) {
   decoderContext->downmix_normalization_enabled = false;
   decoderContext->has_center_mix_level = false;
   decoderContext->downmix_active = false;
+  decoderContext->stereo_upmix_active = false;
 
   // Free encoder resources on reset to allow reconfiguration with correct parameters
   if (decoderContext->encoder_context) {
@@ -1120,13 +1218,16 @@ void limitInterleavedFloat(AudioLimiter* limiter, float* samples,
 }
 
 void limitPlanarFloat(AudioLimiter* limiter, uint8_t** samples,
-                      int frameCount, int channelCount, int sampleRate) {
+                      int frameCount, int channelCount, int sampleRate,
+                      float ceiling) {
   if (!limiter || !samples || frameCount <= 0 || channelCount <= 0) {
     return;
   }
   if (sampleRate > 0) {
     limiter->sample_rate = static_cast<float>(sampleRate);
   }
+  const float safeCeiling = ceiling > 0.05f ? ceiling : 1.0f;
+  const float invCeiling = 1.0f / safeCeiling;
 
   for (int frame = 0; frame < frameCount; ++frame) {
     float highest = 0.0f;
@@ -1134,12 +1235,149 @@ void limitPlanarFloat(AudioLimiter* limiter, uint8_t** samples,
       float* channelSamples = reinterpret_cast<float*>(samples[channel]);
       highest = fmaxf(highest, fabsf(channelSamples[frame]));
     }
-    const float gain = getLimiterGain(limiter, highest);
+    const float gain = getLimiterGain(limiter, highest * invCeiling);
     if (gain < 1.0f) {
       for (int channel = 0; channel < channelCount; ++channel) {
         float* channelSamples = reinterpret_cast<float*>(samples[channel]);
-        channelSamples[frame] *= gain;
+        float v = channelSamples[frame] * gain;
+        if (v > 1.0f) v = 1.0f;
+        else if (v < -1.0f) v = -1.0f;
+        channelSamples[frame] = v;
       }
+    }
+  }
+}
+
+static inline float ac3DspDbToLinear(float db) {
+  return db == 0.0f ? 1.0f : powf(10.0f, db / 20.0f);
+}
+
+static inline float ac3DspCoeff(float seconds, float rate) {
+  return expf(-1.0f / (seconds * rate));
+}
+
+static float ac3DspCompressorTargetDb(float level, int nightModeLevel) {
+  float thresholdDb = 0.0f;
+  float ratio = 1.0f;
+  float makeupDb = 0.0f;
+  switch (nightModeLevel) {
+    case AC3_NIGHT_MODE_LIGHT:
+      thresholdDb = -12.0f; ratio = 2.0f; makeupDb = 6.0f;
+      break;
+    case AC3_NIGHT_MODE_MEDIUM:
+      thresholdDb = -15.0f; ratio = 3.0f; makeupDb = 10.0f;
+      break;
+    case AC3_NIGHT_MODE_STRONG:
+      thresholdDb = -25.0f; ratio = 6.0f; makeupDb = 15.0f;
+      break;
+    default:
+      return 0.0f;
+  }
+  const float clampedLevel = fmaxf(level, 1e-6f);
+  const float levelDb = 20.0f * log10f(clampedLevel);
+  const float over = levelDb - thresholdDb;
+  const float slope = (1.0f / ratio) - 1.0f;
+  float reduction = 0.0f;
+  if (over >= AC3_DSP_KNEE_DB * 0.5f) {
+    reduction = slope * over;
+  } else if (over > -AC3_DSP_KNEE_DB * 0.5f) {
+    const float kneePos = over + AC3_DSP_KNEE_DB * 0.5f;
+    reduction = slope * (kneePos * kneePos) / (2.0f * AC3_DSP_KNEE_DB);
+  }
+  float makeupWeight = (levelDb - AC3_DSP_MAKEUP_FADE_START_DB) / AC3_DSP_MAKEUP_FADE_RANGE_DB;
+  if (makeupWeight < 0.0f) makeupWeight = 0.0f;
+  else if (makeupWeight > 1.0f) makeupWeight = 1.0f;
+  return reduction + makeupDb * makeupWeight;
+}
+
+void resetAc3Dsp(Ac3DspState* dsp) {
+  if (!dsp) return;
+  memset(dsp, 0, sizeof(Ac3DspState));
+  dsp->gain_linear = 1.0f;
+  dsp->center_linear = 1.0f;
+  dsp->comp_linear = 1.0f;
+}
+
+void configureAc3DspIfNeeded(Ac3DspState* dsp, int sampleRate,
+                             float initialGainDb, float initialCenterDb) {
+  if (!dsp) return;
+  const float rate = sampleRate > 0 ? static_cast<float>(sampleRate) : LIMITER_DEFAULT_SAMPLE_RATE;
+  if (dsp->configured && fabsf(dsp->sample_rate - rate) < 1.0f) {
+    return;
+  }
+  const float blockRate = rate / static_cast<float>(AC3_DSP_BLOCK_FRAMES);
+  dsp->sample_rate = rate;
+  dsp->gain_smooth_coef = ac3DspCoeff(AC3_DSP_GAIN_SMOOTH_SECONDS, rate);
+  dsp->env_attack_coef = ac3DspCoeff(AC3_DSP_ENV_ATTACK_SECONDS, rate);
+  dsp->env_release_coef = ac3DspCoeff(AC3_DSP_ENV_RELEASE_SECONDS, rate);
+  dsp->comp_attack_coef = ac3DspCoeff(AC3_DSP_COMP_ATTACK_SECONDS, blockRate);
+  dsp->comp_release_coef = ac3DspCoeff(AC3_DSP_COMP_RELEASE_SECONDS, blockRate);
+  dsp->gain_linear = ac3DspDbToLinear(initialGainDb);
+  dsp->center_linear = ac3DspDbToLinear(initialCenterDb);
+  dsp->envelope = 0.0f;
+  dsp->comp_gain_db = 0.0f;
+  dsp->comp_linear = 1.0f;
+  dsp->comp_step = 0.0f;
+  dsp->block_position = 0;
+  dsp->configured = true;
+}
+
+void applyAc3PlanarFloatDsp(Ac3DspState* dsp, uint8_t** samples,
+                            int frameCount, int channelCount, int sampleRate,
+                            int gainDb, int nightModeLevel,
+                            int dialogueBoostDb) {
+  if (!dsp || !samples || frameCount <= 0 || channelCount <= 0) {
+    return;
+  }
+  const int centerIndex = (channelCount == 6) ? 2 : -1;
+  const float clampedGainDb = fminf(fmaxf(static_cast<float>(gainDb), 0.0f), 15.0f);
+  const float clampedCenterDb = centerIndex >= 0
+      ? fminf(fmaxf(static_cast<float>(dialogueBoostDb), 0.0f), 12.0f)
+      : 0.0f;
+  configureAc3DspIfNeeded(dsp, sampleRate, clampedGainDb, clampedCenterDb);
+
+  const float targetGain = ac3DspDbToLinear(clampedGainDb);
+  const float targetCenter = ac3DspDbToLinear(clampedCenterDb);
+
+  for (int frame = 0; frame < frameCount; ++frame) {
+    dsp->gain_linear = targetGain + dsp->gain_smooth_coef * (dsp->gain_linear - targetGain);
+    if (centerIndex >= 0) {
+      dsp->center_linear = targetCenter + dsp->gain_smooth_coef * (dsp->center_linear - targetCenter);
+    }
+    const float gain = dsp->gain_linear;
+
+    float peak = 0.0f;
+    for (int ch = 0; ch < channelCount; ++ch) {
+      float* chBuf = reinterpret_cast<float*>(samples[ch]);
+      float v = chBuf[frame];
+      if (!isfinite(v)) v = 0.0f;
+      if (ch == centerIndex) v *= dsp->center_linear;
+      chBuf[frame] = v;
+      peak = fmaxf(peak, fabsf(v * gain));
+    }
+
+    if (peak > dsp->envelope) {
+      dsp->envelope = peak + dsp->env_attack_coef * (dsp->envelope - peak);
+    } else {
+      dsp->envelope = peak + dsp->env_release_coef * (dsp->envelope - peak);
+    }
+
+    if (dsp->block_position == 0) {
+      const float targetCompDb = ac3DspCompressorTargetDb(dsp->envelope, nightModeLevel);
+      const float coef = (targetCompDb < dsp->comp_gain_db)
+          ? dsp->comp_attack_coef
+          : dsp->comp_release_coef;
+      dsp->comp_gain_db = targetCompDb + coef * (dsp->comp_gain_db - targetCompDb);
+      dsp->comp_step = (ac3DspDbToLinear(dsp->comp_gain_db) - dsp->comp_linear) /
+          static_cast<float>(AC3_DSP_BLOCK_FRAMES);
+    }
+    dsp->block_position = (dsp->block_position + 1) % AC3_DSP_BLOCK_FRAMES;
+    dsp->comp_linear += dsp->comp_step;
+
+    const float scale = gain * dsp->comp_linear;
+    for (int ch = 0; ch < channelCount; ++ch) {
+      float* chBuf = reinterpret_cast<float*>(samples[ch]);
+      chBuf[frame] *= scale;
     }
   }
 }

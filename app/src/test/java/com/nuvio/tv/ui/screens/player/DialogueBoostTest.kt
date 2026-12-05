@@ -159,6 +159,18 @@ class DialogueBoostTest {
         assertEquals(DialogueBoostState.AVAILABLE, state(mpv = true, bypass = true, mpvOut = 2))
         assertEquals(DialogueBoostState.MPV_MULTICHANNEL, state(mpv = true, mpvOut = 8))
         assertEquals(DialogueBoostState.STEREO_TRACK, state(mpv = true, track = 2, mpvOut = 2))
+        assertEquals(
+            DialogueBoostState.AVAILABLE,
+            dialogueBoostState(
+                isMpv = false,
+                isBypassing = true,
+                trackChannels = 6,
+                ffmpegDownmixActive = false,
+                pcmChannels = 0,
+                mpvOutputChannels = 0,
+                ffmpegAc3DspActive = true
+            )
+        )
     }
 
     @Test

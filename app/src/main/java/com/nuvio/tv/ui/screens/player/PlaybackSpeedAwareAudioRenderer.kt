@@ -115,7 +115,8 @@ internal class PlaybackSpeedAwareAudioRenderer(
         // bundled FFmpeg decoder handles, and only while softwareDecodersAvailable is
         // true, which already requires the FFmpeg renderer to be in the renderer list.
         if (playbackSpeedAwareAudioSink.isPolicyDeniedPassthrough(format) ||
-            playbackSpeedAwareAudioSink.isSurroundAacTranscodedToAc3(format)
+            playbackSpeedAwareAudioSink.isSurroundAacTranscodedToAc3(format) ||
+            playbackSpeedAwareAudioSink.isStereoUpmixTranscodedToAc3(format)
         ) {
             return emptyList()
         }

@@ -24,8 +24,10 @@ internal fun dialogueBoostState(
     trackChannels: Int,
     ffmpegDownmixActive: Boolean,
     pcmChannels: Int,
-    mpvOutputChannels: Int
+    mpvOutputChannels: Int,
+    ffmpegAc3DspActive: Boolean = false
 ): DialogueBoostState {
+    if (!isMpv && ffmpegAc3DspActive) return DialogueBoostState.AVAILABLE
     if (!isMpv && isBypassing) return DialogueBoostState.PASSTHROUGH
     if (trackChannels in 1..2) return DialogueBoostState.STEREO_TRACK
     if (isMpv) {
