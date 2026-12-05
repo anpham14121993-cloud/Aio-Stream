@@ -204,6 +204,8 @@ internal data class ExoConstructionFingerprint(
     val forceOpticalPassthroughActive: Boolean,
     val useSystemPassthrough: Boolean,
     val dtsHdTvPassthrough: Boolean = false,
+    val iecAc3Eac3Mode: com.nuvio.tv.data.local.IecAc3Eac3Mode = com.nuvio.tv.data.local.IecAc3Eac3Mode.AUTO,
+    val ac3FallbackToEac3: Boolean = true,
     val iecOff: Boolean = false,
     val initialForcePcm: Boolean,
     val audioPassthroughPolicy: com.nuvio.tv.core.player.AudioPassthroughPolicy,
@@ -1533,6 +1535,12 @@ internal fun PlayerRuntimeController.initializePlayer(
                 forceOpticalPassthrough = isForcePassthroughActive,
                 useSystemPassthrough = playerSettings.useSystemPassthrough,
                 dtsHdTvPassthrough = dtsHdTvPassthroughActive,
+                iecAc3Eac3Mode = if (playerSettings.useSystemPassthrough) {
+                    com.nuvio.tv.data.local.IecAc3Eac3Mode.RAW
+                } else {
+                    playerSettings.iecAc3Eac3Mode
+                },
+                ac3FallbackToEac3 = !playerSettings.useSystemPassthrough && playerSettings.ac3FallbackToEac3,
                 iecOff = iecOffStreamUrls.contains(url),
                 onIecFailed = {
                     Handler(Looper.getMainLooper()).post { onOwnIecOutputFailed() }
@@ -1691,6 +1699,12 @@ internal fun PlayerRuntimeController.initializePlayer(
                 forceOpticalPassthroughActive = isForcePassthroughActive,
                 useSystemPassthrough = playerSettings.useSystemPassthrough,
                 dtsHdTvPassthrough = dtsHdTvPassthroughActive,
+                iecAc3Eac3Mode = if (playerSettings.useSystemPassthrough) {
+                    com.nuvio.tv.data.local.IecAc3Eac3Mode.RAW
+                } else {
+                    playerSettings.iecAc3Eac3Mode
+                },
+                ac3FallbackToEac3 = !playerSettings.useSystemPassthrough && playerSettings.ac3FallbackToEac3,
                 iecOff = iecOffStreamUrls.contains(url),
                 initialForcePcm = hasTriedAudioPcmFallback,
                 audioPassthroughPolicy = surroundResolution.policy,
@@ -3594,6 +3608,8 @@ private class SubtitleOffsetRenderersFactory(
     private val forceOpticalPassthrough: Boolean,
     private val useSystemPassthrough: Boolean,
     private val dtsHdTvPassthrough: Boolean = false,
+    private val iecAc3Eac3Mode: com.nuvio.tv.data.local.IecAc3Eac3Mode = com.nuvio.tv.data.local.IecAc3Eac3Mode.AUTO,
+    private val ac3FallbackToEac3: Boolean = true,
     private val iecOff: Boolean = false,
     private val onIecFailed: (() -> Unit)? = null,
     private val deniedTranscodeMimes: Set<String>,
@@ -3775,7 +3791,13 @@ private class SubtitleOffsetRenderersFactory(
             dtsHdIecEnabled = !dtsHdTvPassthrough,
             outputRouteKey = { AudioOutputRouteDetector.detect(context)?.key },
             // Small boxes keep the full DTS queue: the keep-alive's short queue cannot ride out their long GC pauses.
-            dtsKeepAliveEnabled = !smallBox
+            dtsKeepAliveEnabled = !smallBox,
+            ac3Eac3IecMode = if (useSystemPassthrough || bluetoothForcePcm || ttsForcePcm || iecOff) {
+                com.nuvio.tv.data.local.IecAc3Eac3Mode.RAW
+            } else {
+                iecAc3Eac3Mode
+            },
+            ac3FallbackToEac3 = !useSystemPassthrough && !bluetoothForcePcm && !ttsForcePcm && ac3FallbackToEac3
         )
         val playbackSpeedAwareAudioSink = PlaybackSpeedAwareAudioSink(
             sink = iecAudioSink,

@@ -143,6 +143,7 @@ data class PlayerUiState(
     val showSpeedDialog: Boolean = false,
     val showMoreDialog: Boolean = false,
     val dimHdrOverlays: Boolean = false,
+    val hdrOverlayBrightnessPercent: Int = DEFAULT_HDR_OVERLAY_BRIGHTNESS_PERCENT,
     val isHdrVideo: Boolean = false,
     // Subtitle style settings
     val subtitleStyle: SubtitleStyleSettings = SubtitleStyleSettings(),

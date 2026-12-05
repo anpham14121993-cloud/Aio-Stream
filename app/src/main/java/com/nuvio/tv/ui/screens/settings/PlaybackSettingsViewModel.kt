@@ -177,6 +177,14 @@ class PlaybackSettingsViewModel @Inject constructor(
         playerSettingsDataStore.setDtsHdTvPassthrough(enabled)
     }
 
+    suspend fun setIecAc3Eac3Mode(mode: com.nuvio.tv.data.local.IecAc3Eac3Mode) {
+        playerSettingsDataStore.setIecAc3Eac3Mode(mode)
+    }
+
+    suspend fun setAc3FallbackToEac3(enabled: Boolean) {
+        playerSettingsDataStore.setAc3FallbackToEac3(enabled)
+    }
+
     fun resetIecPassthroughProbe() {
         _iecProbeFeedback.tryEmit(IecProbeFeedback.STARTED)
         PlatformIecAudioTrackFactory.resetIec61937Probe { usable ->
@@ -268,6 +276,10 @@ class PlaybackSettingsViewModel @Inject constructor(
 
     suspend fun setDimHdrOverlays(enabled: Boolean) {
         playerSettingsDataStore.setDimHdrOverlays(enabled)
+    }
+
+    suspend fun setHdrOverlayBrightnessPercent(percent: Int) {
+        playerSettingsDataStore.setHdrOverlayBrightnessPercent(percent)
     }
 
     suspend fun setPauseOverlayEnabled(enabled: Boolean) {

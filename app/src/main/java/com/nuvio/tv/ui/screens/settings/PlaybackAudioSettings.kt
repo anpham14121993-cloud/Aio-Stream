@@ -14,6 +14,7 @@ import com.nuvio.tv.data.local.AVAILABLE_SUBTITLE_LANGUAGES
 import com.nuvio.tv.data.local.AudioLanguageOption
 import com.nuvio.tv.data.local.AudioOutputChannels
 import com.nuvio.tv.data.local.DeniedCodecHandling
+import com.nuvio.tv.data.local.IecAc3Eac3Mode
 import com.nuvio.tv.data.local.NightModeLevel
 import com.nuvio.tv.data.local.PlayerPreference
 import com.nuvio.tv.data.local.PlayerSettings
@@ -259,6 +260,20 @@ private fun SurroundSettingsRows(
         )
     }
     SettingsActionRow(
+        title = stringResource(R.string.audio_iec_ac3_eac3_mode),
+        subtitle = stringResource(R.string.audio_iec_ac3_eac3_mode_sub),
+        value = iecAc3Eac3ModeLabel(settings.iecAc3Eac3Mode),
+        enabled = enabled && !settings.useSystemPassthrough,
+        onClick = { onOpenDialog(PlaybackDialog.IEC_AC3_EAC3_MODE) }
+    )
+    SettingsToggleRow(
+        title = stringResource(R.string.audio_ac3_fallback_to_eac3),
+        subtitle = stringResource(R.string.audio_ac3_fallback_to_eac3_sub),
+        checked = settings.ac3FallbackToEac3,
+        onToggle = { onUpdate { setAc3FallbackToEac3(!settings.ac3FallbackToEac3) } },
+        enabled = enabled && !settings.useSystemPassthrough
+    )
+    SettingsActionRow(
         title = stringResource(R.string.audio_surround_reset_iec_probe),
         subtitle = stringResource(R.string.audio_surround_reset_iec_probe_sub),
         enabled = enabled && !settings.useSystemPassthrough,
@@ -333,6 +348,13 @@ private fun surroundFormatModeLabel(mode: SurroundFormatMode): String = when (mo
 private fun dtsHdTvPassthroughLabel(tvPassthrough: Boolean): String = stringResource(
     if (tvPassthrough) R.string.audio_dtshd_tv_passthrough_tv else R.string.audio_dtshd_tv_passthrough_standard
 )
+
+@Composable
+private fun iecAc3Eac3ModeLabel(mode: IecAc3Eac3Mode): String = when (mode) {
+    IecAc3Eac3Mode.AUTO -> stringResource(R.string.audio_iec_ac3_eac3_mode_auto)
+    IecAc3Eac3Mode.RAW -> stringResource(R.string.audio_iec_ac3_eac3_mode_raw)
+    IecAc3Eac3Mode.IEC_61937 -> stringResource(R.string.audio_iec_ac3_eac3_mode_iec)
+}
 
 @Composable
 private fun surroundChannelTargetLabel(target: SurroundChannelTarget): String = when (target) {
@@ -423,6 +445,21 @@ internal fun AudioSettingsDialogs(
             onDismiss = onDismiss,
             width = 460.dp,
             maxHeight = 320.dp
+        )
+        PlaybackDialog.IEC_AC3_EAC3_MODE -> SettingsSingleChoiceDialog(
+            title = stringResource(R.string.audio_iec_ac3_eac3_mode),
+            subtitle = stringResource(R.string.audio_iec_ac3_eac3_mode_sub),
+            options = IecAc3Eac3Mode.entries.map { mode ->
+                SettingsPickerOption(mode, iecAc3Eac3ModeLabel(mode))
+            },
+            selectedValue = settings.iecAc3Eac3Mode,
+            onOptionSelected = { mode ->
+                onUpdate { setIecAc3Eac3Mode(mode) }
+                onDismiss()
+            },
+            onDismiss = onDismiss,
+            width = 480.dp,
+            maxHeight = 360.dp
         )
         else -> Unit
     }

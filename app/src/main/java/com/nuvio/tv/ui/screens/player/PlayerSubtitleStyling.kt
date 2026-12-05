@@ -8,12 +8,12 @@ import androidx.media3.ui.SubtitleView
 
 // Media3 supports only a subset of ASS; attached fonts and full typesetting need libass.
 @OptIn(UnstableApi::class)
-internal fun SubtitleView.applyEmbeddedAssStyle(dimHdr: Boolean = false) {
+internal fun SubtitleView.applyEmbeddedAssStyle(dimHdr: Boolean = false, dimMaxLuma: Double = 180.0) {
     setApplyEmbeddedStyles(true)
     setApplyEmbeddedFontSizes(true)
     setStyle(
         CaptionStyleCompat(
-            if (dimHdr) capSubtitleHighlight(Color.WHITE) else Color.WHITE,
+            if (dimHdr) capSubtitleHighlight(Color.WHITE, dimMaxLuma) else Color.WHITE,
             Color.TRANSPARENT,
             Color.TRANSPARENT,
             CaptionStyleCompat.EDGE_TYPE_NONE,

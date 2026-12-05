@@ -4230,6 +4230,13 @@
     <string name="audio_dtshd_tv_passthrough_sub">Chọn Truyền thẳng qua TV nếu loa thanh chỉ hiện DTS thường hoặc không phát gì với phim DTS-HD hay DTS:X.</string>
     <string name="audio_dtshd_tv_passthrough_standard">Tiêu chuẩn</string>
     <string name="audio_dtshd_tv_passthrough_tv">Truyền thẳng qua TV</string>
+    <string name="audio_iec_ac3_eac3_mode">Đóng gói AC-3 / E-AC-3 (IEC 61937)</string>
+    <string name="audio_iec_ac3_eac3_mode_sub">Chọn IEC 61937 nếu thiết bị/cổng Optical bị mất tiếng hoặc rè khi truyền thẳng AC-3/E-AC-3 RAW. Tự động dùng RAW trước và chuyển sang IEC 61937 khi RAW không hỗ trợ.</string>
+    <string name="audio_iec_ac3_eac3_mode_auto">Tự động (RAW → IEC 61937)</string>
+    <string name="audio_iec_ac3_eac3_mode_raw">RAW (mặc định Android)</string>
+    <string name="audio_iec_ac3_eac3_mode_iec">Ép đóng gói IEC 61937</string>
+    <string name="audio_ac3_fallback_to_eac3">Dự phòng AC-3 qua kênh E-AC-3</string>
+    <string name="audio_ac3_fallback_to_eac3_sub">Khi thiết bị chỉ báo hỗ trợ E-AC-3 mà từ chối AC-3 thường, tự gửi AC-3 dưới dạng E-AC-3 tương thích ngược (giống cơ chế Kodi).</string>
     <string name="sub_libass_render_scale">Độ phân giải kết xuất phụ đề</string>
     <string name="sub_libass_render_scale_sub">Độ phân giải thấp hơn giúp tăng hiệu năng khi xử lý hiệu ứng phụ đề phức tạp nhưng làm giảm độ sắc nét</string>
     <string name="sub_libass_render_mode">Chế độ kết xuất ASS</string>
@@ -4277,6 +4284,10 @@
     <string name="assessment_suggested">Đề xuất: %1$s</string>
     <string name="playback_dim_hdr_overlays">Làm mờ điều khiển khi HDR</string>
     <string name="playback_dim_hdr_overlays_sub">Điều khiển trình phát dịu hơn khi phát HDR, HLG và Dolby Vision. Độ sáng video không đổi. Phụ đề trong HDR theo kiểu HDR trong cài đặt phụ đề.</string>
+    <string name="playback_hdr_overlay_brightness">Độ sáng giao diện &amp; phụ đề HDR</string>
+    <string name="playback_hdr_overlay_brightness_sub">Điều chỉnh mức độ dịu của điều khiển và phụ đề sáng khi phát HDR/Dolby Vision (từ 30%% đến 100%% độ sáng theo công thức Kodi).</string>
+    <string name="playback_hdr_overlay_brightness_default">%1$d%% (%2$d%% sáng — Mặc định)</string>
+    <string name="playback_hdr_overlay_brightness_value">%1$d%% (%2$d%% sáng)</string>
     <string name="subtitle_outline_sub">Đường viền quanh mỗi chữ</string>
     <string name="subtitle_outline_thin">Mỏng</string>
     <string name="subtitle_outline_normal">Bình thường</string>

@@ -1609,6 +1609,8 @@ fun PlayerScreen(
             }
         }
         val dimHdr = uiState.dimHdrOverlays && (if (uiState.internalPlayerEngine == InternalPlayerEngine.MVP_PLAYER) mpvHdr else uiState.isHdrVideo)
+        val dimHdrScale = hdrOverlayColorScale(uiState.hdrOverlayBrightnessPercent)
+        val dimHdrSubtitleMaxLuma = subtitleHighlightCapForScale(dimHdrScale)
         // Video Player
         val postPlayRecommendationPlayerWidth by animateFloatAsState(
             targetValue = if (postPlayRecommendationState.isVisible) 0.32f else 1f,
@@ -1775,6 +1777,7 @@ fun PlayerScreen(
                             letterboxMaskEnabled = !(transparentLetterbox && playerSurfaceIsFullscreen),
                             subtitleStyle = uiState.effectiveSubtitleStyle,
                             dimAssOnHdr = uiState.isEditingHdrSubtitleStyle,
+                            dimAssMaxLuma = dimHdrSubtitleMaxLuma,
                             subtitleLiftPx = subtitleLiftPx,
                             hideSubtitlesVisually = hideSubtitlesVisually,
                             onBindSubtitleView = viewModel::bindExoSubtitleView,
@@ -1845,7 +1848,7 @@ fun PlayerScreen(
 
         // Keep recommendation trailers and the small video window outside the UI dim layer.
         // Controls remain above that window, preserving the existing overlay ordering.
-        Box(Modifier.fillMaxSize().zIndex(3f).hdrOverlayDim(dimHdr)) {
+        Box(Modifier.fillMaxSize().zIndex(3f).hdrOverlayDim(dimHdr, dimHdrScale)) {
             LoadingOverlay(
                 visible = (uiState.showLoadingOverlay || uiState.showEpisodeAutoPlayLoadingOverlay) &&
                     uiState.error == null && !postPlayRecommendationState.isVisible,
@@ -2903,7 +2906,7 @@ fun PlayerScreen(
                     currentSpeed = uiState.playbackSpeed,
                     onSpeedSelected = { viewModel.onEvent(PlayerEvent.OnSetPlaybackSpeed(it)) },
                     onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissTransientOverlay) },
-                    brightness = if (dimHdr) HDR_OVERLAY_COLOR_SCALE else 1f
+                    brightness = if (dimHdr) dimHdrScale else 1f
                 )
             }
         }
@@ -3015,6 +3018,7 @@ private fun ExoPlayerSurface(
     letterboxMaskEnabled: Boolean,
     subtitleStyle: SubtitleStyleSettings,
     dimAssOnHdr: Boolean,
+    dimAssMaxLuma: Double = 180.0,
     subtitleLiftPx: Float,
     hideSubtitlesVisually: Boolean = false,
     onBindSubtitleView: (androidx.media3.ui.SubtitleView?) -> Unit = {},
@@ -3030,6 +3034,7 @@ private fun ExoPlayerSurface(
     val latestSubtitleStyle by rememberUpdatedState(subtitleStyle)
     val latestSubtitleLiftPx by rememberUpdatedState(subtitleLiftPx)
     val latestDimAssOnHdr by rememberUpdatedState(dimAssOnHdr)
+    val latestDimAssMaxLuma by rememberUpdatedState(dimAssMaxLuma)
     val latestUseLibass by rememberUpdatedState(useLibass)
     val latestLibassRenderMode by rememberUpdatedState(libassRenderMode)
     val latestHideSubtitlesVisually by rememberUpdatedState(hideSubtitlesVisually)
@@ -3132,7 +3137,8 @@ private fun ExoPlayerSurface(
                         latestSubtitleStyle,
                         force = true,
                         liftPx = latestSubtitleLiftPx,
-                        dimAssOnHdr = latestDimAssOnHdr
+                        dimAssOnHdr = latestDimAssOnHdr,
+                        dimAssMaxLuma = latestDimAssMaxLuma
                     )
                     val subVis = if (latestHideSubtitlesVisually) android.view.View.GONE else android.view.View.VISIBLE
                     playerView.subtitleView?.visibility = subVis
@@ -3239,8 +3245,13 @@ private fun ExoPlayerSurface(
         }
     }
 
-    LaunchedEffect(playerView, subtitleStyle, subtitleLiftPx, dimAssOnHdr, hideSubtitlesVisually) {
-        playerView.applySubtitleStyleIfNeeded(subtitleStyle, liftPx = subtitleLiftPx, dimAssOnHdr = dimAssOnHdr)
+    LaunchedEffect(playerView, subtitleStyle, subtitleLiftPx, dimAssOnHdr, dimAssMaxLuma, hideSubtitlesVisually) {
+        playerView.applySubtitleStyleIfNeeded(
+            subtitleStyle,
+            liftPx = subtitleLiftPx,
+            dimAssOnHdr = dimAssOnHdr,
+            dimAssMaxLuma = dimAssMaxLuma
+        )
         playerView.subtitleView?.visibility = if (hideSubtitlesVisually) {
             android.view.View.GONE
         } else {
@@ -3359,7 +3370,8 @@ private data class SubtitleAppliedConfig(
     val style: SubtitleStyleSettings,
     val isAss: Boolean,
     val liftPx: Float,
-    val dimAssOnHdr: Boolean
+    val dimAssOnHdr: Boolean,
+    val dimAssMaxLuma: Double
 )
 
 internal const val EXO_SUBTITLE_BASE_SP = 24f
@@ -3471,10 +3483,11 @@ internal fun PlayerView.applySubtitleStyleIfNeeded(
     subtitleStyle: SubtitleStyleSettings,
     force: Boolean = false,
     liftPx: Float = 0f,
-    dimAssOnHdr: Boolean = false
+    dimAssOnHdr: Boolean = false,
+    dimAssMaxLuma: Double = 180.0
 ) {
     val isAss = isAssOrSsaSubtitleSelected()
-    val config = SubtitleAppliedConfig(subtitleStyle, isAss, liftPx, isAss && dimAssOnHdr)
+    val config = SubtitleAppliedConfig(subtitleStyle, isAss, liftPx, isAss && dimAssOnHdr, if (isAss && dimAssOnHdr) dimAssMaxLuma else 180.0)
     if (!force && getTag(R.id.player_view_subtitle_style_tag) == config) {
         return
     }
@@ -3487,7 +3500,7 @@ internal fun PlayerView.applySubtitleStyleIfNeeded(
     setTag(R.id.player_view_subtitle_style_tag, config)
     subView.apply {
         if (isAss) {
-            applyEmbeddedAssStyle(dimHdr = dimAssOnHdr)
+            applyEmbeddedAssStyle(dimHdr = dimAssOnHdr, dimMaxLuma = dimAssMaxLuma)
             reportSubtitleTextMetrics()
             return
         }

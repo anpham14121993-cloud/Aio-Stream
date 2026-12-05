@@ -36,4 +36,23 @@ class HdrOverlayDimTest {
         val result = hdrOverlayColor(argb(178, 255, 255, 255))
         assertEquals(argb(178, 180, 180, 180), result)
     }
+
+    @Test
+    fun `kodi hdr brightness formula spans 30 to 100 percent and preserves default`() {
+        assertEquals(0.30f, hdrOverlayColorScale(0), 0.0001f)
+        assertEquals(HDR_OVERLAY_COLOR_SCALE, hdrOverlayColorScale(DEFAULT_HDR_OVERLAY_BRIGHTNESS_PERCENT), 0.0001f)
+        assertEquals(1.00f, hdrOverlayColorScale(100), 0.0001f)
+        assertEquals(0.30f, hdrOverlayColorScale(-10), 0.0001f)
+        assertEquals(1.00f, hdrOverlayColorScale(150), 0.0001f)
+    }
+
+    @Test
+    fun `custom brightness scales overlay and subtitle highlights together`() {
+        val white = argb(255, 255, 255, 255)
+        val lowScale = hdrOverlayColorScale(0)
+        assertEquals(argb(255, 77, 77, 77), hdrOverlayColor(white, lowScale))
+        assertEquals(argb(255, 77, 77, 77), capSubtitleHighlight(white, subtitleHighlightCapForScale(lowScale)))
+        assertEquals(white, hdrOverlayColor(white, hdrOverlayColorScale(100)))
+        assertEquals(white, capSubtitleHighlight(white, subtitleHighlightCapForScale(hdrOverlayColorScale(100))))
+    }
 }

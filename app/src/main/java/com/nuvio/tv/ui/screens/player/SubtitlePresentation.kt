@@ -26,18 +26,23 @@ internal fun isHdrVideoFormat(mime: String?, transfer: Int?): Boolean =
 internal fun isHdrVideoFormat(format: Format?): Boolean = format != null &&
     isHdrVideoFormat(format.sampleMimeType, PlaybackVideoColorTransfer.of(format))
 
+internal fun subtitleHighlightCapForScale(scale: Float): Double =
+    (255.0 * scale.coerceIn(0.3f, 1f))
+
 /** Cap only bright, visible colours; preserve hue, alpha and already-dim subtitles. */
-internal fun capSubtitleHighlight(argb: Int): Int {
+internal fun capSubtitleHighlight(argb: Int, maxLuma: Double = 180.0): Int {
+    val cap = maxLuma.coerceIn(76.5, 255.0)
+    if (cap >= 254.9) return argb
     val a = (argb ushr 24) and 255
-    if (a <= 180) return argb
+    if (a <= cap) return argb
     val r = (argb ushr 16) and 255
     val g = (argb ushr 8) and 255
     val b = argb and 255
     val brightness = (.2126 * r + .7152 * g + .0722 * b) * a / 255.0
-    if (brightness <= 180.0) return argb
-    val scale = 180.0 / brightness
-    return (a shl 24) or ((r * scale).roundToInt() shl 16) or
-        ((g * scale).roundToInt() shl 8) or (b * scale).roundToInt()
+    if (brightness <= cap) return argb
+    val scale = cap / brightness
+    return (a shl 24) or ((r * scale).roundToInt().coerceIn(0, 255) shl 16) or
+        ((g * scale).roundToInt().coerceIn(0, 255) shl 8) or (b * scale).roundToInt().coerceIn(0, 255)
 }
 
 /** Keep the horizontal centre and bottom baseline stable when resizing image subtitles. */
@@ -96,9 +101,17 @@ internal class SubtitlePresentation {
     }
     private var originalBitmap: Bitmap? = null
     private var dimmedBitmap: Bitmap? = null
+    private var lastDimMaxLuma: Double = Double.NaN
 
     @Synchronized
-    fun apply(input: Cue, style: SubtitleStyleSettings, dim: Boolean, preserveAss: Boolean, edgeSpan: SubtitleEdgeSpan? = null): Cue {
+    fun apply(
+        input: Cue,
+        style: SubtitleStyleSettings,
+        dim: Boolean,
+        preserveAss: Boolean,
+        edgeSpan: SubtitleEdgeSpan? = null,
+        dimMaxLuma: Double = 180.0
+    ): Cue {
         val cue = originalOf(input) ?: input
         var builder: Cue.Builder? = null
         val text = cue.text
@@ -120,7 +133,7 @@ internal class SubtitlePresentation {
                     result.setSpan(SubtitleBoldItalicSpan(), start, end, flags)
                     changed = true
                 } else if (dim && span is ForegroundColorSpan) {
-                    val color = capSubtitleHighlight(span.foregroundColor)
+                    val color = capSubtitleHighlight(span.foregroundColor, dimMaxLuma)
                     if (color != span.foregroundColor) {
                         val start = result.getSpanStart(span)
                         val end = result.getSpanEnd(span)
@@ -157,16 +170,17 @@ internal class SubtitlePresentation {
                 }
             }
             if (dim && bitmap.width.toLong() * bitmap.height <= 4_194_304) {
-                if (originalBitmap !== bitmap) {
+                if (originalBitmap !== bitmap || lastDimMaxLuma != dimMaxLuma) {
                     val pixels = IntArray(bitmap.width * bitmap.height)
                     bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
                     var changed = false
                     for (i in pixels.indices) {
-                        val capped = capSubtitleHighlight(pixels[i])
+                        val capped = capSubtitleHighlight(pixels[i], dimMaxLuma)
                         if (capped != pixels[i]) { pixels[i] = capped; changed = true }
                     }
                     dimmedBitmap = if (changed) Bitmap.createBitmap(pixels, bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888) else bitmap
                     originalBitmap = bitmap
+                    lastDimMaxLuma = dimMaxLuma
                 }
                 if (dimmedBitmap !== bitmap) builder = (builder ?: cue.buildUpon()).setBitmap(requireNotNull(dimmedBitmap))
             }
@@ -189,9 +203,11 @@ internal fun PlayerRuntimeController.presentSubtitleCue(cue: Cue): Cue {
     val url = state.selectedAddonSubtitle?.url.orEmpty()
     val ass = codec.contains("ass", true) || codec.contains("ssa", true) ||
         url.contains(".ass", true) || url.contains(".ssa", true)
+    val dimCap = subtitleHighlightCapForScale(hdrOverlayColorScale(state.hdrOverlayBrightnessPercent))
     return subtitlePresentation.apply(
         cue, state.subtitleStyle, state.isEditingHdrSubtitleStyle, ass || (codec.isBlank() && url.isBlank()),
-        if (ass) null else subtitleEdgeSpan(state.subtitleStyle)
+        if (ass) null else subtitleEdgeSpan(state.subtitleStyle),
+        dimMaxLuma = dimCap
     )
 }
 

@@ -63,6 +63,9 @@ internal fun interface IecAudioTrackFactory {
 
     fun iec61937Ready(): Boolean = false
 
+    /** True when stereo 48 kHz IEC 61937 (S/PDIF / Optical AC-3) is usable, even if 192 kHz HBR is not. */
+    fun iec48kReady(): Boolean = iec61937Ready()
+
     fun iec61937ReadyAt(sampleRate: Int): Boolean =
         sampleRate == 192_000 && iec61937Ready()
 
@@ -79,6 +82,13 @@ internal fun interface IecAudioTrackFactory {
         sessionId: Int,
         trueHd: Boolean
     ): IecAudioTrack? = open(sampleRate, channelCount, bufferSizeBytes, sessionId)
+
+    /** Opens a stereo (2ch 16-bit) IEC 61937 track for AC-3 (32/44.1/48 kHz) or E-AC-3 (4x rate). */
+    fun openStandardIec(
+        sampleRate: Int,
+        bufferSizeBytes: Int,
+        sessionId: Int
+    ): IecAudioTrack? = openHbr(sampleRate, channelCount = 2, bufferSizeBytes = bufferSizeBytes, sessionId = sessionId, trueHd = false)
 }
 
 internal class PlatformIecAudioTrackFactory : IecAudioTrackFactory {
@@ -97,9 +107,12 @@ internal class PlatformIecAudioTrackFactory : IecAudioTrackFactory {
 
     override fun iec61937Ready(): Boolean = iec61937Usable
 
+    override fun iec48kReady(): Boolean = iec48kUsable || iec61937Usable
+
     override fun iec61937ReadyAt(sampleRate: Int): Boolean = when (sampleRate) {
         176_400 -> iec176400Usable
         192_000 -> iec61937Usable
+        48_000, 44_100, 32_000 -> iec48kUsable || iec61937Usable
         else -> false
     }
 
@@ -203,6 +216,32 @@ internal class PlatformIecAudioTrackFactory : IecAudioTrackFactory {
         return null
     }
 
+    override fun openStandardIec(
+        sampleRate: Int,
+        bufferSizeBytes: Int,
+        sessionId: Int
+    ): IecAudioTrack? {
+        val mask = AudioFormat.CHANNEL_OUT_STEREO
+        val track = createTrack(
+            sampleRate,
+            mask,
+            AudioFormat.ENCODING_IEC61937,
+            bufferSizeBytes,
+            sessionId
+        ) ?: return null
+        Log.i(
+            TAG,
+            "opened standard IEC61937 $sampleRate/2 ${bufferDescription(track, sampleRate, 2)}"
+        )
+        return PlatformIecAudioTrack(
+            track.first,
+            sampleRate,
+            4,
+            HbrPayload.IEC_BURST,
+            track.second
+        )
+    }
+
     private fun createTrack(
         sampleRate: Int,
         channelMask: Int,
@@ -302,6 +341,12 @@ internal class PlatformIecAudioTrackFactory : IecAudioTrackFactory {
         @Volatile
         private var iec176400Probed: Boolean = false
 
+        @Volatile
+        private var iec48kUsable: Boolean = false
+
+        @Volatile
+        private var iec48kProbed: Boolean = false
+
         private val iec61937ProbeRunning = AtomicBoolean(false)
 
         @Volatile
@@ -317,6 +362,8 @@ internal class PlatformIecAudioTrackFactory : IecAudioTrackFactory {
             iec61937Usable = false
             iec176400Usable = false
             iec176400Probed = false
+            iec48kUsable = false
+            iec48kProbed = false
             iec61937ProbeExhausted = false
             iec61937KnownUnusable = false
             iec61937ProbeRealFailures = 0
@@ -333,7 +380,10 @@ internal class PlatformIecAudioTrackFactory : IecAudioTrackFactory {
         fun invalidateIec61937ProbeMemo(routeChanged: Boolean = false) {
             iec61937ProbeExhausted = false
             iec61937ProbeRealFailures = 0
-            if (routeChanged) iec61937KnownUnusable = false
+            if (routeChanged) {
+                iec61937KnownUnusable = false
+                iec48kProbed = false
+            }
         }
 
         fun startIec61937Probe(ignoreLivePassthrough: Boolean = false) {
@@ -350,10 +400,11 @@ internal class PlatformIecAudioTrackFactory : IecAudioTrackFactory {
                     )
                     if (min <= 0) {
                         Log.i(TAG, "IEC61937 probe: minBufferSize=$min")
+                        probe48kStereo()
                         iec61937ProbeExhausted = true
                         iec61937KnownUnusable = true
                         onIecExhausted(mask)
-                        reportProbeResult(false)
+                        reportProbeResult(iec48kUsable)
                         return@Thread
                     }
                     var firstInThisRun = true
@@ -408,6 +459,7 @@ internal class PlatformIecAudioTrackFactory : IecAudioTrackFactory {
                             Log.i(TAG, "IEC61937 probe: usable on attempt ${attempt + 1}")
                             // 176.4 kHz is settled first, so a 44.1 kHz TrueHD selection made on this call finds its route.
                             probe176400(mask)
+                            probe48kStereo()
                             iec61937ReadyListener?.invoke()
                             reportProbeResult(true)
                             return@Thread
@@ -419,10 +471,11 @@ internal class PlatformIecAudioTrackFactory : IecAudioTrackFactory {
                             "IEC61937 probe: not usable, real attempt $attempt of $PROBE_ATTEMPTS"
                         )
                     }
+                    probe48kStereo()
                     iec61937ProbeExhausted = true
                     iec61937KnownUnusable = true
                     onIecExhausted(mask)
-                    reportProbeResult(false)
+                    reportProbeResult(iec48kUsable)
                 } finally {
                     iec61937ProbeRunning.set(false)
                 }
@@ -455,6 +508,29 @@ internal class PlatformIecAudioTrackFactory : IecAudioTrackFactory {
             LiveDirectAudioPlayback.setOnPassthroughLiveCleared {
                 startIec61937Probe()
             }
+        }
+
+        private fun probe48kStereo() {
+            if (iec48kProbed) return
+            val mask = AudioFormat.CHANNEL_OUT_STEREO
+            val min = AudioTrack.getMinBufferSize(48_000, mask, AudioFormat.ENCODING_IEC61937)
+            if (min <= 0) {
+                Log.i(TAG, "IEC61937 48k stereo probe: minBufferSize=$min")
+                iec48kProbed = true
+                return
+            }
+            val opened = synchronized(DirectOpenProbeLock) {
+                val track = try {
+                    createTrackStatic(48_000, mask, AudioFormat.ENCODING_IEC61937, min)
+                } catch (_: Exception) {
+                    null
+                }
+                track?.release()
+                track != null
+            }
+            iec48kUsable = opened
+            iec48kProbed = true
+            Log.i(TAG, "IEC61937 48k stereo probe: ${if (opened) "usable" else "not usable"}")
         }
 
         private fun probe176400(mask: Int) {

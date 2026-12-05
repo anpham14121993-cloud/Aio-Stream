@@ -7,6 +7,7 @@ internal object Iec61937Packer {
     const val PREAMBLE1: Short = 0xF872.toShort()
     const val PREAMBLE2: Short = 0x4E1F
     const val TYPE_AC3 = 0x01
+    const val TYPE_PAUSE = 0x03
     const val TYPE_DTS1 = 0x0B
     const val TYPE_DTS2 = 0x0C
     const val TYPE_DTS3 = 0x0D
@@ -14,6 +15,11 @@ internal object Iec61937Packer {
     const val TYPE_EAC3 = 0x15
     const val TYPE_TRUEHD = 0x16
     const val DATA_OFFSET = 8
+    const val AC3_FRAME_SAMPLES = 1536
+    const val AC3_IEC_SIZE = AC3_FRAME_SAMPLES * 4 // 6144 bytes (stereo 16-bit)
+    const val EAC3_FRAME_SAMPLES = 6144
+    const val EAC3_IEC_SIZE = EAC3_FRAME_SAMPLES * 4 // 24576 bytes (stereo 16-bit at 4x rate)
+    const val EAC3_MAX_PAYLOAD_SIZE = EAC3_IEC_SIZE - DATA_OFFSET
     const val TRUEHD_IEC_SIZE = 61440
     const val TRUEHD_LENGTH_FIELD = 61424
     const val DTSHD_START_CODE_SIZE = 12
@@ -173,6 +179,181 @@ internal object Iec61937Packer {
         32768 -> 6
         65536 -> 7
         else -> 4
+    }
+
+    /**
+     * Packs one AC-3 sync frame into a 6144-byte stereo IEC 61937 burst (IEC 61937-3 / Kodi PackAC3).
+     * Length field Pd is in bits (`size << 3`); bitstream_mode from byte 5 goes into Pc high byte.
+     */
+    fun packAc3Into(frame: ByteBuffer, out: ByteArray): Boolean {
+        require(out.size == AC3_IEC_SIZE) {
+            "AC-3 burst must be $AC3_IEC_SIZE bytes, was ${out.size}"
+        }
+        val size = frame.remaining()
+        if (size < 6 || size > AC3_IEC_SIZE - DATA_OFFSET) return false
+        out.fill(0)
+        val pos = frame.position()
+        val bitstreamMode = frame.get(pos + 5).toInt() and 0x07
+        val header = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+        header.putShort(0, PREAMBLE1)
+        header.putShort(2, PREAMBLE2)
+        header.putShort(4, (TYPE_AC3 or (bitstreamMode shl 8)).toShort())
+        header.putShort(6, (size shl 3).toShort())
+        frame.get(out, DATA_OFFSET, size)
+        swapEndian16(out, DATA_OFFSET, size + (size and 1))
+        return true
+    }
+
+    fun packAc3(frame: ByteArray): ByteArray? {
+        val out = ByteArray(AC3_IEC_SIZE)
+        return if (packAc3Into(ByteBuffer.wrap(frame), out)) out else null
+    }
+
+    /**
+     * Packs an accumulated E-AC-3 burst payload (6 audio blocks) into a 24576-byte stereo IEC 61937 burst
+     * (IEC 61937-3 / Kodi PackEAC3). Length field Pd is in bytes.
+     */
+    fun packEac3Into(payload: ByteArray, size: Int, out: ByteArray): Boolean {
+        require(out.size == EAC3_IEC_SIZE) {
+            "E-AC-3 burst must be $EAC3_IEC_SIZE bytes, was ${out.size}"
+        }
+        if (size <= 0 || size > EAC3_MAX_PAYLOAD_SIZE || size > payload.size) return false
+        out.fill(0)
+        val header = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+        header.putShort(0, PREAMBLE1)
+        header.putShort(2, PREAMBLE2)
+        header.putShort(4, TYPE_EAC3.toShort())
+        header.putShort(6, size.toShort())
+        System.arraycopy(payload, 0, out, DATA_OFFSET, size)
+        swapEndian16(out, DATA_OFFSET, size + (size and 1))
+        return true
+    }
+
+    /**
+     * Returns how many E-AC-3 frames must be concatenated to reach 6 audio blocks per IEC 61937-3 burst
+     * (Kodi CAEStreamParser::TrySyncAC3: `MAX_EAC3_BLOCKS / blocks`). Defaults to 1 if header is unrecognized.
+     */
+    fun eac3FramesPerBurst(header: ByteArray, offset: Int = 0, length: Int = header.size - offset): Int {
+        if (length < 6 || offset < 0 || offset + length > header.size) return 1
+        val b0 = header[offset].toInt() and 0xFF
+        val b1 = header[offset + 1].toInt() and 0xFF
+        if (b0 != 0x0B || b1 != 0x77) return 1
+        val bsid = (header[offset + 5].toInt() and 0xFF) ushr 3
+        if (bsid <= 10) return 1
+        val b4 = header[offset + 4].toInt() and 0xFF
+        val fscod = (b4 ushr 6) and 0x03
+        val numblkscod = (b4 ushr 4) and 0x03
+        val blocks = if (fscod == 0x03) {
+            6
+        } else {
+            when (numblkscod) {
+                0 -> 1
+                1 -> 2
+                2 -> 3
+                else -> 6
+            }
+        }
+        return 6 / blocks
+    }
+
+    /**
+     * Accumulates E-AC-3 frames until 6 audio blocks are collected, then emits a 24576-byte IEC 61937 burst
+     * (mirrors Kodi CAEBitstreamPacker::PackEAC3).
+     */
+    class Eac3BurstAccumulator {
+        private val staging = ByteArray(EAC3_MAX_PAYLOAD_SIZE)
+        private var stagedSize = 0
+        private var framesCount = 0
+        private var framesPerBurst = 1
+
+        fun reset() {
+            stagedSize = 0
+            framesCount = 0
+            framesPerBurst = 1
+        }
+
+        fun hasStagedData(): Boolean = stagedSize > 0
+
+        /**
+         * Feeds one E-AC-3 frame buffer. Consumes [frame] and returns a packed 24576-byte burst when ready,
+         * or null if more frames are needed to complete 6 audio blocks.
+         */
+        fun push(frame: ByteBuffer, out: ByteArray): Boolean {
+            val size = frame.remaining()
+            if (size <= 0 || size > EAC3_MAX_PAYLOAD_SIZE) return false
+            val pos = frame.position()
+            val head = ByteArray(size.coerceAtMost(6))
+            frame.get(head)
+            frame.position(pos)
+            val needed = eac3FramesPerBurst(head)
+            if (needed != framesPerBurst) {
+                stagedSize = 0
+                framesCount = 0
+                framesPerBurst = needed
+            }
+            if (framesPerBurst == 1) {
+                frame.get(staging, 0, size)
+                return packEac3Into(staging, size, out)
+            }
+            val overrun = stagedSize + size > EAC3_MAX_PAYLOAD_SIZE
+            if (!overrun) {
+                frame.get(staging, stagedSize, size)
+                stagedSize += size
+                framesCount++
+            }
+            if (framesCount >= framesPerBurst || overrun) {
+                val packed = packEac3Into(staging, stagedSize, out)
+                stagedSize = 0
+                framesCount = 0
+                if (overrun) {
+                    // Carry the frame that didn't fit into the next burst.
+                    frame.get(staging, 0, size)
+                    stagedSize = size
+                    framesCount = 1
+                }
+                return packed
+            }
+            return false
+        }
+    }
+
+    /**
+     * Builds an IEC 61937 Pause Burst sequence (Pc = 0x0003, Pd = 32 bits, mirrors Kodi CAEPackIEC61937::PackPause).
+     * Each repetition period is [periodBytes] bytes (must be >= 12); writes [periods] repetitions into [out]
+     * and returns total bytes written.
+     */
+    fun packPauseInto(out: ByteArray, periodBytes: Int, periods: Int, gapSamples: Int): Int {
+        if (periodBytes < DATA_OFFSET + 4 || periods <= 0) return 0
+        val total = periodBytes * periods
+        require(out.size >= total) {
+            "Pause burst buffer too small: need $total, was ${out.size}"
+        }
+        out.fill(0, 0, total)
+        val header = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+        header.putShort(0, PREAMBLE1)
+        header.putShort(2, PREAMBLE2)
+        header.putShort(4, TYPE_PAUSE.toShort())
+        header.putShort(6, 32.toShort())
+        for (i in 1 until periods) {
+            System.arraycopy(out, 0, out, i * periodBytes, periodBytes)
+        }
+        header.putShort(DATA_OFFSET, (gapSamples and 0xFFFF).toShort())
+        return total
+    }
+
+    /** Convenience helper creating a keep-alive IEC 61937 Pause Burst buffer of [totalBytes] bytes. */
+    fun pauseBurst(
+        periodBytes: Int,
+        totalBytes: Int,
+        encodedSampleRate: Int,
+        carrierSampleRate: Int
+    ): ByteArray {
+        val periods = (totalBytes / periodBytes).coerceAtLeast(1)
+        val durationMs = (periods.toLong() * periodBytes / 4L) * 1000L / carrierSampleRate.coerceAtLeast(1)
+        val gapSamples = (encodedSampleRate.toLong() * durationMs / 1000L).toInt().coerceAtLeast(0)
+        val out = ByteArray(periods * periodBytes)
+        packPauseInto(out, periodBytes, periods, gapSamples)
+        return out
     }
 
     private fun swapEndian16(data: ByteArray, offset: Int, length: Int) {

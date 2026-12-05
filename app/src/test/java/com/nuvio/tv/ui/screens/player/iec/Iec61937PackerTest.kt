@@ -156,4 +156,81 @@ class Iec61937PackerTest {
         }
         return out
     }
+
+    @Test
+    fun packAc3_writesPreambleBitstreamModeBitLengthAndSwapsPayload() {
+        val frame = ByteArray(1536)
+        frame[0] = 0x0B
+        frame[1] = 0x77
+        frame[5] = ((8 shl 3) or 0x05).toByte() // bsid=8, bsmod=5
+        frame[6] = 0x12
+        frame[7] = 0x34
+        val packed = requireNotNull(Iec61937Packer.packAc3(frame))
+        assertEquals(Iec61937Packer.AC3_IEC_SIZE, packed.size)
+        val header = ByteBuffer.wrap(packed).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(Iec61937Packer.PREAMBLE1, header.getShort(0))
+        assertEquals(Iec61937Packer.PREAMBLE2, header.getShort(2))
+        assertEquals((Iec61937Packer.TYPE_AC3 or (5 shl 8)).toShort(), header.getShort(4))
+        assertEquals((frame.size shl 3).toShort(), header.getShort(6))
+        // Sync word 0x0B 0x77 swapped to 0x77 0x0B at DATA_OFFSET
+        assertEquals(0x77.toByte(), packed[8])
+        assertEquals(0x0B.toByte(), packed[9])
+        assertEquals(0x34.toByte(), packed[14])
+        assertEquals(0x12.toByte(), packed[15])
+        // Trailing bytes are zero-padded
+        for (i in (8 + frame.size) until packed.size) {
+            assertEquals(0.toByte(), packed[i])
+        }
+    }
+
+    @Test
+    fun packEac3_accumulatorCombinesFramesToSixBlocksWithByteLength() {
+        // numblkscod=1 -> 2 blocks per frame -> needs 3 frames per burst
+        fun eac3Frame(numblkscod: Int, payloadByte: Int): ByteArray = ByteArray(256).apply {
+            this[0] = 0x0B
+            this[1] = 0x77
+            this[4] = (numblkscod shl 4).toByte() // fscod=0 (48kHz), numblkscod
+            this[5] = (16 shl 3).toByte() // bsid=16 (E-AC-3)
+            this[6] = payloadByte.toByte()
+            this[7] = (payloadByte + 1).toByte()
+        }
+        assertEquals(6, Iec61937Packer.eac3FramesPerBurst(eac3Frame(0, 1)))
+        assertEquals(3, Iec61937Packer.eac3FramesPerBurst(eac3Frame(1, 1)))
+        assertEquals(2, Iec61937Packer.eac3FramesPerBurst(eac3Frame(2, 1)))
+        assertEquals(1, Iec61937Packer.eac3FramesPerBurst(eac3Frame(3, 1)))
+
+        val acc = Iec61937Packer.Eac3BurstAccumulator()
+        val out = ByteArray(Iec61937Packer.EAC3_IEC_SIZE)
+        assertEquals(false, acc.push(ByteBuffer.wrap(eac3Frame(1, 0x10)), out))
+        assertEquals(false, acc.push(ByteBuffer.wrap(eac3Frame(1, 0x20)), out))
+        assertEquals(true, acc.push(ByteBuffer.wrap(eac3Frame(1, 0x30)), out))
+
+        val header = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(Iec61937Packer.PREAMBLE1, header.getShort(0))
+        assertEquals(Iec61937Packer.PREAMBLE2, header.getShort(2))
+        assertEquals(Iec61937Packer.TYPE_EAC3.toShort(), header.getShort(4))
+        // Pd is payload length in bytes (3 * 256 = 768)
+        assertEquals(768.toShort(), header.getShort(6))
+        assertEquals(0x77.toByte(), out[8])
+        assertEquals(0x0B.toByte(), out[9])
+    }
+
+    @Test
+    fun packPause_writesPauseHeaderAndRepeatsPeriodsWithGap() {
+        val periodBytes = 12
+        val periods = 4
+        val out = ByteArray(periodBytes * periods)
+        val written = Iec61937Packer.packPauseInto(out, periodBytes, periods, gapSamples = 1536)
+        assertEquals(48, written)
+        val buf = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(Iec61937Packer.PREAMBLE1, buf.getShort(0))
+        assertEquals(Iec61937Packer.PREAMBLE2, buf.getShort(2))
+        assertEquals(Iec61937Packer.TYPE_PAUSE.toShort(), buf.getShort(4))
+        assertEquals(32.toShort(), buf.getShort(6))
+        assertEquals(1536.toShort(), buf.getShort(8))
+        // Second repetition also carries pause preamble and zeroed gap
+        assertEquals(Iec61937Packer.PREAMBLE1, buf.getShort(periodBytes))
+        assertEquals(Iec61937Packer.TYPE_PAUSE.toShort(), buf.getShort(periodBytes + 4))
+        assertEquals(0.toShort(), buf.getShort(periodBytes + 8))
+    }
 }

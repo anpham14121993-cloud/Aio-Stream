@@ -334,6 +334,8 @@ data class PlayerSettings(
     val forceOpticalPassthrough: Boolean = false,
     val useSystemPassthrough: Boolean = false,
     val dtsHdTvPassthrough: Boolean = false,
+    val iecAc3Eac3Mode: IecAc3Eac3Mode = IecAc3Eac3Mode.AUTO,
+    val ac3FallbackToEac3: Boolean = true,
     val surroundFormatMode: SurroundFormatMode = SurroundFormatMode.AUTO,
     val surroundChannelTarget: SurroundChannelTarget = SurroundChannelTarget.AUTO,
     val surroundTvArcSoundbar: Boolean = false,
@@ -363,6 +365,7 @@ data class PlayerSettings(
     val reportRecorderEnabled: Boolean = true,
     val pauseOverlayEnabled: Boolean = false,
     val dimHdrOverlays: Boolean = false,
+    val hdrOverlayBrightnessPercent: Int = com.nuvio.tv.ui.screens.player.DEFAULT_HDR_OVERLAY_BRIGHTNESS_PERCENT,
     val osdClockEnabled: Boolean = true,
     val skipIntroEnabled: Boolean = true,
     val chaptersEnabled: Boolean = true,
@@ -739,6 +742,12 @@ enum class LibassRenderMode {
  *   STRIP_DV: libdovi DV stripping
  * - OFF: pass DV7 through untouched (may glitch on hardware lacking DV7 support)
  */
+enum class IecAc3Eac3Mode {
+    AUTO,
+    RAW,
+    IEC_61937
+}
+
 enum class SurroundFormatMode {
     AUTO,
     MANUAL;
@@ -872,6 +881,8 @@ class PlayerSettingsDataStore @Inject constructor(
     private val allowDtshdPassthroughLegacyKey = booleanPreferencesKey("allow_dts_hd_passthrough")
     private val useSystemPassthroughKey = booleanPreferencesKey("use_system_passthrough")
     private val dtsHdTvPassthroughKey = booleanPreferencesKey("dts_hd_tv_passthrough")
+    private val iecAc3Eac3ModeKey = stringPreferencesKey("iec_ac3_eac3_mode")
+    private val ac3FallbackToEac3Key = booleanPreferencesKey("ac3_fallback_to_eac3")
     private val surroundFormatModeKey = stringPreferencesKey("surround_format_mode")
     private val surroundChannelTargetKey = stringPreferencesKey("surround_channel_target")
     private val surroundTvArcSoundbarKey = booleanPreferencesKey("surround_tv_arc_soundbar")
@@ -900,6 +911,7 @@ class PlayerSettingsDataStore @Inject constructor(
     private val playbackIssueReportsEnabledKey = booleanPreferencesKey("playback_issue_reports_enabled")
     private val reportRecorderEnabledKey = booleanPreferencesKey("report_recorder_enabled")
     private val dimHdrOverlaysKey = booleanPreferencesKey("dim_hdr_overlays")
+    private val hdrOverlayBrightnessPercentKey = intPreferencesKey("hdr_overlay_brightness_percent")
     private val pauseOverlayEnabledKey = booleanPreferencesKey("pause_overlay_enabled")
     private val osdClockEnabledKey = booleanPreferencesKey("osd_clock_enabled")
     private val skipIntroEnabledKey = booleanPreferencesKey("skip_intro_enabled")
@@ -1378,6 +1390,10 @@ class PlayerSettingsDataStore @Inject constructor(
                 forceOpticalPassthrough = prefs.typed(forceOpticalPassthroughKey) ?: false,
                 useSystemPassthrough = prefs.typed(useSystemPassthroughKey) ?: false,
                 dtsHdTvPassthrough = prefs.typed(dtsHdTvPassthroughKey) ?: false,
+                iecAc3Eac3Mode = prefs.typed(iecAc3Eac3ModeKey)?.let { raw ->
+                    runCatching { IecAc3Eac3Mode.valueOf(raw) }.getOrNull()
+                } ?: IecAc3Eac3Mode.AUTO,
+                ac3FallbackToEac3 = prefs.typed(ac3FallbackToEac3Key) ?: true,
                 surroundFormatMode = storedSurroundFormatMode(
                     storedMode = prefs.typed(surroundFormatModeKey),
                     allowSwitches = listOf(
@@ -1428,6 +1444,10 @@ class PlayerSettingsDataStore @Inject constructor(
                 reportRecorderEnabled = prefs.typed(reportRecorderEnabledKey) ?: true,
                 pauseOverlayEnabled = prefs.typed(pauseOverlayEnabledKey) ?: false,
                 dimHdrOverlays = prefs.typed(dimHdrOverlaysKey) ?: false,
+                hdrOverlayBrightnessPercent = (
+                    prefs.typed(hdrOverlayBrightnessPercentKey)
+                        ?: com.nuvio.tv.ui.screens.player.DEFAULT_HDR_OVERLAY_BRIGHTNESS_PERCENT
+                ).coerceIn(0, 100),
                 osdClockEnabled = prefs.typed(osdClockEnabledKey) ?: true,
                 skipIntroEnabled = prefs.typed(skipIntroEnabledKey) ?: true,
                 chaptersEnabled = prefs.typed(chaptersEnabledKey) ?: true,
@@ -1797,6 +1817,18 @@ class PlayerSettingsDataStore @Inject constructor(
         }
     }
 
+    suspend fun setIecAc3Eac3Mode(mode: IecAc3Eac3Mode) {
+        store().edit { prefs ->
+            prefs[iecAc3Eac3ModeKey] = mode.name
+        }
+    }
+
+    suspend fun setAc3FallbackToEac3(enabled: Boolean) {
+        store().edit { prefs ->
+            prefs[ac3FallbackToEac3Key] = enabled
+        }
+    }
+
     suspend fun setSurroundFormatMode(mode: SurroundFormatMode) {
         store().edit { prefs ->
             prefs[surroundFormatModeKey] = mode.name
@@ -1996,6 +2028,12 @@ class PlayerSettingsDataStore @Inject constructor(
                 prefs[subtitleHdrStyleEnabledKey] = prefs.typed(dimHdrOverlaysKey) ?: false
             }
             prefs[dimHdrOverlaysKey] = enabled
+        }
+    }
+
+    suspend fun setHdrOverlayBrightnessPercent(percent: Int) {
+        store().edit { prefs ->
+            prefs[hdrOverlayBrightnessPercentKey] = percent.coerceIn(0, 100)
         }
     }
 

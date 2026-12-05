@@ -7,6 +7,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.extractor.DtsUtil
 import com.nuvio.tv.core.player.dvmkv.DtsStreamType
+import com.nuvio.tv.data.local.IecAc3Eac3Mode
 import com.nuvio.tv.ui.screens.player.PassthroughWaterLevelPacer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -28,10 +29,14 @@ internal class IecPassthroughAudioSink(
     private val trueHdBufferTargetMs: Int = IEC_BUFFER_TARGET_MS,
     private val outputRouteKey: (() -> String?)? = null,
     private val dtsKeepAliveEnabled: Boolean = true,
-    private val onIecBecameReady: (() -> Unit)? = null
+    private val onIecBecameReady: (() -> Unit)? = null,
+    private val ac3Eac3IecMode: IecAc3Eac3Mode = IecAc3Eac3Mode.RAW,
+    private val ac3FallbackToEac3: Boolean = false
 ) : ForwardingAudioSink(sink) {
 
     private val matPacker = TrueHdMatPacker()
+    private val eac3Accumulator = Iec61937Packer.Eac3BurstAccumulator()
+    private var ac3Eac3IecFailed = false
     private var iecTrack: IecAudioTrack? = null
     private var iecBufferSizeBytes: Int = 0
     private var iecOutputSampleRate: Int = IEC_SAMPLE_RATE
@@ -139,7 +144,9 @@ internal class IecPassthroughAudioSink(
 
     init {
         attachReadyListener()
-        if (hbrIecAllowed(fresh = true)) trackFactory.startProbe()
+        if (hbrIecAllowed(fresh = true) || ac3Eac3IecMode != IecAc3Eac3Mode.RAW) {
+            trackFactory.startProbe()
+        }
     }
 
     val isIecActive: Boolean
@@ -202,7 +209,7 @@ internal class IecPassthroughAudioSink(
     /** The track plays on through pauses and seeks; see [keepAliveTick]. */
     val isKeepAliveActive: Boolean
         get() = keepAliveForTrack && iecTrack != null && trackStarted &&
-            (mode == Mode.TRUEHD || (mode == Mode.DTS_HD && fillerFrame.isNotEmpty()))
+            (mode == Mode.TRUEHD || ((mode == Mode.DTS_HD || mode == Mode.AC3 || mode == Mode.EAC3) && fillerFrame.isNotEmpty()))
 
     fun claimsHbr(format: Format): Boolean {
         return hbrIecAllowed() && !iecFailedThisSession && iecCarries(format) && iecAvailable(format)
@@ -210,12 +217,51 @@ internal class IecPassthroughAudioSink(
 
     override fun getFormatSupport(format: Format): Int {
         if (hbrIecRoute(format)) return AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
-        return super.getFormatSupport(format)
+        if (ac3Eac3IecRoute(format, checkWrappedFirst = ac3Eac3IecMode == IecAc3Eac3Mode.AUTO)) {
+            return AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+        }
+        val wrappedSupport = super.getFormatSupport(format)
+        if (wrappedSupport == AudioSink.SINK_FORMAT_UNSUPPORTED && canFallbackAc3ToEac3(format)) {
+            return AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+        }
+        return wrappedSupport
     }
 
     override fun supportsFormat(format: Format): Boolean {
         if (hbrIecRoute(format)) return true
-        return super.supportsFormat(format)
+        if (ac3Eac3IecRoute(format, checkWrappedFirst = ac3Eac3IecMode == IecAc3Eac3Mode.AUTO)) return true
+        if (super.supportsFormat(format)) return true
+        return canFallbackAc3ToEac3(format)
+    }
+
+    private fun canFallbackAc3ToEac3(format: Format): Boolean {
+        if (!ac3FallbackToEac3 || !isAc3(format)) return false
+        val eac3Format = format.buildUpon().setSampleMimeType(MimeTypes.AUDIO_E_AC3).build()
+        return super.getFormatSupport(eac3Format) == AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+    }
+
+    private fun ac3Eac3IecRoute(format: Format, checkWrappedFirst: Boolean): Boolean {
+        if (ac3Eac3IecMode == IecAc3Eac3Mode.RAW) return false
+        if (ac3Eac3IecFailed || iecFailedThisSession || tunnelingRequested) return false
+        if (!isAc3OrEac3(format)) return false
+        if (!ac3Eac3CarrierSupported(format)) return false
+        if (checkWrappedFirst) {
+            if (super.getFormatSupport(format) == AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY) return false
+            if (canFallbackAc3ToEac3(format)) return false
+        }
+        return true
+    }
+
+    private fun ac3Eac3CarrierSupported(format: Format): Boolean {
+        val sampleRate = format.sampleRate.takeIf { it > 0 } ?: 48_000
+        return if (isAc3(format)) {
+            (sampleRate == 48_000 || sampleRate == 44_100 || sampleRate == 32_000) &&
+                trackFactory.iec48kReady()
+        } else {
+            val carrier = sampleRate * 4
+            (carrier == IEC_SAMPLE_RATE || carrier == IEC_SAMPLE_RATE_44K1) &&
+                trackFactory.iec61937ReadyAt(carrier)
+        }
     }
 
     private fun hbrIecRoute(format: Format): Boolean {
@@ -248,7 +294,7 @@ internal class IecPassthroughAudioSink(
         reopensForFormat = 0
         LiveDirectAudioPlayback.setPassthroughLive(false)
         val hbrAllowed = hbrIecAllowed(fresh = true)
-        if (hbrAllowed) trackFactory.startProbe()
+        if (hbrAllowed || ac3Eac3IecMode != IecAc3Eac3Mode.RAW) trackFactory.startProbe()
         val tunnelReady = !tunnelingRequested
         val tryCustomHbr = hbrAllowed && !iecFailedThisSession && tunnelReady &&
             (isTrueHd(inputFormat) || (iecCarries(inputFormat) && trackFactory.iec61937Ready()))
@@ -275,6 +321,10 @@ internal class IecPassthroughAudioSink(
             refreshPassthroughLive()
             return
         }
+        if (tunnelReady && tryAc3Eac3Iec(inputFormat)) {
+            refreshPassthroughLive()
+            return
+        }
         mode = Mode.FORWARD
         if (isHbrPassthrough(inputFormat)) {
             android.util.Log.i(
@@ -286,7 +336,8 @@ internal class IecPassthroughAudioSink(
                     "iecFailedThisSession=$iecFailedThisSession tunnelReady=$tunnelReady"
             )
         }
-        super.configure(passthroughLayout(inputFormat), specifiedBufferSize, outputChannels)
+        val wrappedFormat = resolveWrappedAc3Fallback(passthroughLayout(inputFormat))
+        super.configure(wrappedFormat, specifiedBufferSize, outputChannels)
         refreshPassthroughLive()
     }
 
@@ -314,7 +365,10 @@ internal class IecPassthroughAudioSink(
         if (firstBufferPtsUs == C.TIME_UNSET && presentationTimeUs != C.TIME_UNSET) {
             firstBufferPtsUs = presentationTimeUs
         }
-        if (mode == Mode.DTS_HD && startPtsUs == C.TIME_UNSET && presentationTimeUs != C.TIME_UNSET) {
+        if ((mode == Mode.DTS_HD || mode == Mode.AC3 || mode == Mode.EAC3) &&
+            startPtsUs == C.TIME_UNSET &&
+            presentationTimeUs != C.TIME_UNSET
+        ) {
             startPtsUs = presentationTimeUs
         }
     }
@@ -324,6 +378,8 @@ internal class IecPassthroughAudioSink(
         return when (mode) {
             Mode.TRUEHD -> handleTrueHd(buffer, presentationTimeUs)
             Mode.DTS_HD -> handleDtsHd(buffer, presentationTimeUs)
+            Mode.AC3 -> handleAc3(buffer)
+            Mode.EAC3 -> handleEac3(buffer)
             Mode.FORWARD -> forwardBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
         }
     }
@@ -440,6 +496,7 @@ internal class IecPassthroughAudioSink(
             }
             clearUncommitted()
             matPacker.reset()
+            eac3Accumulator.reset()
             while (pendingFrames.isNotEmpty()) recycleFrame(pendingFrames.removeFirst())
             clearWrittenHistory()
             pendingOffset = 0
@@ -870,6 +927,89 @@ internal class IecPassthroughAudioSink(
         return true
     }
 
+    private fun tryAc3Eac3Iec(format: Format): Boolean {
+        val forceIec = ac3Eac3IecMode == IecAc3Eac3Mode.IEC_61937
+        val autoFallbackIec = ac3Eac3IecMode == IecAc3Eac3Mode.AUTO &&
+            super.getFormatSupport(format) != AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY &&
+            !canFallbackAc3ToEac3(format)
+        if (!forceIec && !autoFallbackIec) return false
+        if (ac3Eac3IecFailed || iecFailedThisSession) return false
+        if (!isAc3OrEac3(format)) return false
+        if (!openAc3Eac3Track(format)) return false
+        mode = if (isAc3(format)) Mode.AC3 else Mode.EAC3
+        eac3Accumulator.reset()
+        val ac3 = mode == Mode.AC3
+        val encodedRate = format.sampleRate.takeIf { it > 0 } ?: 48_000
+        android.util.Log.i(
+            "IecPassthrough",
+            "${if (ac3) "AC-3" else "E-AC-3"} IEC active mode=$ac3Eac3IecMode encodedRate=$encodedRate carrierRate=$iecOutputSampleRate"
+        )
+        onDiagnosticEvent?.invoke(
+            "iec_dolby_active mime=${format.sampleMimeType} mode=$ac3Eac3IecMode rate=$iecOutputSampleRate"
+        )
+        return true
+    }
+
+    private fun openAc3Eac3Track(format: Format): Boolean {
+        val encodedRate = format.sampleRate.takeIf { it > 0 } ?: 48_000
+        val ac3 = isAc3(format)
+        val carrierRate = if (ac3) encodedRate else encodedRate * 4
+        if (ac3 && encodedRate != 48_000 && encodedRate != 44_100 && encodedRate != 32_000) return false
+        if (!ac3 && carrierRate != IEC_SAMPLE_RATE && carrierRate != IEC_SAMPLE_RATE_44K1) return false
+        val burstBytes = if (ac3) Iec61937Packer.AC3_IEC_SIZE else Iec61937Packer.EAC3_IEC_SIZE
+        val bufferBytes = maxOf(burstBytes * 4, IEC_BUFFER_TARGET_MS * carrierRate / 1000 * 4)
+        val track = trackFactory.openStandardIec(
+            sampleRate = carrierRate,
+            bufferSizeBytes = bufferBytes,
+            sessionId = audioSessionId
+        ) ?: return false
+        track.setVolume(volume)
+        iecTrack = track
+        LiveDirectAudioPlayback.noteOwnTrackOpened()
+        iecBufferSizeBytes = track.bufferSizeBytes
+        iecOutputSampleRate = carrierRate
+        keepAliveForTrack = keepAliveEnabled
+        return true
+    }
+
+    private fun resolveWrappedAc3Fallback(format: Format): Format {
+        if (!ac3FallbackToEac3 || !isAc3(format)) return format
+        if (super.getFormatSupport(format) == AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY) return format
+        val eac3Format = format.buildUpon().setSampleMimeType(MimeTypes.AUDIO_E_AC3).build()
+        if (super.getFormatSupport(eac3Format) != AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY) return format
+        android.util.Log.i("IecPassthrough", "AC-3 RAW unsupported; sending AC-3 over E-AC-3 track (Kodi fallback)")
+        onDiagnosticEvent?.invoke("iec_ac3_eac3_raw_fallback rate=${format.sampleRate}")
+        return eac3Format
+    }
+
+    private fun handleAc3(buffer: ByteBuffer): Boolean {
+        if (!buffer.hasRemaining()) return true
+        val burst = acquireDtsBurst(Iec61937Packer.AC3_IEC_SIZE)
+        if (!Iec61937Packer.packAc3Into(buffer, burst)) {
+            recycleFrame(burst)
+            return fallbackToWrappedSink("ac3_pack_failed size=${buffer.remaining()}")
+        }
+        pendingFrames.add(burst)
+        noteFrameQueued()
+        return true
+    }
+
+    private fun handleEac3(buffer: ByteBuffer): Boolean {
+        if (!buffer.hasRemaining()) return true
+        val burst = acquireDtsBurst(Iec61937Packer.EAC3_IEC_SIZE)
+        val emitted = eac3Accumulator.push(buffer, burst)
+        if (emitted) {
+            pendingFrames.add(burst)
+            noteFrameQueued()
+        } else {
+            recycleFrame(burst)
+            if (buffer.hasRemaining()) {
+                return fallbackToWrappedSink("eac3_pack_failed size=${buffer.remaining()}")
+            }
+        }
+        return true
+    }
+
     /** Kodi's speaker layout for Android's own DTS outputs; falls back to the format's own when refused. */
     private fun passthroughLayout(format: Format): Format {
         val channels = kodiPassthroughChannels(format) ?: return format
@@ -1106,6 +1246,18 @@ internal class IecPassthroughAudioSink(
                 if (track.payload == HbrPayload.MAT) frame else Iec61937Packer.packTrueHdInPlace(frame)
             }
             Mode.DTS_HD -> dtsSilenceBurst() ?: return
+            Mode.AC3 -> Iec61937Packer.pauseBurst(
+                periodBytes = 3 * 4,
+                totalBytes = Iec61937Packer.AC3_IEC_SIZE,
+                encodedSampleRate = configuredFormat?.sampleRate?.takeIf { it > 0 } ?: 48_000,
+                carrierSampleRate = track.sampleRate
+            )
+            Mode.EAC3 -> Iec61937Packer.pauseBurst(
+                periodBytes = 4 * 4,
+                totalBytes = Iec61937Packer.EAC3_IEC_SIZE,
+                encodedSampleRate = configuredFormat?.sampleRate?.takeIf { it > 0 } ?: 48_000,
+                carrierSampleRate = track.sampleRate
+            )
             Mode.FORWARD -> return
         }
         fillerOffset = 0
@@ -1331,7 +1483,12 @@ internal class IecPassthroughAudioSink(
         resetIecState(keepTrack = false)
         reopenedAtNanos = now
         reopensForFormat++
-        if (!(if (dtsCore) openDtsCoreTrack(format) else openIec(format))) {
+        val reopened = when {
+            dtsCore -> openDtsCoreTrack(format)
+            mode == Mode.AC3 || mode == Mode.EAC3 -> openAc3Eac3Track(format)
+            else -> openIec(format)
+        }
+        if (!reopened) {
             uncommitted.addAll(queued)
             handledEndOfStream = endOfStreamRequested
             return fallbackToWrappedSink("$reason reopen=failed")
@@ -1369,9 +1526,12 @@ internal class IecPassthroughAudioSink(
         onDiagnosticEvent?.invoke(
             "iec_fallback_to_raw reason=$reason mime=${format?.sampleMimeType} replay=${queued.size}"
         )
-        // Plain DTS failing on the own track only sends that stream to Android's output; TrueHD and DTS-HD keep IEC.
+        // Plain DTS and AC-3/E-AC-3 failing on the own track only send that stream to Android's output;
+        // TrueHD and DTS-HD keep IEC.
         if (dtsCore) {
             coreIecFailed = true
+        } else if (mode == Mode.AC3 || mode == Mode.EAC3) {
+            ac3Eac3IecFailed = true
         } else {
             trackFactory.markIecUnusable()
             iecFailedThisSession = true
@@ -1383,7 +1543,7 @@ internal class IecPassthroughAudioSink(
         if (format != null) {
             super.reset()
             try {
-                super.configure(passthroughLayout(format), configuredBufferSize, configuredOutputChannels)
+                super.configure(resolveWrappedAc3Fallback(passthroughLayout(format)), configuredBufferSize, configuredOutputChannels)
             } catch (e: AudioSink.ConfigurationException) {
                 onDiagnosticEvent?.invoke(
                     "iec_fallback_configure_refused mime=${format.sampleMimeType} reason=$reason"
@@ -1484,6 +1644,7 @@ internal class IecPassthroughAudioSink(
     private fun resetIecState(keepTrack: Boolean, keepCounters: Boolean = false) {
         clearUncommitted()
         matPacker.reset()
+        eac3Accumulator.reset()
         while (pendingFrames.isNotEmpty()) recycleFrame(pendingFrames.removeFirst())
         clearWrittenHistory()
         pendingOffset = 0
@@ -1568,7 +1729,7 @@ internal class IecPassthroughAudioSink(
 
     private class WrittenFrame(val bytes: ByteArray, val startByte: Long, val endByte: Long)
 
-    private enum class Mode { FORWARD, TRUEHD, DTS_HD }
+    private enum class Mode { FORWARD, TRUEHD, DTS_HD, AC3, EAC3 }
 
     companion object {
         const val IEC_SAMPLE_RATE = 192_000
@@ -1609,6 +1770,17 @@ internal class IecPassthroughAudioSink(
         fun isTrueHd(format: Format): Boolean {
             return format.sampleMimeType == MimeTypes.AUDIO_TRUEHD
         }
+
+        fun isAc3(format: Format): Boolean {
+            return format.sampleMimeType == MimeTypes.AUDIO_AC3
+        }
+
+        fun isEac3(format: Format): Boolean {
+            val mime = format.sampleMimeType
+            return mime == MimeTypes.AUDIO_E_AC3 || mime == MimeTypes.AUDIO_E_AC3_JOC
+        }
+
+        fun isAc3OrEac3(format: Format): Boolean = isAc3(format) || isEac3(format)
 
         fun isHbrPassthrough(format: Format): Boolean {
             return PassthroughWaterLevelPacer.isHbrMime(format.sampleMimeType)

@@ -447,6 +447,7 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
                 state.copy(
                     subtitleStyle = settings.subtitleStyle,
                     dimHdrOverlays = settings.dimHdrOverlays,
+                    hdrOverlayBrightnessPercent = settings.hdrOverlayBrightnessPercent,
                     loadingOverlayEnabled = settings.loadingOverlayEnabled,
                     showPlayerLoadingStatus = settings.showPlayerLoadingStatus,
                     showPlayerLoadingSource = settings.showPlayerLoadingSource,

@@ -68,6 +68,15 @@ internal fun PlaybackVideoSection(
         onToggle = { onUpdate { setDimHdrOverlays(!settings.dimHdrOverlays) } },
         enabled = enabled
     )
+    if (settings.dimHdrOverlays) {
+        SettingsActionRow(
+            title = stringResource(R.string.playback_hdr_overlay_brightness),
+            subtitle = stringResource(R.string.playback_hdr_overlay_brightness_sub),
+            value = hdrOverlayBrightnessLabel(settings.hdrOverlayBrightnessPercent),
+            enabled = enabled,
+            onClick = { onOpenDialog(PlaybackDialog.HDR_OVERLAY_BRIGHTNESS) }
+        )
+    }
 
     if (com.nuvio.tv.ui.monolith.isTvFormFactor()) {
         val displayCapabilities = rememberDisplayCapabilities()
@@ -402,6 +411,14 @@ internal fun VideoSettingsDialogs(
             },
             onDismiss = onDismiss
         )
+        PlaybackDialog.HDR_OVERLAY_BRIGHTNESS -> HdrOverlayBrightnessDialog(
+            selectedPercent = settings.hdrOverlayBrightnessPercent,
+            onSelected = { percent ->
+                onUpdate { setHdrOverlayBrightnessPercent(percent) }
+                onDismiss()
+            },
+            onDismiss = onDismiss
+        )
         PlaybackDialog.AFR_SETTLE_DELAY -> AfrSettleDelayDialog(
             selectedSeconds = settings.afrSettleDelaySeconds,
             onSelected = { seconds ->
@@ -445,6 +462,40 @@ internal fun VideoSettingsDialogs(
         )
         else -> Unit
     }
+}
+
+private val HDR_OVERLAY_BRIGHTNESS_PRESETS = listOf(0, 15, 30, 45, 58, 70, 85, 100)
+
+@Composable
+private fun hdrOverlayBrightnessLabel(percent: Int): String {
+    val clamped = percent.coerceIn(0, 100)
+    val effectivePct = ((0.7f * clamped + 30f)).toInt()
+    return when (clamped) {
+        com.nuvio.tv.ui.screens.player.DEFAULT_HDR_OVERLAY_BRIGHTNESS_PERCENT ->
+            stringResource(R.string.playback_hdr_overlay_brightness_default, clamped, effectivePct)
+        else -> stringResource(R.string.playback_hdr_overlay_brightness_value, clamped, effectivePct)
+    }
+}
+
+@Composable
+private fun HdrOverlayBrightnessDialog(
+    selectedPercent: Int,
+    onSelected: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    SettingsSingleChoiceDialog(
+        title = stringResource(R.string.playback_hdr_overlay_brightness),
+        subtitle = stringResource(R.string.playback_hdr_overlay_brightness_sub),
+        options = HDR_OVERLAY_BRIGHTNESS_PRESETS.map { pct ->
+            SettingsPickerOption(pct, hdrOverlayBrightnessLabel(pct))
+        },
+        selectedValue = HDR_OVERLAY_BRIGHTNESS_PRESETS.minByOrNull { kotlin.math.abs(it - selectedPercent) }
+            ?: com.nuvio.tv.ui.screens.player.DEFAULT_HDR_OVERLAY_BRIGHTNESS_PERCENT,
+        onOptionSelected = onSelected,
+        onDismiss = onDismiss,
+        width = 460.dp,
+        maxHeight = 460.dp
+    )
 }
 
 @Composable
