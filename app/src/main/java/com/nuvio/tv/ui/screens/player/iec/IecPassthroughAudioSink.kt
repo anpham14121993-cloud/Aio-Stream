@@ -29,9 +29,9 @@ internal class IecPassthroughAudioSink(
     private val trueHdBufferTargetMs: Int = IEC_BUFFER_TARGET_MS,
     private val outputRouteKey: (() -> String?)? = null,
     private val dtsKeepAliveEnabled: Boolean = true,
-    private val onIecBecameReady: (() -> Unit)? = null,
     private val ac3Eac3IecMode: IecAc3Eac3Mode = IecAc3Eac3Mode.RAW,
-    private val ac3FallbackToEac3: Boolean = false
+    private val ac3FallbackToEac3: Boolean = false,
+    private val onIecBecameReady: (() -> Unit)? = null
 ) : ForwardingAudioSink(sink) {
 
     private val matPacker = TrueHdMatPacker()
