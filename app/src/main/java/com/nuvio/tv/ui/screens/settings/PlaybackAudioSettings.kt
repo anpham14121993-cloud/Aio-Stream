@@ -99,6 +99,16 @@ internal fun PlaybackAudioSection(
         enabled = enabled
     )
 
+    if (settings.usesMpvEngine && com.nuvio.tv.ui.monolith.isTvFormFactor()) {
+        SettingsToggleRow(
+            title = stringResource(R.string.audio_mpv_ac3_transcode),
+            subtitle = stringResource(R.string.audio_mpv_ac3_transcode_sub),
+            checked = settings.mpvAc3TranscodeEnabled || settings.forceOpticalPassthrough,
+            onToggle = { onUpdate { setMpvAc3TranscodeEnabled(!settings.mpvAc3TranscodeEnabled) } },
+            enabled = enabled
+        )
+    }
+
     if (!isExoEngine) return
 
     SettingsSectionLabel(text = stringResource(R.string.audio_advanced_section))

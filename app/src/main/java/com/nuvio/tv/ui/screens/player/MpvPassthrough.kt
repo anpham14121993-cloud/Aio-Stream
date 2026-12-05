@@ -36,18 +36,32 @@ internal fun mpvAllowedSpdifCodecs(
     }
     .joinToString(",") { it.mpvName }
 
-/** Night mode, volume and dialogue boost and other speeds need decoded sound, so on mpv they win over the bitstream. */
+/**
+ * Night mode, volume and dialogue boost and other speeds need decoded sound, so on mpv they win over raw bitstream.
+ * Exception: when [transcodeAc3Active] is true, DSP runs on decoded PCM before `lavcac3enc` re-encodes to AC-3 5.1,
+ * so `"ac3"` stays enabled in `audio-spdif` (mirroring Kodi `MODE_TRANSCODE`).
+ */
 internal fun mpvSpdifCodecsNow(
     allowed: String,
     isBluetooth: Boolean,
     gainDb: Int,
     nightMode: NightModeLevel,
     dialogueBoostDb: Int,
-    playbackSpeed: Float
+    playbackSpeed: Float,
+    transcodeAc3Active: Boolean = false
 ): String = when {
     MpvBluetoothAudioPolicy.shouldClearAudioSpdif(isBluetooth) -> ""
-    gainDb != 0 || nightMode != NightModeLevel.OFF || dialogueBoostDb != 0 -> ""
     playbackSpeed != 1f -> ""
+    transcodeAc3Active -> {
+        val hasDsp = gainDb != 0 || nightMode != NightModeLevel.OFF || dialogueBoostDb != 0
+        if (hasDsp) {
+            "ac3"
+        } else {
+            val existing = allowed.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            if ("ac3" in existing) allowed else (existing + "ac3").joinToString(",")
+        }
+    }
+    gainDb != 0 || nightMode != NightModeLevel.OFF || dialogueBoostDb != 0 -> ""
     else -> allowed
 }
 
@@ -89,9 +103,15 @@ internal fun PlayerRuntimeController.mpvAllowedSpdifCodecsForRoute(context: Cont
 internal fun mpvSinkReportApplies(routeKey: String?): Boolean = routeKey?.startsWith("type:hdmi") == true
 
 internal fun PlayerRuntimeController.applyMpvPassthroughCodecs(view: NuvioMpvSurfaceView) {
+    val settings = currentPlayerSettingsForReport
+    val isBluetooth = currentAudioOutputRoute?.isBluetooth == true
+    val transcodeAc3 = !isBluetooth &&
+        (settings.mpvAc3TranscodeEnabled || settings.forceOpticalPassthrough) &&
+        currentStreamUrl !in mpvDecodedSoundStreamUrls
+    view.setAc3TranscodeEnabled(transcodeAc3)
     view.setAllowedSpdifCodecs(
         mpvCodecsToApply(currentStreamUrl, mpvDecodedSoundStreamUrls) {
-            runCatching { mpvAllowedSpdifCodecsForRoute(context, currentPlayerSettingsForReport) }.getOrDefault("")
+            runCatching { mpvAllowedSpdifCodecsForRoute(context, settings) }.getOrDefault("")
         }
     )
 }

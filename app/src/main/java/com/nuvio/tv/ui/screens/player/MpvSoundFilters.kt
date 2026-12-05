@@ -12,10 +12,14 @@ import kotlin.math.pow
  * With [stereoDownmixBoostDb] (mpv plays surround out as stereo), the downmix to stereo is done
  * here with the same levels as [mpvSwresampleOptions], so the limiter comes after it.
  */
-internal fun mpvSoundFilterChain(gainDb: Int, nightMode: NightModeLevel, stereoDownmixBoostDb: Int? = null): String {
+internal fun mpvSoundFilterChain(
+    gainDb: Int,
+    nightMode: NightModeLevel,
+    stereoDownmixBoostDb: Int? = null,
+    transcodeAc3: Boolean = false
+): String {
     val preset = PcmDynamics.presetFor(nightMode)
-    if (gainDb <= 0 && preset == null && stereoDownmixBoostDb == null) return ""
-    val filters = buildList {
+    val lavfiFilters = buildList {
         if (gainDb > 0) add("volume=volume=${gainDb}dB:precision=float")
         if (preset != null) {
             add(
@@ -24,13 +28,27 @@ internal fun mpvSoundFilterChain(gainDb: Int, nightMode: NightModeLevel, stereoD
                     ":detection=peak:link=maximum"
             )
         }
-        if (stereoDownmixBoostDb != null) {
+        if (stereoDownmixBoostDb != null && !transcodeAc3) {
             add("aresample=${mpvDownmixLevels(stereoDownmixBoostDb).joinToString(":")}")
             add("aformat=channel_layouts=stereo")
         }
-        add("alimiter=limit=${number(PcmDynamics.LIMITER_CEILING)}:attack=1:release=100:level=0")
+        if (gainDb > 0 || preset != null || (stereoDownmixBoostDb != null && !transcodeAc3)) {
+            add("alimiter=limit=${number(PcmDynamics.LIMITER_CEILING)}:attack=1:release=100:level=0")
+        }
+        if (transcodeAc3) {
+            add("aresample=48000")
+        }
     }
-    return "lavfi=[${filters.joinToString(",")}]"
+    val parts = buildList {
+        if (lavfiFilters.isNotEmpty()) {
+            add("lavfi=[${lavfiFilters.joinToString(",")}]")
+        }
+        if (transcodeAc3) {
+            // Realtime AC-3 5.1 @ 640 kbps for >2ch sources (minch=3), matching Kodi MODE_TRANSCODE.
+            add("lavcac3enc=yes:640:3")
+        }
+    }
+    return parts.joinToString(",")
 }
 
 /**

@@ -44,6 +44,8 @@ import com.nuvio.tv.core.player.amlfel.AmlDvOutput
 import com.nuvio.tv.core.player.amlfel.AmlFelSupport
 import com.nuvio.tv.data.local.Dv7HandlingMode
 import com.nuvio.tv.data.local.FrameRateMatchingMode
+import com.nuvio.tv.data.local.HdrToneMapMethod
+import com.nuvio.tv.data.local.HdrToneMapScope
 import com.nuvio.tv.data.local.MpvHardwareDecodeMode
 import com.nuvio.tv.data.local.MpvDirectDecodeMode
 import com.nuvio.tv.data.local.PlayerPreference
@@ -76,6 +78,47 @@ internal fun PlaybackVideoSection(
             enabled = enabled,
             onClick = { onOpenDialog(PlaybackDialog.HDR_OVERLAY_BRIGHTNESS) }
         )
+    }
+
+    SettingsSectionLabel(text = stringResource(R.string.playback_hdr_tonemap_section))
+    SettingsActionRow(
+        title = stringResource(R.string.playback_hdr_tonemap_method),
+        subtitle = stringResource(R.string.playback_hdr_tonemap_method_sub),
+        value = hdrToneMapMethodLabel(settings.hdrToneMapMethod),
+        enabled = enabled,
+        onClick = { onOpenDialog(PlaybackDialog.HDR_TONE_MAP_METHOD) }
+    )
+    if (settings.hdrToneMapMethod != HdrToneMapMethod.OFF) {
+        SettingsActionRow(
+            title = stringResource(R.string.playback_hdr_tonemap_scope),
+            subtitle = stringResource(R.string.playback_hdr_tonemap_scope_sub),
+            value = hdrToneMapScopeLabel(settings.hdrToneMapScope),
+            enabled = enabled,
+            onClick = { onOpenDialog(PlaybackDialog.HDR_TONE_MAP_SCOPE) }
+        )
+        SettingsActionRow(
+            title = stringResource(R.string.playback_hdr_tonemap_param),
+            subtitle = stringResource(R.string.playback_hdr_tonemap_param_sub),
+            value = hdrToneMapParamLabel(settings.hdrToneMapParam),
+            enabled = enabled,
+            onClick = { onOpenDialog(PlaybackDialog.HDR_TONE_MAP_PARAM) }
+        )
+        SettingsActionRow(
+            title = stringResource(R.string.playback_hdr_tonemap_target_peak),
+            subtitle = stringResource(R.string.playback_hdr_tonemap_target_peak_sub),
+            value = hdrToneMapTargetPeakLabel(settings.hdrToneMapTargetPeakNits),
+            enabled = enabled,
+            onClick = { onOpenDialog(PlaybackDialog.HDR_TONE_MAP_TARGET_PEAK) }
+        )
+        if (settings.usesMpvEngine) {
+            SettingsToggleRow(
+                title = stringResource(R.string.playback_hdr_tonemap_dynamic_peak),
+                subtitle = stringResource(R.string.playback_hdr_tonemap_dynamic_peak_sub),
+                checked = settings.hdrToneMapDynamicPeak,
+                onToggle = { onUpdate { setHdrToneMapDynamicPeak(!settings.hdrToneMapDynamicPeak) } },
+                enabled = enabled
+            )
+        }
     }
 
     if (com.nuvio.tv.ui.monolith.isTvFormFactor()) {
@@ -419,6 +462,38 @@ internal fun VideoSettingsDialogs(
             },
             onDismiss = onDismiss
         )
+        PlaybackDialog.HDR_TONE_MAP_METHOD -> HdrToneMapMethodDialog(
+            selectedMethod = settings.hdrToneMapMethod,
+            onMethodSelected = { method ->
+                onUpdate { setHdrToneMapMethod(method) }
+                onDismiss()
+            },
+            onDismiss = onDismiss
+        )
+        PlaybackDialog.HDR_TONE_MAP_SCOPE -> HdrToneMapScopeDialog(
+            selectedScope = settings.hdrToneMapScope,
+            onScopeSelected = { scope ->
+                onUpdate { setHdrToneMapScope(scope) }
+                onDismiss()
+            },
+            onDismiss = onDismiss
+        )
+        PlaybackDialog.HDR_TONE_MAP_PARAM -> HdrToneMapParamDialog(
+            selectedParam = settings.hdrToneMapParam,
+            onParamSelected = { param ->
+                onUpdate { setHdrToneMapParam(param) }
+                onDismiss()
+            },
+            onDismiss = onDismiss
+        )
+        PlaybackDialog.HDR_TONE_MAP_TARGET_PEAK -> HdrToneMapTargetPeakDialog(
+            selectedPeakNits = settings.hdrToneMapTargetPeakNits,
+            onPeakSelected = { peak ->
+                onUpdate { setHdrToneMapTargetPeakNits(peak) }
+                onDismiss()
+            },
+            onDismiss = onDismiss
+        )
         PlaybackDialog.AFR_SETTLE_DELAY -> AfrSettleDelayDialog(
             selectedSeconds = settings.afrSettleDelaySeconds,
             onSelected = { seconds ->
@@ -492,6 +567,164 @@ private fun HdrOverlayBrightnessDialog(
         selectedValue = HDR_OVERLAY_BRIGHTNESS_PRESETS.minByOrNull { kotlin.math.abs(it - selectedPercent) }
             ?: com.nuvio.tv.ui.screens.player.DEFAULT_HDR_OVERLAY_BRIGHTNESS_PERCENT,
         onOptionSelected = onSelected,
+        onDismiss = onDismiss,
+        width = 460.dp,
+        maxHeight = 460.dp
+    )
+}
+
+private val HDR_TONE_MAP_PARAM_PRESETS = listOf(0.5f, 0.7f, 0.85f, 1.0f, 1.2f, 1.5f, 1.8f, 2.0f)
+private val HDR_TONE_MAP_TARGET_PEAK_PRESETS = listOf(0, 80, 100, 120, 150, 200, 250, 300, 400)
+
+@Composable
+private fun hdrToneMapMethodLabel(method: HdrToneMapMethod): String = when (method) {
+    HdrToneMapMethod.OFF -> stringResource(R.string.playback_hdr_tonemap_method_off)
+    HdrToneMapMethod.BT2390 -> stringResource(R.string.playback_hdr_tonemap_method_bt2390)
+    HdrToneMapMethod.SPLINE -> stringResource(R.string.playback_hdr_tonemap_method_spline)
+    HdrToneMapMethod.HABLE -> stringResource(R.string.playback_hdr_tonemap_method_hable)
+    HdrToneMapMethod.ACES -> stringResource(R.string.playback_hdr_tonemap_method_aces)
+    HdrToneMapMethod.REINHARD -> stringResource(R.string.playback_hdr_tonemap_method_reinhard)
+}
+
+@Composable
+private fun hdrToneMapScopeLabel(scope: HdrToneMapScope): String = when (scope) {
+    HdrToneMapScope.SDR_DISPLAY_ONLY -> stringResource(R.string.playback_hdr_tonemap_scope_sdr)
+    HdrToneMapScope.ALL_DISPLAYS_PROJECTOR -> stringResource(R.string.playback_hdr_tonemap_scope_projector)
+}
+
+@Composable
+private fun hdrToneMapParamLabel(param: Float): String {
+    val formatted = java.lang.String.format(java.util.Locale.US, "%.2f", param.coerceIn(0.5f, 2.0f))
+    return if (kotlin.math.abs(param - 1.0f) < 0.01f) {
+        stringResource(R.string.playback_hdr_tonemap_param_default, formatted)
+    } else {
+        formatted
+    }
+}
+
+@Composable
+private fun hdrToneMapTargetPeakLabel(peakNits: Int): String = when {
+    peakNits <= 0 -> stringResource(R.string.playback_hdr_tonemap_target_peak_auto)
+    peakNits == 150 -> stringResource(R.string.playback_hdr_tonemap_target_peak_projector_default, peakNits)
+    else -> stringResource(R.string.playback_hdr_tonemap_target_peak_value, peakNits)
+}
+
+@Composable
+private fun HdrToneMapMethodDialog(
+    selectedMethod: HdrToneMapMethod,
+    onMethodSelected: (HdrToneMapMethod) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val options = listOf(
+        SettingsPickerOption(
+            HdrToneMapMethod.OFF,
+            stringResource(R.string.playback_hdr_tonemap_method_off),
+            stringResource(R.string.playback_hdr_tonemap_method_off_desc)
+        ),
+        SettingsPickerOption(
+            HdrToneMapMethod.BT2390,
+            stringResource(R.string.playback_hdr_tonemap_method_bt2390),
+            stringResource(R.string.playback_hdr_tonemap_method_bt2390_desc)
+        ),
+        SettingsPickerOption(
+            HdrToneMapMethod.SPLINE,
+            stringResource(R.string.playback_hdr_tonemap_method_spline),
+            stringResource(R.string.playback_hdr_tonemap_method_spline_desc)
+        ),
+        SettingsPickerOption(
+            HdrToneMapMethod.ACES,
+            stringResource(R.string.playback_hdr_tonemap_method_aces),
+            stringResource(R.string.playback_hdr_tonemap_method_aces_desc)
+        ),
+        SettingsPickerOption(
+            HdrToneMapMethod.HABLE,
+            stringResource(R.string.playback_hdr_tonemap_method_hable),
+            stringResource(R.string.playback_hdr_tonemap_method_hable_desc)
+        ),
+        SettingsPickerOption(
+            HdrToneMapMethod.REINHARD,
+            stringResource(R.string.playback_hdr_tonemap_method_reinhard),
+            stringResource(R.string.playback_hdr_tonemap_method_reinhard_desc)
+        )
+    )
+    SettingsSingleChoiceDialog(
+        title = stringResource(R.string.playback_hdr_tonemap_method),
+        subtitle = stringResource(R.string.playback_hdr_tonemap_method_sub),
+        options = options,
+        selectedValue = selectedMethod,
+        onOptionSelected = onMethodSelected,
+        onDismiss = onDismiss,
+        width = 480.dp,
+        maxHeight = 460.dp
+    )
+}
+
+@Composable
+private fun HdrToneMapScopeDialog(
+    selectedScope: HdrToneMapScope,
+    onScopeSelected: (HdrToneMapScope) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val options = listOf(
+        SettingsPickerOption(
+            HdrToneMapScope.SDR_DISPLAY_ONLY,
+            stringResource(R.string.playback_hdr_tonemap_scope_sdr),
+            stringResource(R.string.playback_hdr_tonemap_scope_sdr_desc)
+        ),
+        SettingsPickerOption(
+            HdrToneMapScope.ALL_DISPLAYS_PROJECTOR,
+            stringResource(R.string.playback_hdr_tonemap_scope_projector),
+            stringResource(R.string.playback_hdr_tonemap_scope_projector_desc)
+        )
+    )
+    SettingsSingleChoiceDialog(
+        title = stringResource(R.string.playback_hdr_tonemap_scope),
+        subtitle = stringResource(R.string.playback_hdr_tonemap_scope_sub),
+        options = options,
+        selectedValue = selectedScope,
+        onOptionSelected = onScopeSelected,
+        onDismiss = onDismiss,
+        width = 480.dp,
+        maxHeight = 340.dp
+    )
+}
+
+@Composable
+private fun HdrToneMapParamDialog(
+    selectedParam: Float,
+    onParamSelected: (Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val closest = HDR_TONE_MAP_PARAM_PRESETS.minByOrNull { kotlin.math.abs(it - selectedParam) } ?: 1.0f
+    SettingsSingleChoiceDialog(
+        title = stringResource(R.string.playback_hdr_tonemap_param),
+        subtitle = stringResource(R.string.playback_hdr_tonemap_param_sub),
+        options = HDR_TONE_MAP_PARAM_PRESETS.map { value ->
+            SettingsPickerOption(value, hdrToneMapParamLabel(value))
+        },
+        selectedValue = closest,
+        onOptionSelected = onParamSelected,
+        onDismiss = onDismiss,
+        width = 460.dp,
+        maxHeight = 460.dp
+    )
+}
+
+@Composable
+private fun HdrToneMapTargetPeakDialog(
+    selectedPeakNits: Int,
+    onPeakSelected: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val closest = HDR_TONE_MAP_TARGET_PEAK_PRESETS.minByOrNull { kotlin.math.abs(it - selectedPeakNits) } ?: 150
+    SettingsSingleChoiceDialog(
+        title = stringResource(R.string.playback_hdr_tonemap_target_peak),
+        subtitle = stringResource(R.string.playback_hdr_tonemap_target_peak_sub),
+        options = HDR_TONE_MAP_TARGET_PEAK_PRESETS.map { peak ->
+            SettingsPickerOption(peak, hdrToneMapTargetPeakLabel(peak))
+        },
+        selectedValue = closest,
+        onOptionSelected = onPeakSelected,
         onDismiss = onDismiss,
         width = 460.dp,
         maxHeight = 460.dp

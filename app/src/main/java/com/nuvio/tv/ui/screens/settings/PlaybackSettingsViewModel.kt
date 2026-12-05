@@ -185,6 +185,10 @@ class PlaybackSettingsViewModel @Inject constructor(
         playerSettingsDataStore.setAc3FallbackToEac3(enabled)
     }
 
+    suspend fun setMpvAc3TranscodeEnabled(enabled: Boolean) {
+        playerSettingsDataStore.setMpvAc3TranscodeEnabled(enabled)
+    }
+
     fun resetIecPassthroughProbe() {
         _iecProbeFeedback.tryEmit(IecProbeFeedback.STARTED)
         PlatformIecAudioTrackFactory.resetIec61937Probe { usable ->
@@ -280,6 +284,26 @@ class PlaybackSettingsViewModel @Inject constructor(
 
     suspend fun setHdrOverlayBrightnessPercent(percent: Int) {
         playerSettingsDataStore.setHdrOverlayBrightnessPercent(percent)
+    }
+
+    suspend fun setHdrToneMapMethod(method: com.nuvio.tv.data.local.HdrToneMapMethod) {
+        playerSettingsDataStore.setHdrToneMapMethod(method)
+    }
+
+    suspend fun setHdrToneMapScope(scope: com.nuvio.tv.data.local.HdrToneMapScope) {
+        playerSettingsDataStore.setHdrToneMapScope(scope)
+    }
+
+    suspend fun setHdrToneMapParam(param: Float) {
+        playerSettingsDataStore.setHdrToneMapParam(param)
+    }
+
+    suspend fun setHdrToneMapTargetPeakNits(nits: Int) {
+        playerSettingsDataStore.setHdrToneMapTargetPeakNits(nits)
+    }
+
+    suspend fun setHdrToneMapDynamicPeak(enabled: Boolean) {
+        playerSettingsDataStore.setHdrToneMapDynamicPeak(enabled)
     }
 
     suspend fun setPauseOverlayEnabled(enabled: Boolean) {

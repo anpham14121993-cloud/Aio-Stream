@@ -460,13 +460,51 @@ internal fun PlayerRuntimeController.maybeAdjustLibassPipelineForTracks(tracks: 
             }
     }
     if (hasDvVideoTrack) hasDetectedDolbyVisionForCurrentStream = true
-    val needsVideoEffectRebuild = tracks.hasSelectedAssSsaTextTrack() &&
-        activeAssVideoEffect == null &&
-        activePlayerUsesLibass &&
-        requestedLibassRenderMode == com.nuvio.tv.data.local.LibassRenderMode.VIDEO_EFFECT &&
-        !hasDetectedDolbyVisionForCurrentStream &&
-        !isTunnelingActiveForCurrentPlayback &&
-        !isNativeFelActiveForCurrentPlayback
+
+    var detectedHdr10PqFormat: Format? = null
+    for (group in tracks.groups) {
+        if (!group.isSelected || group.type != C.TRACK_TYPE_VIDEO) continue
+        for (i in 0 until group.length) {
+            val f = group.getTrackFormat(i)
+            val transfer = PlaybackVideoColorTransfer.of(f)
+            if (f.sampleMimeType != MimeTypes.VIDEO_DOLBY_VISION && transfer == C.COLOR_TRANSFER_ST2084) {
+                detectedHdr10PqFormat = f
+                break
+            }
+        }
+        if (detectedHdr10PqFormat != null) break
+    }
+    if (detectedHdr10PqFormat != null) {
+        hasDetectedHdr10PqForCurrentStream = true
+        hdr10StaticInfoForCurrentStream = detectedHdr10PqFormat.colorInfo?.hdrStaticInfo
+        activeHdrToneMapEffect?.updateMetadata(hdr10StaticInfoForCurrentStream)
+    }
+
+    val toneMapSettings = currentPlayerSettingsForReport
+    val displaySupportsHdr10 = com.nuvio.tv.core.player.DolbyVisionBaseLayerPolicy
+        .resolve(context, bridgeReady = false)
+        .let { it.displayHdr10 || it.displayHdr10Plus }
+    val toneMapScopeAllows =
+        toneMapSettings.hdrToneMapScope == com.nuvio.tv.data.local.HdrToneMapScope.ALL_DISPLAYS_PROJECTOR ||
+            !displaySupportsHdr10
+    val needsToneMapEffectRebuild =
+        toneMapSettings.hdrToneMapMethod != com.nuvio.tv.data.local.HdrToneMapMethod.OFF &&
+            toneMapScopeAllows &&
+            hasDetectedHdr10PqForCurrentStream &&
+            activeHdrToneMapEffect == null &&
+            !hasDetectedDolbyVisionForCurrentStream &&
+            !isTunnelingActiveForCurrentPlayback &&
+            !isNativeFelActiveForCurrentPlayback
+
+    val needsVideoEffectRebuild = needsToneMapEffectRebuild || (
+        tracks.hasSelectedAssSsaTextTrack() &&
+            activeAssVideoEffect == null &&
+            activePlayerUsesLibass &&
+            requestedLibassRenderMode == com.nuvio.tv.data.local.LibassRenderMode.VIDEO_EFFECT &&
+            !hasDetectedDolbyVisionForCurrentStream &&
+            !isTunnelingActiveForCurrentPlayback &&
+            !isNativeFelActiveForCurrentPlayback
+    )
 
     // Don't rebuild just to drop libass, except when it's holding the MKV extractor on a DV
     // file and blocking conversion; then drop it so the DV extractor runs.

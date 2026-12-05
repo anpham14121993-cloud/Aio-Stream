@@ -64,4 +64,22 @@ class MpvSoundFiltersTest {
             Locale.setDefault(saved)
         }
     }
+
+    @Test
+    fun `ac3 transcode appends 48kHz resample inside lavfi and lavcac3enc after lavfi`() {
+        val plain = mpvSoundFilterChain(0, NightModeLevel.OFF, transcodeAc3 = true)
+        assertEquals("lavfi=[aresample=48000],lavcac3enc=yes:640:3", plain)
+
+        val withDsp = mpvSoundFilterChain(
+            gainDb = 6,
+            nightMode = NightModeLevel.LIGHT,
+            stereoDownmixBoostDb = 4,
+            transcodeAc3 = true
+        )
+        assertTrue(withDsp, withDsp.contains("volume=volume=6dB"))
+        assertTrue(withDsp, withDsp.contains("acompressor="))
+        assertTrue(withDsp, withDsp.contains("alimiter="))
+        assertFalse(withDsp, withDsp.contains("channel_layouts=stereo"))
+        assertTrue(withDsp, withDsp.endsWith("aresample=48000],lavcac3enc=yes:640:3"))
+    }
 }

@@ -218,6 +218,9 @@ jobs:
             --tests 'com.nuvio.tv.ui.screens.player.PlayerSubtitleStylingTest' \
             --tests 'com.nuvio.tv.ui.screens.player.HdrOverlayDimTest' \
             --tests 'com.nuvio.tv.ui.screens.player.iec.*' \
+            --tests 'com.nuvio.tv.ui.screens.player.tonemap.*' \
+            --tests 'com.nuvio.tv.ui.screens.player.MpvSoundFiltersTest' \
+            --tests 'com.nuvio.tv.ui.screens.player.MpvPassthroughTest' \
             --tests 'com.nuvio.tv.ui.screens.player.SubtitleAlignmentTagTest' \
             --tests 'com.nuvio.tv.ui.screens.player.SubtitleCuePositionTest' \
             --tests 'com.nuvio.tv.ui.screens.player.SubtitleNudgeTest' \

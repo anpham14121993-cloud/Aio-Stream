@@ -135,6 +135,16 @@ class MpvPassthroughTest {
     }
 
     @Test
+    fun `ac3 transcode keeps ac3 spdif active even with DSP adjustments`() {
+        assertEquals("ac3", now(allowed = "", gainDb = 6, transcodeAc3Active = true))
+        assertEquals("ac3", now(allowed = "ac3,dts", nightMode = NightModeLevel.MEDIUM, transcodeAc3Active = true))
+        assertEquals("ac3,dts", now(allowed = "ac3,dts", transcodeAc3Active = true))
+        assertEquals("dts,ac3", now(allowed = "dts", transcodeAc3Active = true))
+        assertEquals("", now(allowed = "ac3", isBluetooth = true, transcodeAc3Active = true))
+        assertEquals("", now(allowed = "ac3", playbackSpeed = 1.5f, transcodeAc3Active = true))
+    }
+
+    @Test
     fun `software decoding gets the automatic deinterlacer`() {
         assertEquals("auto", mpvDeinterlaceFor("no"))
     }
@@ -157,6 +167,7 @@ class MpvPassthroughTest {
         gainDb: Int = 0,
         nightMode: NightModeLevel = NightModeLevel.OFF,
         dialogueBoostDb: Int = 0,
-        playbackSpeed: Float = 1f
-    ) = mpvSpdifCodecsNow(allowed, isBluetooth, gainDb, nightMode, dialogueBoostDb, playbackSpeed)
+        playbackSpeed: Float = 1f,
+        transcodeAc3Active: Boolean = false
+    ) = mpvSpdifCodecsNow(allowed, isBluetooth, gainDb, nightMode, dialogueBoostDb, playbackSpeed, transcodeAc3Active)
 }

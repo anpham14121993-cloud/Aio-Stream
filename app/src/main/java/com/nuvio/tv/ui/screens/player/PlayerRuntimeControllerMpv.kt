@@ -74,6 +74,20 @@ private fun PlayerRuntimeController.startMpvOnAttachedView(view: NuvioMpvSurface
         view.applySubtitleStyle(_uiState.value.effectiveSubtitleStyle)
         view.setSubtitleDelayMs(mpvSubtitleDelayMs(_uiState.value.subtitleDelayMs))
         applyMpvPassthroughCodecs(view)
+        run {
+            val s = currentPlayerSettingsForReport
+            val displayHdr10 = com.nuvio.tv.core.player.DolbyVisionBaseLayerPolicy
+                .resolve(context, bridgeReady = false)
+                .let { it.displayHdr10 || it.displayHdr10Plus }
+            view.applyHdrToneMapping(
+                method = s.hdrToneMapMethod,
+                scope = s.hdrToneMapScope,
+                param = s.hdrToneMapParam,
+                targetPeakNits = s.hdrToneMapTargetPeakNits,
+                dynamicPeak = s.hdrToneMapDynamicPeak,
+                displaySupportsHdr10 = displayHdr10
+            )
+        }
         view.applyBluetoothAudioRoute(currentAudioOutputRoute?.isBluetooth == true)
         view.setAudioDelayMs(_uiState.value.audioDelayMs)
         view.setMobileResizeModes(_uiState.value.mobileAspectPolicyActive == true)
@@ -221,6 +235,20 @@ private fun PlayerRuntimeController.startMpvPlayback(
         view.applySubtitleStyle(_uiState.value.effectiveSubtitleStyle)
         view.setSubtitleDelayMs(mpvSubtitleDelayMs(_uiState.value.subtitleDelayMs))
         applyMpvPassthroughCodecs(view)
+        run {
+            val s = currentPlayerSettingsForReport
+            val displayHdr10 = com.nuvio.tv.core.player.DolbyVisionBaseLayerPolicy
+                .resolve(context, bridgeReady = false)
+                .let { it.displayHdr10 || it.displayHdr10Plus }
+            view.applyHdrToneMapping(
+                method = s.hdrToneMapMethod,
+                scope = s.hdrToneMapScope,
+                param = s.hdrToneMapParam,
+                targetPeakNits = s.hdrToneMapTargetPeakNits,
+                dynamicPeak = s.hdrToneMapDynamicPeak,
+                displaySupportsHdr10 = displayHdr10
+            )
+        }
         view.applyBluetoothAudioRoute(currentAudioOutputRoute?.isBluetooth == true)
         view.setAudioDelayMs(_uiState.value.audioDelayMs)
         view.setMobileResizeModes(_uiState.value.mobileAspectPolicyActive == true)

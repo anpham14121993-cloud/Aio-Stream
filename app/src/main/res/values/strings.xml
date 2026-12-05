@@ -4707,4 +4707,37 @@
     <string name="playback_net_local_proxy_headers_sub">Chuyển tiếp Referer, Origin, Cookie khi phát HLS/DASH hoặc mở trình phát ngoài.</string>
     <string name="playback_net_local_proxy_active_note">Local Proxy đang chạy nội bộ tại 127.0.0.1:%1$d (cổng động tự cấp).</string>
     <string name="playback_net_local_proxy_idle_note">Local Proxy dùng cổng động nội bộ 127.0.0.1 và chỉ tự bật khi có luồng cần xử lý.</string>
+    <string name="audio_mpv_ac3_transcode">Chuyển mã AC-3 5.1 (MPV / Optical)</string>
+    <string name="audio_mpv_ac3_transcode_sub">Tự chuyển mã E-AC-3, TrueHD, AAC/FLAC đa kênh thành AC-3 640 kbps 48 kHz qua lavcac3enc (giống Kodi) để xuất 5.1 qua Optical/ARC.</string>
+    <string name="playback_hdr_tonemap_section">HDR10 PQ Tone Mapping (Kodi / MPV)</string>
+    <string name="playback_hdr_tonemap_method">Thuật toán Tone Mapping HDR10</string>
+    <string name="playback_hdr_tonemap_method_sub">Chuyển HDR10 PQ sang vùng sáng dễ nhìn cho màn hình SDR hoặc máy chiếu (không ảnh hưởng Dolby Vision gốc).</string>
+    <string name="playback_hdr_tonemap_method_off">Tắt (Mặc định hệ thống)</string>
+    <string name="playback_hdr_tonemap_method_off_desc">Để TV / máy chiếu hoặc hệ điều hành tự xử lý HDR10 PQ gốc.</string>
+    <string name="playback_hdr_tonemap_method_bt2390">BT.2390 (Khuyên dùng cho MPV)</string>
+    <string name="playback_hdr_tonemap_method_bt2390_desc">Chuẩn EETF BT.2390 bảo toàn tương phản &amp; vùng tối tốt nhất trên MPV. Trên ExoPlayer dùng Hable Filmic.</string>
+    <string name="playback_hdr_tonemap_method_spline">Spline (Mượt dải sáng MPV)</string>
+    <string name="playback_hdr_tonemap_method_spline_desc">Đường cong spline thích ứng độ sáng tự nhiên trên MPV. Trên ExoPlayer dùng ACES Filmic.</string>
+    <string name="playback_hdr_tonemap_method_aces">ACES Filmic (Kodi)</string>
+    <string name="playback_hdr_tonemap_method_aces_desc">Đường cong điện ảnh ACES Filmic (Kodi): nổi khối, vùng tối sáng rõ trên máy chiếu &amp; TV.</string>
+    <string name="playback_hdr_tonemap_method_hable">Hable Filmic (Kodi)</string>
+    <string name="playback_hdr_tonemap_method_hable_desc">Thuật toán Hable (Uncharted 2) cân bằng highlight và chi tiết vùng tối.</string>
+    <string name="playback_hdr_tonemap_method_reinhard">Reinhard (Kodi)</string>
+    <string name="playback_hdr_tonemap_method_reinhard_desc">Nén độ sáng cổ điển của Kodi theo MaxCLL/MaxFALL của phim.</string>
+    <string name="playback_hdr_tonemap_scope">Phạm vi áp dụng Tone Mapping</string>
+    <string name="playback_hdr_tonemap_scope_sub">Chọn chỉ áp dụng trên màn hình SDR hay ép tone-map HDR10 PQ cả trên máy chiếu HDR (vẫn giữ Dolby Vision gốc).</string>
+    <string name="playback_hdr_tonemap_scope_sdr">Chỉ màn hình SDR</string>
+    <string name="playback_hdr_tonemap_scope_sdr_desc">Chỉ bật tone mapping khi phát trên TV/màn hình không hỗ trợ HDR10.</string>
+    <string name="playback_hdr_tonemap_scope_projector">Cả màn hình HDR / Máy chiếu (giữ DV)</string>
+    <string name="playback_hdr_tonemap_scope_projector_desc">Khắc phục phim HDR10 PQ bị tối trên máy chiếu hỗ trợ HDR/DV; phim Dolby Vision vẫn chạy DV gốc.</string>
+    <string name="playback_hdr_tonemap_param">Độ sáng / Hệ số Tone Mapping</string>
+    <string name="playback_hdr_tonemap_param_sub">Điều chỉnh mức nâng sáng (1.00 = chuẩn; tăng lên 1.20–1.50 nếu cảnh tối trên máy chiếu vẫn còn mờ).</string>
+    <string name="playback_hdr_tonemap_param_default">%1$s (Mặc định)</string>
+    <string name="playback_hdr_tonemap_target_peak">Độ sáng đỉnh đích (Target Peak)</string>
+    <string name="playback_hdr_tonemap_target_peak_sub">Khai báo độ sáng thực tế (nits) của máy chiếu hoặc TV để nén dải sáng HDR10 vừa khớp (máy chiếu khuyên dùng 100–150 nits).</string>
+    <string name="playback_hdr_tonemap_target_peak_auto">Tự động</string>
+    <string name="playback_hdr_tonemap_target_peak_projector_default">%1$d nits (Gợi ý máy chiếu)</string>
+    <string name="playback_hdr_tonemap_target_peak_value">%1$d nits</string>
+    <string name="playback_hdr_tonemap_dynamic_peak">Đo sáng động theo từng cảnh (MPV)</string>
+    <string name="playback_hdr_tonemap_dynamic_peak_sub">Bật hdr-compute-peak trên MPV để tự đo đỉnh sáng từng khung hình như Dynamic Tone Mapping (DTM) của madVR/máy chiếu cao cấp.</string>
 </resources>

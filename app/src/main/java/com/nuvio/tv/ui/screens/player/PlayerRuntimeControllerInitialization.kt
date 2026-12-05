@@ -1847,6 +1847,33 @@ internal fun PlayerRuntimeController.initializePlayer(
             activePlayerUsesLibass = useLibass
             libassPipelineSwitchInFlight = false
 
+            val videoEffects = mutableListOf<androidx.media3.common.Effect>()
+            val displaySupportsHdr10 = com.nuvio.tv.core.player.DolbyVisionBaseLayerPolicy
+                .resolve(context, bridgeReady = false)
+                .let { it.displayHdr10 || it.displayHdr10Plus }
+            val toneMapScopeAllows =
+                playerSettings.hdrToneMapScope == com.nuvio.tv.data.local.HdrToneMapScope.ALL_DISPLAYS_PROJECTOR ||
+                    !displaySupportsHdr10
+            val shouldApplyHdrToneMap =
+                playerSettings.hdrToneMapMethod != com.nuvio.tv.data.local.HdrToneMapMethod.OFF &&
+                    toneMapScopeAllows &&
+                    hasDetectedHdr10PqForCurrentStream &&
+                    !hasDetectedDolbyVisionForCurrentStream &&
+                    !nativeFelActive &&
+                    !isTunnelingActiveForCurrentPlayback
+            if (shouldApplyHdrToneMap) {
+                val toneMapEffect = com.nuvio.tv.ui.screens.player.tonemap.KodiHdrToneMapEffect(
+                    initialMethod = playerSettings.hdrToneMapMethod,
+                    initialParam = playerSettings.hdrToneMapParam,
+                    initialTargetPeakNits = playerSettings.hdrToneMapTargetPeakNits,
+                    initialHdrStaticInfo = hdr10StaticInfoForCurrentStream
+                )
+                activeHdrToneMapEffect = toneMapEffect
+                videoEffects.add(toneMapEffect)
+            } else {
+                activeHdrToneMapEffect = null
+            }
+
             if (useLibass) {
                 _exoPlayer?.getAssHandlerCompat()?.let { handler ->
                     // The effect is added on the rebuild that follows an ASS track; it re-renders
@@ -1860,7 +1887,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                     if (shouldApplyEffects) {
                         val effect = com.nuvio.tv.libass.media.effect.AssVideoEffectAsync(handler)
                         activeAssVideoEffect = effect
-                        _exoPlayer?.setVideoEffects(listOf(effect))
+                        videoEffects.add(effect)
                     } else {
                         activeAssVideoEffect = null
                     }
@@ -1869,6 +1896,9 @@ internal fun PlayerRuntimeController.initializePlayer(
                 }
             } else {
                 activeAssVideoEffect = null
+            }
+            if (videoEffects.isNotEmpty()) {
+                _exoPlayer?.setVideoEffects(videoEffects)
             }
             _uiState.update {
                 it.copy(
@@ -3468,6 +3498,9 @@ internal suspend fun PlayerRuntimeController.prepareStreamStartSubtitles(
         libassPipelineSwitchInFlight = false
         hasDetectedAssSsaTrackForCurrentStream = false
         hasDetectedDolbyVisionForCurrentStream = false
+        hasDetectedHdr10PqForCurrentStream = false
+        hdr10StaticInfoForCurrentStream = null
+        activeHdrToneMapEffect = null
     }
     resetAddonSubtitleStateForNewStream()
     return prepareStartupSubtitles()

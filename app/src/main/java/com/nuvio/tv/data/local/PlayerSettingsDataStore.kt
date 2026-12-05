@@ -336,6 +336,7 @@ data class PlayerSettings(
     val dtsHdTvPassthrough: Boolean = false,
     val iecAc3Eac3Mode: IecAc3Eac3Mode = IecAc3Eac3Mode.AUTO,
     val ac3FallbackToEac3: Boolean = true,
+    val mpvAc3TranscodeEnabled: Boolean = false,
     val surroundFormatMode: SurroundFormatMode = SurroundFormatMode.AUTO,
     val surroundChannelTarget: SurroundChannelTarget = SurroundChannelTarget.AUTO,
     val surroundTvArcSoundbar: Boolean = false,
@@ -366,6 +367,11 @@ data class PlayerSettings(
     val pauseOverlayEnabled: Boolean = false,
     val dimHdrOverlays: Boolean = false,
     val hdrOverlayBrightnessPercent: Int = com.nuvio.tv.ui.screens.player.DEFAULT_HDR_OVERLAY_BRIGHTNESS_PERCENT,
+    val hdrToneMapMethod: HdrToneMapMethod = HdrToneMapMethod.OFF,
+    val hdrToneMapScope: HdrToneMapScope = HdrToneMapScope.SDR_DISPLAY_ONLY,
+    val hdrToneMapParam: Float = 1.0f,
+    val hdrToneMapTargetPeakNits: Int = 150,
+    val hdrToneMapDynamicPeak: Boolean = true,
     val osdClockEnabled: Boolean = true,
     val skipIntroEnabled: Boolean = true,
     val chaptersEnabled: Boolean = true,
@@ -748,6 +754,20 @@ enum class IecAc3Eac3Mode {
     IEC_61937
 }
 
+enum class HdrToneMapMethod {
+    OFF,
+    BT2390,
+    SPLINE,
+    HABLE,
+    ACES,
+    REINHARD
+}
+
+enum class HdrToneMapScope {
+    SDR_DISPLAY_ONLY,
+    ALL_DISPLAYS_PROJECTOR
+}
+
 enum class SurroundFormatMode {
     AUTO,
     MANUAL;
@@ -883,6 +903,7 @@ class PlayerSettingsDataStore @Inject constructor(
     private val dtsHdTvPassthroughKey = booleanPreferencesKey("dts_hd_tv_passthrough")
     private val iecAc3Eac3ModeKey = stringPreferencesKey("iec_ac3_eac3_mode")
     private val ac3FallbackToEac3Key = booleanPreferencesKey("ac3_fallback_to_eac3")
+    private val mpvAc3TranscodeEnabledKey = booleanPreferencesKey("mpv_ac3_transcode_enabled")
     private val surroundFormatModeKey = stringPreferencesKey("surround_format_mode")
     private val surroundChannelTargetKey = stringPreferencesKey("surround_channel_target")
     private val surroundTvArcSoundbarKey = booleanPreferencesKey("surround_tv_arc_soundbar")
@@ -912,6 +933,11 @@ class PlayerSettingsDataStore @Inject constructor(
     private val reportRecorderEnabledKey = booleanPreferencesKey("report_recorder_enabled")
     private val dimHdrOverlaysKey = booleanPreferencesKey("dim_hdr_overlays")
     private val hdrOverlayBrightnessPercentKey = intPreferencesKey("hdr_overlay_brightness_percent")
+    private val hdrToneMapMethodKey = stringPreferencesKey("hdr_tone_map_method")
+    private val hdrToneMapScopeKey = stringPreferencesKey("hdr_tone_map_scope")
+    private val hdrToneMapParamKey = floatPreferencesKey("hdr_tone_map_param")
+    private val hdrToneMapTargetPeakNitsKey = intPreferencesKey("hdr_tone_map_target_peak_nits")
+    private val hdrToneMapDynamicPeakKey = booleanPreferencesKey("hdr_tone_map_dynamic_peak")
     private val pauseOverlayEnabledKey = booleanPreferencesKey("pause_overlay_enabled")
     private val osdClockEnabledKey = booleanPreferencesKey("osd_clock_enabled")
     private val skipIntroEnabledKey = booleanPreferencesKey("skip_intro_enabled")
@@ -1394,6 +1420,7 @@ class PlayerSettingsDataStore @Inject constructor(
                     runCatching { IecAc3Eac3Mode.valueOf(raw) }.getOrNull()
                 } ?: IecAc3Eac3Mode.AUTO,
                 ac3FallbackToEac3 = prefs.typed(ac3FallbackToEac3Key) ?: true,
+                mpvAc3TranscodeEnabled = prefs.typed(mpvAc3TranscodeEnabledKey) ?: false,
                 surroundFormatMode = storedSurroundFormatMode(
                     storedMode = prefs.typed(surroundFormatModeKey),
                     allowSwitches = listOf(
@@ -1448,6 +1475,15 @@ class PlayerSettingsDataStore @Inject constructor(
                     prefs.typed(hdrOverlayBrightnessPercentKey)
                         ?: com.nuvio.tv.ui.screens.player.DEFAULT_HDR_OVERLAY_BRIGHTNESS_PERCENT
                 ).coerceIn(0, 100),
+                hdrToneMapMethod = prefs.typed(hdrToneMapMethodKey)?.let { raw ->
+                    runCatching { HdrToneMapMethod.valueOf(raw) }.getOrNull()
+                } ?: HdrToneMapMethod.OFF,
+                hdrToneMapScope = prefs.typed(hdrToneMapScopeKey)?.let { raw ->
+                    runCatching { HdrToneMapScope.valueOf(raw) }.getOrNull()
+                } ?: HdrToneMapScope.SDR_DISPLAY_ONLY,
+                hdrToneMapParam = (prefs.typed(hdrToneMapParamKey) ?: 1.0f).coerceIn(0.5f, 2.0f),
+                hdrToneMapTargetPeakNits = (prefs.typed(hdrToneMapTargetPeakNitsKey) ?: 150).coerceIn(0, 1000),
+                hdrToneMapDynamicPeak = prefs.typed(hdrToneMapDynamicPeakKey) ?: true,
                 osdClockEnabled = prefs.typed(osdClockEnabledKey) ?: true,
                 skipIntroEnabled = prefs.typed(skipIntroEnabledKey) ?: true,
                 chaptersEnabled = prefs.typed(chaptersEnabledKey) ?: true,
@@ -1829,6 +1865,12 @@ class PlayerSettingsDataStore @Inject constructor(
         }
     }
 
+    suspend fun setMpvAc3TranscodeEnabled(enabled: Boolean) {
+        store().edit { prefs ->
+            prefs[mpvAc3TranscodeEnabledKey] = enabled
+        }
+    }
+
     suspend fun setSurroundFormatMode(mode: SurroundFormatMode) {
         store().edit { prefs ->
             prefs[surroundFormatModeKey] = mode.name
@@ -2034,6 +2076,36 @@ class PlayerSettingsDataStore @Inject constructor(
     suspend fun setHdrOverlayBrightnessPercent(percent: Int) {
         store().edit { prefs ->
             prefs[hdrOverlayBrightnessPercentKey] = percent.coerceIn(0, 100)
+        }
+    }
+
+    suspend fun setHdrToneMapMethod(method: HdrToneMapMethod) {
+        store().edit { prefs ->
+            prefs[hdrToneMapMethodKey] = method.name
+        }
+    }
+
+    suspend fun setHdrToneMapScope(scope: HdrToneMapScope) {
+        store().edit { prefs ->
+            prefs[hdrToneMapScopeKey] = scope.name
+        }
+    }
+
+    suspend fun setHdrToneMapParam(param: Float) {
+        store().edit { prefs ->
+            prefs[hdrToneMapParamKey] = param.coerceIn(0.5f, 2.0f)
+        }
+    }
+
+    suspend fun setHdrToneMapTargetPeakNits(nits: Int) {
+        store().edit { prefs ->
+            prefs[hdrToneMapTargetPeakNitsKey] = nits.coerceIn(0, 1000)
+        }
+    }
+
+    suspend fun setHdrToneMapDynamicPeak(enabled: Boolean) {
+        store().edit { prefs ->
+            prefs[hdrToneMapDynamicPeakKey] = enabled
         }
     }
 

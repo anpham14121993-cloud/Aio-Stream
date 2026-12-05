@@ -59,6 +59,9 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
     private var lastAppliedSubtitleStyle: SubtitleStyleSettings? = null
     private var allowedSpdifCodecs = ""
     private var appliedSpdifCodecs: String? = null
+    private var ac3TranscodeRequested = false
+    private var lavcac3encUnsupported = false
+    private var appliedToneMapSignature: String? = null
     private var bluetoothRoute = false
     private var playbackSpeedNow = 1f
     private var appliedDeinterlace: String? = null
@@ -395,6 +398,18 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
 
     val bitstreamSoundActive: Boolean get() = !appliedSpdifCodecs.isNullOrEmpty()
 
+    /** Enables realtime AC-3 5.1 @ 640 kbps transcoding via mpv's `lavcac3enc` filter (for Optical/ARC). */
+    fun setAc3TranscodeEnabled(enabled: Boolean) {
+        if (ac3TranscodeRequested == enabled) return
+        ac3TranscodeRequested = enabled
+        if (!initialized) return
+        applySpdifCodecs()
+        applySoundFilterChain()
+    }
+
+    private fun isAc3TranscodeActiveNow(): Boolean =
+        ac3TranscodeRequested && !lavcac3encUnsupported && !bluetoothRoute && playbackSpeedNow == 1f
+
     /** Codecs this output may take as a bitstream; cleared again while sound adjustments need decoded sound. */
     fun setAllowedSpdifCodecs(codecs: String) {
         allowedSpdifCodecs = codecs
@@ -409,7 +424,8 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
             gainDb = soundGainDb,
             nightMode = soundNightMode,
             dialogueBoostDb = dialogueBoostDb,
-            playbackSpeed = playbackSpeedNow
+            playbackSpeed = playbackSpeedNow,
+            transcodeAc3Active = isAc3TranscodeActiveNow()
         )
         if (codecs == appliedSpdifCodecs) return
         runCatching {
@@ -419,6 +435,72 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
         }.onFailure {
             Log.w(TAG, "Failed to set mpv passthrough codecs ($codecs): ${it.message}")
         }
+    }
+
+    /**
+     * Configures mpv GPU HDR -> SDR tone mapping (`bt.2390`, `spline`, `hable`, `reinhard`) with optional
+     * scene-by-scene dynamic peak detection (`hdr-compute-peak`) and target peak nits (ideal for projectors
+     * where static HDR10 PQ appears too dark).
+     */
+    fun applyHdrToneMapping(
+        method: com.nuvio.tv.data.local.HdrToneMapMethod,
+        scope: com.nuvio.tv.data.local.HdrToneMapScope,
+        param: Float,
+        targetPeakNits: Int,
+        dynamicPeak: Boolean,
+        displaySupportsHdr10: Boolean
+    ) {
+        if (!initialized) return
+        val shouldApply = method != com.nuvio.tv.data.local.HdrToneMapMethod.OFF &&
+            (scope == com.nuvio.tv.data.local.HdrToneMapScope.ALL_DISPLAYS_PROJECTOR || !displaySupportsHdr10)
+        val sig = "$shouldApply:$method:$scope:$param:$targetPeakNits:$dynamicPeak"
+        if (sig == appliedToneMapSignature) return
+        appliedToneMapSignature = sig
+        if (!shouldApply) {
+            runCatching {
+                mpv.setPropertyString("tone-mapping", "auto")
+                mpv.setPropertyString("target-peak", "auto")
+                mpv.setPropertyString("target-trc", "auto")
+                mpv.setPropertyString("target-prim", "auto")
+                mpv.setPropertyString("hdr-compute-peak", "auto")
+            }
+            return
+        }
+        val mpvAlgo = when (method) {
+            com.nuvio.tv.data.local.HdrToneMapMethod.BT2390 -> "bt.2390"
+            com.nuvio.tv.data.local.HdrToneMapMethod.SPLINE -> "spline"
+            com.nuvio.tv.data.local.HdrToneMapMethod.HABLE -> "hable"
+            com.nuvio.tv.data.local.HdrToneMapMethod.ACES -> "bt.2446a"
+            com.nuvio.tv.data.local.HdrToneMapMethod.REINHARD -> "reinhard"
+            com.nuvio.tv.data.local.HdrToneMapMethod.OFF -> "auto"
+        }
+        val peakValue = if (targetPeakNits in 50..1000) targetPeakNits.toString() else "auto"
+        runCatching {
+            mpv.setPropertyString("tone-mapping", mpvAlgo)
+        }.onFailure {
+            // Older libmpv/vo_gpu may not recognize bt.2446a/spline; fall back to bt.2390.
+            runCatching { mpv.setPropertyString("tone-mapping", "bt.2390") }
+        }
+        runCatching {
+            if (method == com.nuvio.tv.data.local.HdrToneMapMethod.REINHARD) {
+                mpv.setPropertyDouble("tone-mapping-param", param.toDouble().coerceIn(0.1, 2.0))
+            } else {
+                mpv.setPropertyString("tone-mapping-param", "default")
+            }
+        }
+        runCatching { mpv.setPropertyString("hdr-compute-peak", if (dynamicPeak) "yes" else "no") }
+        runCatching { mpv.setPropertyString("target-peak", peakValue) }
+        if (scope == com.nuvio.tv.data.local.HdrToneMapScope.ALL_DISPLAYS_PROJECTOR) {
+            runCatching { mpv.setPropertyString("target-trc", "bt.1886") }
+            runCatching { mpv.setPropertyString("target-prim", "bt.709") }
+        } else {
+            runCatching { mpv.setPropertyString("target-trc", "auto") }
+            runCatching { mpv.setPropertyString("target-prim", "auto") }
+        }
+        Log.i(
+            TAG,
+            "MPV tone-mapping=$mpvAlgo scope=$scope peak=$peakValue dynamicPeak=$dynamicPeak param=$param"
+        )
     }
 
     fun onHwdecCurrentChanged(hwdecCurrent: String?) {
@@ -438,14 +520,37 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
     }
 
     private fun applySoundFilterChain() {
-        val chain = mpvSoundFilterChain(soundGainDb, soundNightMode, dialogueBoostDb.takeIf { stereoDownmixLimited })
+        val transcodeNow = isAc3TranscodeActiveNow()
+        val chain = mpvSoundFilterChain(
+            gainDb = soundGainDb,
+            nightMode = soundNightMode,
+            stereoDownmixBoostDb = dialogueBoostDb.takeIf { stereoDownmixLimited },
+            transcodeAc3 = transcodeNow
+        )
         if (chain == appliedSoundFilterChain) return
         runCatching {
             mpv.setPropertyDouble("volume", (ttsDuckVolume * 100.0).coerceIn(0.0, 100.0))
             mpv.setPropertyString("af", chain)
             appliedSoundFilterChain = chain
+            if (transcodeNow) Log.i(TAG, "mpv AC-3 transcode filter active: af=[$chain]")
         }.onFailure {
-            Log.w(TAG, "Failed to apply sound adjustments on mpv (db=$soundGainDb, night=$soundNightMode): ${it.message}")
+            if (transcodeNow) {
+                lavcac3encUnsupported = true
+                Log.w(TAG, "mpv rejected lavcac3enc ($chain); falling back without AC-3 transcode: ${it.message}")
+                val fallbackChain = mpvSoundFilterChain(
+                    gainDb = soundGainDb,
+                    nightMode = soundNightMode,
+                    stereoDownmixBoostDb = dialogueBoostDb.takeIf { stereoDownmixLimited },
+                    transcodeAc3 = false
+                )
+                runCatching {
+                    mpv.setPropertyString("af", fallbackChain)
+                    appliedSoundFilterChain = fallbackChain
+                }
+                applySpdifCodecs()
+            } else {
+                Log.w(TAG, "Failed to apply sound adjustments on mpv (db=$soundGainDb, night=$soundNightMode): ${it.message}")
+            }
         }
     }
 
@@ -1149,6 +1254,7 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
         appliedSwresampleOptions = ""
         stereoDownmixLimited = false
         appliedSpdifCodecs = null
+        appliedToneMapSignature = null
         appliedDeinterlace = null
         directRequestedFrom = null
         hasQueuedInitialMedia = false
