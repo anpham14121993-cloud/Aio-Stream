@@ -253,7 +253,7 @@ internal class DolbyVisionMatroskaTransformer(
         if (!vs10HdrActive) return null
         hdr10StaticInfoForTrack = hdrStaticInfo?.copyOf()
         val nal = Hdr10ToDv81RpuGenerator.buildAndValidateProfile81Nal(
-            hdrStaticInfo = hdrStaticInfoForTrack,
+            hdrStaticInfo = hdr10StaticInfoForTrack,
             preset = vs10Preset
         ) ?: return null
         hdr10ToDv81RpuNal = nal
