@@ -61,14 +61,26 @@ class Hdr10ToDv81RpuGeneratorTest {
                 Hdr10ToDv81RpuGenerator.verifyProfile81Rpu(nal)
             )
 
-            // Verify zero unescaped HEVC start-code emulation sequences (00 00 00..03) in RBSP
+            // Verify H.265 §7.4.1 RBSP escaping: 00 00 00, 00 00 01, 00 00 02 are forbidden,
+            // and any 00 00 03 emulation prevention byte must be followed by 0x00..0x03.
             var zeros = 0
             for (i in 2 until nal.size) {
                 val b = nal[i].toInt() and 0xFF
                 assertFalse(
-                    "Unescaped start-code emulation sequence at index $i (byte=0x${b.toString(16)}) for peak=$peak",
-                    zeros >= 2 && b <= 0x03
+                    "Forbidden H.265 start-code sequence 00 00 0${b.toString(16)} at index $i for peak=$peak",
+                    zeros >= 2 && b <= 0x02
                 )
+                if (zeros >= 2 && b == 0x03) {
+                    assertTrue(
+                        "Stray 00 00 03 at end of NAL for peak=$peak",
+                        i + 1 < nal.size
+                    )
+                    val next = nal[i + 1].toInt() and 0xFF
+                    assertTrue(
+                        "00 00 03 must precede 0x00..0x03 (got 0x${next.toString(16)}) for peak=$peak",
+                        next <= 0x03
+                    )
+                }
                 zeros = if (b == 0) zeros + 1 else 0
             }
         }
