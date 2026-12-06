@@ -407,17 +407,17 @@ import java.util.List;
       int b0 = buffer.get(offset) & 0xFF;
       int b1 = buffer.get(offset + 1) & 0xFF;
       if (b0 != 0x0B || b1 != 0x77) {
-        break;
+        return 1;
       }
       int fscodFrmsizecod = buffer.get(offset + 4) & 0xFF;
       int frameSize = ac3SyncFrameSizeBytes(fscodFrmsizecod);
       if (frameSize <= 0 || offset + frameSize > length) {
-        break;
+        return 1;
       }
       offset += frameSize;
       count++;
     }
-    return Math.max(count, 1);
+    return (offset == length && count > 0) ? count : 1;
   }
 
   private static int ac3SyncFrameSizeBytes(int fscodFrmsizecod) {

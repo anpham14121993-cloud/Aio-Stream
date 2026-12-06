@@ -346,7 +346,7 @@ internal class IecPassthroughAudioSink(
         presentationTimeUs: Long,
         encodedAccessUnitCount: Int
     ): Boolean {
-        if (!buffer.hasRemaining()) return true
+        if (!buffer.hasRemaining() && mode == Mode.AC3) return true
         if (mode == Mode.FORWARD) {
             return forwardBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
         }
@@ -990,9 +990,17 @@ internal class IecPassthroughAudioSink(
         // 6144-byte IEC 61937 burst so timing matches 1536 samples/burst exactly.
         while (buffer.hasRemaining()) {
             val pos = buffer.position()
-            val frameSize = Iec61937Packer.ac3SyncFrameSize(buffer, pos)
-            val sliceLen = if (frameSize in 1..buffer.remaining()) frameSize else buffer.remaining()
+            val remaining = buffer.remaining()
             val savedLimit = buffer.limit()
+            val frameSize = Iec61937Packer.ac3SyncFrameSize(buffer, pos)
+            val nextOffset = pos + frameSize
+            val validSplit = frameSize in 1..remaining && (
+                nextOffset == savedLimit ||
+                    (nextOffset + 1 < savedLimit &&
+                        (buffer.get(nextOffset).toInt() and 0xFF) == 0x0B &&
+                        (buffer.get(nextOffset + 1).toInt() and 0xFF) == 0x77)
+                )
+            val sliceLen = if (validSplit) frameSize else remaining
             buffer.limit(pos + sliceLen)
             val burst = acquireDtsBurst(Iec61937Packer.AC3_IEC_SIZE)
             val packed = Iec61937Packer.packAc3Into(buffer, burst)

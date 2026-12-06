@@ -239,11 +239,11 @@ internal object Iec61937Packer {
         var count = 0
         while (offset + 5 <= limit) {
             val size = ac3SyncFrameSize(buffer, offset)
-            if (size <= 0 || offset + size > limit) break
+            if (size <= 0 || offset + size > limit) return 1
             offset += size
             count++
         }
-        return count.coerceAtLeast(1)
+        return if (offset == limit && count > 0) count else 1
     }
 
     private val AC3_WORDS_48K = intArrayOf(

@@ -274,7 +274,7 @@ internal class PlaybackSpeedAwareAudioSink(
         presentationTimeUs: Long,
         encodedAccessUnitCount: Int
     ): Boolean {
-        if (!buffer.hasRemaining()) return true
+        if (!buffer.hasRemaining() && currentInputFormat?.sampleMimeType == MimeTypes.AUDIO_AC3) return true
         if (isCurrentlyPassthrough) {
             monitor.maybeApplyStartThreshold()
             maybeInjectOpenFailure()
