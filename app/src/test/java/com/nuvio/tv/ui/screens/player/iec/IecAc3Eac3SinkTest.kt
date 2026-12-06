@@ -165,6 +165,41 @@ class IecAc3Eac3SinkTest {
         assertEquals(listOf(48_000 to 2), factory.opened)
     }
 
+    @Test
+    fun ac3_iecMode_splitsConcatenatedSyncframesAndIgnoresEmptyBuffers() {
+        val factory = FakeTracks(ready48k = true, ready192k = false)
+        val wrapped = FakeSink(supportedMimes = setOf(MimeTypes.AUDIO_AC3))
+        val sink = IecPassthroughAudioSink(
+            sink = wrapped,
+            trackFactory = factory,
+            hbrIecEnabled = false,
+            keepAliveEnabled = false,
+            ac3Eac3IecMode = IecAc3Eac3Mode.IEC_61937
+        )
+        val format = Format.Builder()
+            .setSampleMimeType(MimeTypes.AUDIO_AC3)
+            .setChannelCount(6)
+            .setSampleRate(48_000)
+            .build()
+        sink.configure(format, 0, null)
+        sink.play()
+
+        // 0-byte FIFO accumulation buffer must be a clean no-op
+        assertTrue(sink.handleBuffer(ByteBuffer.allocate(0), 0L, 1))
+        val track = factory.tracks.single()
+        assertEquals(0, track.written)
+
+        // Two concatenated 640 kbps 48 kHz AC-3 frames (2 * 2560 = 5120 bytes) -> 2 * 6144-byte bursts
+        val twoFrames = ByteArray(5120)
+        for (offset in intArrayOf(0, 2560)) {
+            twoFrames[offset] = 0x0B
+            twoFrames[offset + 1] = 0x77
+            twoFrames[offset + 4] = 36.toByte() // 48 kHz, 640 kbps = 2560 bytes
+        }
+        assertTrue(sink.handleBuffer(ByteBuffer.wrap(twoFrames), 0L, 2))
+        assertEquals(Iec61937Packer.AC3_IEC_SIZE * 2, track.written)
+    }
+
     private class FakeTracks(
         var ready48k: Boolean = true,
         var ready192k: Boolean = true

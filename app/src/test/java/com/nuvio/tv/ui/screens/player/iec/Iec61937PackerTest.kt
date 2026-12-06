@@ -233,4 +233,32 @@ class Iec61937PackerTest {
         assertEquals(Iec61937Packer.TYPE_PAUSE.toShort(), buf.getShort(periodBytes + 4))
         assertEquals(0.toShort(), buf.getShort(periodBytes + 8))
     }
+
+    @Test
+    fun ac3SyncFrameSize_andCount_splitConcatenated640kFrames() {
+        // 48 kHz (fscod=0), 640 kbps (frmsizecod=36 -> 1280 words = 2560 bytes)
+        fun ac3Frame640k48k(): ByteArray = ByteArray(2560).apply {
+            this[0] = 0x0B
+            this[1] = 0x77
+            this[4] = 36.toByte()
+        }
+        val two = ByteArray(5120)
+        System.arraycopy(ac3Frame640k48k(), 0, two, 0, 2560)
+        System.arraycopy(ac3Frame640k48k(), 0, two, 2560, 2560)
+
+        val buf = ByteBuffer.wrap(two)
+        assertEquals(2560, Iec61937Packer.ac3SyncFrameSize(buf, 0))
+        assertEquals(2560, Iec61937Packer.ac3SyncFrameSize(buf, 2560))
+        assertEquals(2, Iec61937Packer.countAc3SyncFrames(buf))
+        assertEquals(0, buf.position())
+
+        // 44.1 kHz (fscod=1), 640 kbps odd slot (frmsizecod=37 -> (1393 + 1) * 2 = 2788 bytes)
+        val f44 = ByteArray(2788).apply {
+            this[0] = 0x0B
+            this[1] = 0x77
+            this[4] = ((1 shl 6) or 37).toByte()
+        }
+        assertEquals(2788, Iec61937Packer.ac3SyncFrameSize(ByteBuffer.wrap(f44), 0))
+        assertEquals(1, Iec61937Packer.countAc3SyncFrames(ByteBuffer.wrap(f44)))
+    }
 }

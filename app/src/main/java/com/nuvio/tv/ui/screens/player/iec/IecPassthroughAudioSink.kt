@@ -346,6 +346,7 @@ internal class IecPassthroughAudioSink(
         presentationTimeUs: Long,
         encodedAccessUnitCount: Int
     ): Boolean {
+        if (!buffer.hasRemaining()) return true
         if (mode == Mode.FORWARD) {
             return forwardBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
         }
@@ -984,13 +985,25 @@ internal class IecPassthroughAudioSink(
 
     private fun handleAc3(buffer: ByteBuffer): Boolean {
         if (!buffer.hasRemaining()) return true
-        val burst = acquireDtsBurst(Iec61937Packer.AC3_IEC_SIZE)
-        if (!Iec61937Packer.packAc3Into(buffer, burst)) {
-            recycleFrame(burst)
-            return fallbackToWrappedSink("ac3_pack_failed size=${buffer.remaining()}")
+        // FFmpeg AC-3 transcoding can concatenate multiple 1536-sample AC-3 syncframes into one
+        // output buffer (e.g. from 4096-sample FLAC input). Pack each syncframe into its own
+        // 6144-byte IEC 61937 burst so timing matches 1536 samples/burst exactly.
+        while (buffer.hasRemaining()) {
+            val pos = buffer.position()
+            val frameSize = Iec61937Packer.ac3SyncFrameSize(buffer, pos)
+            val sliceLen = if (frameSize in 1..buffer.remaining()) frameSize else buffer.remaining()
+            val savedLimit = buffer.limit()
+            buffer.limit(pos + sliceLen)
+            val burst = acquireDtsBurst(Iec61937Packer.AC3_IEC_SIZE)
+            val packed = Iec61937Packer.packAc3Into(buffer, burst)
+            buffer.limit(savedLimit)
+            if (!packed) {
+                recycleFrame(burst)
+                return fallbackToWrappedSink("ac3_pack_failed size=$sliceLen")
+            }
+            pendingFrames.add(burst)
+            noteFrameQueued()
         }
-        pendingFrames.add(burst)
-        noteFrameQueued()
         return true
     }
 

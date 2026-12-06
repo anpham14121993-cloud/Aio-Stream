@@ -42,6 +42,19 @@ import java.util.List;
     extends SimpleDecoder<DecoderInputBuffer, SimpleDecoderOutputBuffer, FfmpegDecoderException> {
 
   private static final int INITIAL_OUTPUT_BUFFER_SIZE = 65535 * 2;
+  private static final int AC3_FRAME_SAMPLES = 1536;
+  private static final long AC3_PTS_RESYNC_THRESHOLD_US = 500_000L;
+
+  // ATSC A/52 Table 5.18: half frame size in 16-bit words for each bitrate code (0..18) at 48 kHz.
+  private static final int[] AC3_WORDS_PER_SYNCFRAME_48K = {
+    64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 640, 768, 896, 1024, 1152, 1280
+  };
+  private static final int[] AC3_WORDS_PER_SYNCFRAME_44K1 = {
+    69, 87, 104, 121, 139, 174, 208, 243, 278, 348, 417, 487, 557, 696, 835, 975, 1114, 1253, 1393
+  };
+  private static final int[] AC3_WORDS_PER_SYNCFRAME_32K = {
+    96, 120, 144, 168, 192, 240, 288, 336, 384, 480, 576, 672, 768, 960, 1152, 1344, 1536, 1728, 1920
+  };
 
   private static final int AUDIO_DECODER_ERROR_INVALID_DATA = -1;
   private static final int AUDIO_DECODER_ERROR_OTHER = -2;
@@ -65,6 +78,8 @@ import java.util.List;
 
   private long nativeContext; // May be reassigned on resetting the codec.
   private boolean hasOutputFormat;
+  private long ac3BasePtsUs = C.TIME_UNSET;
+  private long ac3EmittedFrameCount;
   private volatile int channelCount;
   private volatile int sampleRate;
 
@@ -130,9 +145,16 @@ import java.util.List;
       DecoderInputBuffer inputBuffer, SimpleDecoderOutputBuffer outputBuffer, boolean reset) {
     if (reset) {
       nativeContext = ffmpegReset(nativeContext, extraData);
+      ac3BasePtsUs = C.TIME_UNSET;
+      ac3EmittedFrameCount = 0L;
       if (nativeContext == 0) {
         return new FfmpegDecoderException("Error resetting (see logcat).");
       }
+    }
+    final boolean isAc3Transcode = outputEncoding == C.ENCODING_AC3;
+    if (isAc3Transcode && ac3BasePtsUs == C.TIME_UNSET && !inputBuffer.isEndOfStream()) {
+      ac3BasePtsUs = inputBuffer.timeUs;
+      ac3EmittedFrameCount = 0L;
     }
     ByteBuffer inputData = Util.castNonNull(inputBuffer.data);
     int inputSize = inputData.limit();
@@ -161,7 +183,17 @@ import java.util.List;
       outputBuffer.shouldBeSkipped = true;
       return null;
     } else if (result == 0) {
-      // There's no need to output empty buffers.
+      if (isAc3Transcode && hasOutputFormat && !inputBuffer.isEndOfStream()) {
+        // Normal AC-3 FIFO accumulation (e.g. 1024-sample AAC / 512-sample DTS waiting to reach
+        // 1536 samples). Emit a 0-byte buffer instead of setting shouldBeSkipped=true, because
+        // DecoderAudioRenderer treats skippedOutputBufferCount > 0 as a discontinuity and calls
+        // audioSink.handleDiscontinuity(), draining the AudioTrack and stalling video every ~60ms.
+        outputData = checkNotNull(outputBuffer.data);
+        outputData.position(0);
+        outputData.limit(0);
+        return null;
+      }
+      // There's no need to output empty buffers before output format is established.
       outputBuffer.shouldBeSkipped = true;
       return null;
     }
@@ -183,6 +215,22 @@ import java.util.List;
     outputData = checkNotNull(outputBuffer.data);
     outputData.position(0);
     outputData.limit(result);
+    if (isAc3Transcode && sampleRate > 0) {
+      if (ac3BasePtsUs == C.TIME_UNSET) {
+        ac3BasePtsUs = inputBuffer.timeUs;
+        ac3EmittedFrameCount = 0L;
+      }
+      long expectedPtsUs =
+          ac3BasePtsUs + (ac3EmittedFrameCount * AC3_FRAME_SAMPLES * 1_000_000L) / sampleRate;
+      if (!inputBuffer.isEndOfStream()
+          && Math.abs(inputBuffer.timeUs - expectedPtsUs) > AC3_PTS_RESYNC_THRESHOLD_US) {
+        ac3BasePtsUs = inputBuffer.timeUs;
+        ac3EmittedFrameCount = 0L;
+        expectedPtsUs = inputBuffer.timeUs;
+      }
+      outputBuffer.timeUs = expectedPtsUs;
+      ac3EmittedFrameCount += countAc3SyncFrames(outputData, result);
+    }
     return null;
   }
 
@@ -349,6 +397,46 @@ import java.util.List;
       }
     }
     return true;
+  }
+
+  /** Counts complete AC-3 syncframes packed in [0, length) of [buffer]. */
+  static int countAc3SyncFrames(ByteBuffer buffer, int length) {
+    int offset = 0;
+    int count = 0;
+    while (offset + 5 <= length) {
+      int b0 = buffer.get(offset) & 0xFF;
+      int b1 = buffer.get(offset + 1) & 0xFF;
+      if (b0 != 0x0B || b1 != 0x77) {
+        break;
+      }
+      int fscodFrmsizecod = buffer.get(offset + 4) & 0xFF;
+      int frameSize = ac3SyncFrameSizeBytes(fscodFrmsizecod);
+      if (frameSize <= 0 || offset + frameSize > length) {
+        break;
+      }
+      offset += frameSize;
+      count++;
+    }
+    return Math.max(count, 1);
+  }
+
+  private static int ac3SyncFrameSizeBytes(int fscodFrmsizecod) {
+    int fscod = (fscodFrmsizecod >>> 6) & 0x03;
+    int frmsizecod = fscodFrmsizecod & 0x3F;
+    int bitrateIndex = frmsizecod >>> 1;
+    if (bitrateIndex >= AC3_WORDS_PER_SYNCFRAME_48K.length) {
+      return -1;
+    }
+    switch (fscod) {
+      case 0: // 48 kHz
+        return AC3_WORDS_PER_SYNCFRAME_48K[bitrateIndex] * 2;
+      case 1: // 44.1 kHz
+        return (AC3_WORDS_PER_SYNCFRAME_44K1[bitrateIndex] + (frmsizecod & 1)) * 2;
+      case 2: // 32 kHz
+        return AC3_WORDS_PER_SYNCFRAME_32K[bitrateIndex] * 2;
+      default:
+        return -1;
+    }
   }
 
   private native long ffmpegInitialize(

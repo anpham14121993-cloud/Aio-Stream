@@ -210,6 +210,53 @@ internal object Iec61937Packer {
     }
 
     /**
+     * Parses the size in bytes of an ATSC A/52 AC-3 syncframe starting at [offset] in [buffer],
+     * or returns -1 if the syncword or header fields are invalid.
+     */
+    fun ac3SyncFrameSize(buffer: ByteBuffer, offset: Int): Int {
+        if (offset < 0 || offset + 5 > buffer.limit()) return -1
+        val b0 = buffer.get(offset).toInt() and 0xFF
+        val b1 = buffer.get(offset + 1).toInt() and 0xFF
+        if (b0 != 0x0B || b1 != 0x77) return -1
+        val b4 = buffer.get(offset + 4).toInt() and 0xFF
+        val fscod = (b4 ushr 6) and 0x03
+        val frmsizecod = b4 and 0x3F
+        val idx = frmsizecod ushr 1
+        if (idx >= AC3_WORDS_48K.size) return -1
+        val words = when (fscod) {
+            0 -> AC3_WORDS_48K[idx]
+            1 -> AC3_WORDS_44K1[idx] + (frmsizecod and 1)
+            2 -> AC3_WORDS_32K[idx]
+            else -> return -1
+        }
+        return words * 2
+    }
+
+    /** Counts complete AC-3 syncframes in the remaining bytes of [buffer] without advancing its position. */
+    fun countAc3SyncFrames(buffer: ByteBuffer): Int {
+        var offset = buffer.position()
+        val limit = buffer.limit()
+        var count = 0
+        while (offset + 5 <= limit) {
+            val size = ac3SyncFrameSize(buffer, offset)
+            if (size <= 0 || offset + size > limit) break
+            offset += size
+            count++
+        }
+        return count.coerceAtLeast(1)
+    }
+
+    private val AC3_WORDS_48K = intArrayOf(
+        64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 640, 768, 896, 1024, 1152, 1280
+    )
+    private val AC3_WORDS_44K1 = intArrayOf(
+        69, 87, 104, 121, 139, 174, 208, 243, 278, 348, 417, 487, 557, 696, 835, 975, 1114, 1253, 1393
+    )
+    private val AC3_WORDS_32K = intArrayOf(
+        96, 120, 144, 168, 192, 240, 288, 336, 384, 480, 576, 672, 768, 960, 1152, 1344, 1536, 1728, 1920
+    )
+
+    /**
      * Packs an accumulated E-AC-3 burst payload (6 audio blocks) into a 24576-byte stereo IEC 61937 burst
      * (IEC 61937-3 / Kodi PackEAC3). Length field Pd is in bytes.
      */

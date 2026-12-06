@@ -274,6 +274,7 @@ internal class PlaybackSpeedAwareAudioSink(
         presentationTimeUs: Long,
         encodedAccessUnitCount: Int
     ): Boolean {
+        if (!buffer.hasRemaining()) return true
         if (isCurrentlyPassthrough) {
             monitor.maybeApplyStartThreshold()
             maybeInjectOpenFailure()
@@ -293,11 +294,25 @@ internal class PlaybackSpeedAwareAudioSink(
         } else {
             0
         }
+        val effectiveAccessUnitCount = if (
+            encodedAccessUnitCount == 1 &&
+            currentInputFormat?.sampleMimeType == MimeTypes.AUDIO_AC3
+        ) {
+            com.nuvio.tv.ui.screens.player.iec.Iec61937Packer.countAc3SyncFrames(buffer)
+        } else {
+            encodedAccessUnitCount
+        }
         val iecWasActive = iecSink?.isIecActive == true
-        val handled = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+        val handled = super.handleBuffer(buffer, presentationTimeUs, effectiveAccessUnitCount)
         noteIecFallbackIfFlipped(iecWasActive)
         if (handled && passthrough) {
-            passthroughPacer.onBufferAccepted(presentationTimeUs)
+            val acceptedPtsUs = if (effectiveAccessUnitCount > 1 && presentationTimeUs != C.TIME_UNSET) {
+                val sr = currentInputFormat?.sampleRate?.takeIf { it > 0 } ?: 48_000
+                presentationTimeUs + ((effectiveAccessUnitCount - 1L) * 1_536L * 1_000_000L) / sr
+            } else {
+                presentationTimeUs
+            }
+            passthroughPacer.onBufferAccepted(acceptedPtsUs)
         }
         if (handled && encodedBytes > 0) {
             PlayerAudioBitrateMeter.record(encodedBytes, presentationTimeUs)
