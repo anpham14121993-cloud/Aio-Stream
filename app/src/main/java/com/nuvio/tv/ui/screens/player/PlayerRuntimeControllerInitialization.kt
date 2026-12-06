@@ -216,7 +216,7 @@ internal data class ExoConstructionFingerprint(
     val mapDv7ToHevc: Boolean,
     val tunnelingEnabled: Boolean,
     val nativeFelActive: Boolean = false,
-    val hdr10ToDv81Active: Boolean = false
+    val vs10Mode: com.nuvio.tv.data.local.Vs10Mode = com.nuvio.tv.data.local.Vs10Mode.OFF
 )
 
 /**
@@ -1621,19 +1621,26 @@ internal fun PlayerRuntimeController.initializePlayer(
 
             val displayCapabilitiesForHdr = com.nuvio.tv.core.player.DolbyVisionBaseLayerPolicy
                 .resolve(context, bridgeReady = false)
-            val hdr10ToDv81Active = playerSettings.hdr10ToDv81Enabled &&
+            val effectiveVs10Mode = if (
+                playerSettings.vs10Mode != com.nuvio.tv.data.local.Vs10Mode.OFF &&
                 !stripDvRpuEnabled &&
                 !nativeFelActive &&
                 displayCapabilitiesForHdr.displayDv
-            if (hdr10ToDv81Active) {
+            ) {
+                playerSettings.vs10Mode
+            } else {
+                com.nuvio.tv.data.local.Vs10Mode.OFF
+            }
+            if (effectiveVs10Mode != com.nuvio.tv.data.local.Vs10Mode.OFF) {
                 Log.i(
                     PlayerRuntimeController.TAG,
-                    "HDR10_TO_DV81: active (Zero-GPU Profile 8.1 RPU injection, targetPeak=${playerSettings.hdr10ToDv81PeakNits}nits)"
+                    "AIO_VS10: active mode=$effectiveVs10Mode preset=${playerSettings.vs10Preset.name} " +
+                        "peak=${playerSettings.vs10Preset.targetPeakNits}nits (0% GPU)"
                 )
-            } else if (playerSettings.hdr10ToDv81Enabled && !displayCapabilitiesForHdr.displayDv) {
+            } else if (playerSettings.vs10Mode != com.nuvio.tv.data.local.Vs10Mode.OFF && !displayCapabilitiesForHdr.displayDv) {
                 Log.i(
                     PlayerRuntimeController.TAG,
-                    "HDR10_TO_DV81: skipped (display does not report Dolby Vision support)"
+                    "AIO_VS10: skipped (display does not report Dolby Vision support)"
                 )
             }
 
@@ -1661,8 +1668,8 @@ internal fun PlayerRuntimeController.initializePlayer(
                         stripHdr10PlusSei = stripHdr10PlusSei,
                         injectHdr10Sei = playerSettings.injectHdr10MetadataOnStrip,
                         autoSyncObservesText = autoSyncObservesText,
-                        hdr10ToDv81Enabled = hdr10ToDv81Active,
-                        hdr10ToDv81PeakNits = playerSettings.hdr10ToDv81PeakNits
+                        vs10Mode = effectiveVs10Mode,
+                        vs10Preset = playerSettings.vs10Preset
                     ).let { MkvFrameTimingExtractorsFactory(it, startMkvFrameTiming()) }
                         .let { TsFieldPairsExtractorsFactory(it) }
             // The thumbnail tap wraps the outermost factory. The libass path takes the unwrapped one and wraps
@@ -1742,7 +1749,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                 // prefer-app decoder): construction uses it, so reuse must too.
                 tunnelingEnabled = tunnelingActive,
                 nativeFelActive = nativeFelActive,
-                hdr10ToDv81Active = hdr10ToDv81Active
+                vs10Mode = effectiveVs10Mode
             )
             val reuseCandidatePlayer = _exoPlayer
             // Native renderers bind stats and decoder ownership to one playback session.
@@ -1874,42 +1881,6 @@ internal fun PlayerRuntimeController.initializePlayer(
             libassPipelineSwitchInFlight = false
 
             val videoEffects = mutableListOf<androidx.media3.common.Effect>()
-            val displaySupportsHdr10 = displayCapabilitiesForHdr.displayHdr10 || displayCapabilitiesForHdr.displayHdr10Plus
-            val toneMapScopeAllows =
-                playerSettings.hdrToneMapScope == com.nuvio.tv.data.local.HdrToneMapScope.ALL_DISPLAYS_PROJECTOR ||
-                    !displaySupportsHdr10
-            val shouldApplyHdrToneMap =
-                !hdr10ToDv81Active &&
-                    playerSettings.hdrToneMapMethod != com.nuvio.tv.data.local.HdrToneMapMethod.OFF &&
-                    toneMapScopeAllows &&
-                    hasDetectedHdr10PqForCurrentStream &&
-                    !hasDetectedDolbyVisionForCurrentStream &&
-                    !nativeFelActive &&
-                    !isTunnelingActiveForCurrentPlayback
-            if (shouldApplyHdrToneMap) {
-                if (playerSettings.hdrToneMapFast1080p) {
-                    val targetHeight = com.nuvio.tv.ui.screens.player.tonemap.ToneMapLuminance
-                        .fast1080pTargetHeight(
-                            hdr10VideoWidthForCurrentStream,
-                            hdr10VideoHeightForCurrentStream
-                        )
-                    if (targetHeight != null) {
-                        videoEffects.add(
-                            androidx.media3.effect.Presentation.createForHeight(targetHeight)
-                        )
-                    }
-                }
-                val toneMapEffect = com.nuvio.tv.ui.screens.player.tonemap.KodiHdrToneMapEffect(
-                    initialMethod = playerSettings.hdrToneMapMethod,
-                    initialParam = playerSettings.hdrToneMapParam,
-                    initialTargetPeakNits = playerSettings.hdrToneMapTargetPeakNits,
-                    initialHdrStaticInfo = hdr10StaticInfoForCurrentStream
-                )
-                activeHdrToneMapEffect = toneMapEffect
-                videoEffects.add(toneMapEffect)
-            } else {
-                activeHdrToneMapEffect = null
-            }
 
             if (useLibass) {
                 _exoPlayer?.getAssHandlerCompat()?.let { handler ->
@@ -3535,11 +3506,6 @@ internal suspend fun PlayerRuntimeController.prepareStreamStartSubtitles(
         libassPipelineSwitchInFlight = false
         hasDetectedAssSsaTrackForCurrentStream = false
         hasDetectedDolbyVisionForCurrentStream = false
-        hasDetectedHdr10PqForCurrentStream = false
-        hdr10StaticInfoForCurrentStream = null
-        hdr10VideoWidthForCurrentStream = 0
-        hdr10VideoHeightForCurrentStream = 0
-        activeHdrToneMapEffect = null
     }
     resetAddonSubtitleStateForNewStream()
     return prepareStartupSubtitles()

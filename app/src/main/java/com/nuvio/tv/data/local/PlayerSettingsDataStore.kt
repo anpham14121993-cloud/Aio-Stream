@@ -370,14 +370,8 @@ data class PlayerSettings(
     val pauseOverlayEnabled: Boolean = false,
     val dimHdrOverlays: Boolean = false,
     val hdrOverlayBrightnessPercent: Int = com.nuvio.tv.ui.screens.player.DEFAULT_HDR_OVERLAY_BRIGHTNESS_PERCENT,
-    val hdrToneMapMethod: HdrToneMapMethod = HdrToneMapMethod.OFF,
-    val hdrToneMapScope: HdrToneMapScope = HdrToneMapScope.SDR_DISPLAY_ONLY,
-    val hdrToneMapParam: Float = 1.0f,
-    val hdrToneMapTargetPeakNits: Int = 150,
-    val hdrToneMapDynamicPeak: Boolean = false,
-    val hdrToneMapFast1080p: Boolean = true,
-    val hdr10ToDv81Enabled: Boolean = false,
-    val hdr10ToDv81PeakNits: Int = 400,
+    val vs10Mode: Vs10Mode = Vs10Mode.OFF,
+    val vs10Preset: Vs10Preset = Vs10Preset.VS10_PUNCH,
     val osdClockEnabled: Boolean = true,
     val skipIntroEnabled: Boolean = true,
     val chaptersEnabled: Boolean = true,
@@ -760,18 +754,63 @@ enum class IecAc3Eac3Mode {
     IEC_61937
 }
 
-enum class HdrToneMapMethod {
+enum class Vs10Mode {
     OFF,
-    BT2390,
-    SPLINE,
-    HABLE,
-    ACES,
-    REINHARD
+    HDR_ONLY,
+    HDR_AND_DV
 }
 
-enum class HdrToneMapScope {
-    SDR_DISPLAY_ONLY,
-    ALL_DISPLAYS_PROJECTOR
+enum class Vs10Preset(
+    val targetPeakNits: Int,
+    val trimSlope: Int,
+    val trimOffset: Int,
+    val trimPower: Int,
+    val trimChromaWeight: Int,
+    val trimSaturationGain: Int,
+    val msWeight: Int
+) {
+    // Dolby Vision CM v2.9 Level 2 trim calibration (2048 = neutral):
+    // - trimSlope > 2048: brighter gain/contrast
+    // - trimOffset > 2048: subtle shadow lift (kept <= 2112 to protect letterbox bars)
+    // - trimPower < 2048: brighter midtones (x^P with P < 1.0)
+    // - trimChromaWeight / trimSaturationGain > 2048: richer color separation
+    // - msWeight > 2048: crisper local micro-contrast
+    CINEMA(
+        targetPeakNits = 1000,
+        trimSlope = 2110,
+        trimOffset = 2064,
+        trimPower = 1960,
+        trimChromaWeight = 2110,
+        trimSaturationGain = 2120,
+        msWeight = 2150
+    ),
+    PROJECTOR_BALANCED(
+        targetPeakNits = 400,
+        trimSlope = 2210,
+        trimOffset = 2080,
+        trimPower = 1840,
+        trimChromaWeight = 2180,
+        trimSaturationGain = 2220,
+        msWeight = 2260
+    ),
+    VS10_PUNCH(
+        targetPeakNits = 400,
+        trimSlope = 2320,
+        trimOffset = 2096,
+        trimPower = 1720,
+        trimChromaWeight = 2280,
+        trimSaturationGain = 2380,
+        msWeight = 2420
+    ),
+    VS10_BRIGHT(
+        targetPeakNits = 200,
+        trimSlope = 2440,
+        trimOffset = 2112,
+        trimPower = 1580,
+        trimChromaWeight = 2320,
+        trimSaturationGain = 2440,
+        msWeight = 2480
+    )
 }
 
 enum class SurroundFormatMode {
@@ -942,14 +981,11 @@ class PlayerSettingsDataStore @Inject constructor(
     private val reportRecorderEnabledKey = booleanPreferencesKey("report_recorder_enabled")
     private val dimHdrOverlaysKey = booleanPreferencesKey("dim_hdr_overlays")
     private val hdrOverlayBrightnessPercentKey = intPreferencesKey("hdr_overlay_brightness_percent")
-    private val hdrToneMapMethodKey = stringPreferencesKey("hdr_tone_map_method")
-    private val hdrToneMapScopeKey = stringPreferencesKey("hdr_tone_map_scope")
-    private val hdrToneMapParamKey = floatPreferencesKey("hdr_tone_map_param")
-    private val hdrToneMapTargetPeakNitsKey = intPreferencesKey("hdr_tone_map_target_peak_nits")
-    private val hdrToneMapDynamicPeakKey = booleanPreferencesKey("hdr_tone_map_dynamic_peak")
-    private val hdrToneMapFast1080pKey = booleanPreferencesKey("hdr_tone_map_fast_1080p")
-    private val hdr10ToDv81EnabledKey = booleanPreferencesKey("hdr10_to_dv81_enabled")
-    private val hdr10ToDv81PeakNitsKey = intPreferencesKey("hdr10_to_dv81_peak_nits")
+    private val vs10ModeKey = stringPreferencesKey("aio_vs10_mode")
+    private val vs10PresetKey = stringPreferencesKey("aio_vs10_preset")
+    // Legacy v1.0.45 keys read only for seamless migration into vs10Mode / vs10Preset.
+    private val legacyHdr10ToDv81EnabledKey = booleanPreferencesKey("hdr10_to_dv81_enabled")
+    private val legacyHdr10ToDv81PeakNitsKey = intPreferencesKey("hdr10_to_dv81_peak_nits")
     private val pauseOverlayEnabledKey = booleanPreferencesKey("pause_overlay_enabled")
     private val osdClockEnabledKey = booleanPreferencesKey("osd_clock_enabled")
     private val skipIntroEnabledKey = booleanPreferencesKey("skip_intro_enabled")
@@ -1490,18 +1526,21 @@ class PlayerSettingsDataStore @Inject constructor(
                     prefs.typed(hdrOverlayBrightnessPercentKey)
                         ?: com.nuvio.tv.ui.screens.player.DEFAULT_HDR_OVERLAY_BRIGHTNESS_PERCENT
                 ).coerceIn(0, 100),
-                hdrToneMapMethod = prefs.typed(hdrToneMapMethodKey)?.let { raw ->
-                    runCatching { HdrToneMapMethod.valueOf(raw) }.getOrNull()
-                } ?: HdrToneMapMethod.OFF,
-                hdrToneMapScope = prefs.typed(hdrToneMapScopeKey)?.let { raw ->
-                    runCatching { HdrToneMapScope.valueOf(raw) }.getOrNull()
-                } ?: HdrToneMapScope.SDR_DISPLAY_ONLY,
-                hdrToneMapParam = (prefs.typed(hdrToneMapParamKey) ?: 1.0f).coerceIn(0.5f, 2.0f),
-                hdrToneMapTargetPeakNits = (prefs.typed(hdrToneMapTargetPeakNitsKey) ?: 150).coerceIn(0, 1000),
-                hdrToneMapDynamicPeak = prefs.typed(hdrToneMapDynamicPeakKey) ?: false,
-                hdrToneMapFast1080p = prefs.typed(hdrToneMapFast1080pKey) ?: true,
-                hdr10ToDv81Enabled = prefs.typed(hdr10ToDv81EnabledKey) ?: false,
-                hdr10ToDv81PeakNits = (prefs.typed(hdr10ToDv81PeakNitsKey) ?: 400).coerceIn(0, 4000),
+                vs10Mode = prefs.typed(vs10ModeKey)?.let { raw ->
+                    runCatching { Vs10Mode.valueOf(raw) }.getOrNull()
+                } ?: if (prefs.typed(legacyHdr10ToDv81EnabledKey) == true) {
+                    Vs10Mode.HDR_ONLY
+                } else {
+                    Vs10Mode.OFF
+                },
+                vs10Preset = prefs.typed(vs10PresetKey)?.let { raw ->
+                    runCatching { Vs10Preset.valueOf(raw) }.getOrNull()
+                } ?: when (prefs.typed(legacyHdr10ToDv81PeakNitsKey)) {
+                    200 -> Vs10Preset.VS10_BRIGHT
+                    1000, 0 -> Vs10Preset.CINEMA
+                    600 -> Vs10Preset.PROJECTOR_BALANCED
+                    else -> Vs10Preset.VS10_PUNCH
+                },
                 osdClockEnabled = prefs.typed(osdClockEnabledKey) ?: true,
                 skipIntroEnabled = prefs.typed(skipIntroEnabledKey) ?: true,
                 chaptersEnabled = prefs.typed(chaptersEnabledKey) ?: true,
@@ -2115,51 +2154,15 @@ class PlayerSettingsDataStore @Inject constructor(
         }
     }
 
-    suspend fun setHdrToneMapMethod(method: HdrToneMapMethod) {
+    suspend fun setVs10Mode(mode: Vs10Mode) {
         store().edit { prefs ->
-            prefs[hdrToneMapMethodKey] = method.name
+            prefs[vs10ModeKey] = mode.name
         }
     }
 
-    suspend fun setHdrToneMapScope(scope: HdrToneMapScope) {
+    suspend fun setVs10Preset(preset: Vs10Preset) {
         store().edit { prefs ->
-            prefs[hdrToneMapScopeKey] = scope.name
-        }
-    }
-
-    suspend fun setHdrToneMapParam(param: Float) {
-        store().edit { prefs ->
-            prefs[hdrToneMapParamKey] = param.coerceIn(0.5f, 2.0f)
-        }
-    }
-
-    suspend fun setHdrToneMapTargetPeakNits(nits: Int) {
-        store().edit { prefs ->
-            prefs[hdrToneMapTargetPeakNitsKey] = nits.coerceIn(0, 1000)
-        }
-    }
-
-    suspend fun setHdrToneMapDynamicPeak(enabled: Boolean) {
-        store().edit { prefs ->
-            prefs[hdrToneMapDynamicPeakKey] = enabled
-        }
-    }
-
-    suspend fun setHdrToneMapFast1080p(enabled: Boolean) {
-        store().edit { prefs ->
-            prefs[hdrToneMapFast1080pKey] = enabled
-        }
-    }
-
-    suspend fun setHdr10ToDv81Enabled(enabled: Boolean) {
-        store().edit { prefs ->
-            prefs[hdr10ToDv81EnabledKey] = enabled
-        }
-    }
-
-    suspend fun setHdr10ToDv81PeakNits(nits: Int) {
-        store().edit { prefs ->
-            prefs[hdr10ToDv81PeakNitsKey] = nits.coerceIn(0, 4000)
+            prefs[vs10PresetKey] = preset.name
         }
     }
 

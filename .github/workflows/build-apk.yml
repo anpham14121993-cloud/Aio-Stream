@@ -284,7 +284,6 @@ jobs:
             --tests 'com.nuvio.tv.ui.screens.player.PlayerSubtitleStylingTest' \
             --tests 'com.nuvio.tv.ui.screens.player.HdrOverlayDimTest' \
             --tests 'com.nuvio.tv.ui.screens.player.iec.*' \
-            --tests 'com.nuvio.tv.ui.screens.player.tonemap.*' \
             --tests 'com.nuvio.tv.core.player.Hdr10ToDv81RpuGeneratorTest' \
             --tests 'com.nuvio.tv.ui.screens.player.MpvSoundFiltersTest' \
             --tests 'com.nuvio.tv.ui.screens.player.MpvPassthroughTest' \

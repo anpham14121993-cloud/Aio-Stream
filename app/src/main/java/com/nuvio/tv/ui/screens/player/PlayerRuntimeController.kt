@@ -1143,14 +1143,9 @@ class PlayerRuntimeController(
     internal var libassPipelineOverrideForCurrentStream: Boolean? = null
     internal var activePlayerUsesLibass: Boolean = false
     internal var activeAssVideoEffect: com.nuvio.tv.libass.media.effect.AssVideoEffectAsync? = null
-    internal var activeHdrToneMapEffect: com.nuvio.tv.ui.screens.player.tonemap.KodiHdrToneMapEffect? = null
-    internal var hdr10VideoWidthForCurrentStream: Int = 0
-    internal var hdr10VideoHeightForCurrentStream: Int = 0
     internal var libassPipelineSwitchInFlight: Boolean = false
     internal var hasDetectedAssSsaTrackForCurrentStream: Boolean = false
     internal var hasDetectedDolbyVisionForCurrentStream: Boolean = false
-    internal var hasDetectedHdr10PqForCurrentStream: Boolean = false
-    internal var hdr10StaticInfoForCurrentStream: ByteArray? = null
     internal var requestedLibassRenderMode: com.nuvio.tv.data.local.LibassRenderMode =
         com.nuvio.tv.data.local.LibassRenderMode.OVERLAY
     internal var libassPipelineDecisionStreamUrl: String? = null

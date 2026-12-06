@@ -482,24 +482,6 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
                 applyCenterMixLevel(resolvedCenterMixLevelDb)
             }
             syncFfmpegAc3DspAndUpmix()
-            activeHdrToneMapEffect?.updateParams(
-                method = settings.hdrToneMapMethod,
-                param = settings.hdrToneMapParam,
-                targetPeakNits = settings.hdrToneMapTargetPeakNits
-            )
-            mpvView?.let { view ->
-                val displayHdr10 = com.nuvio.tv.core.player.DolbyVisionBaseLayerPolicy
-                    .resolve(context, bridgeReady = false)
-                    .let { it.displayHdr10 || it.displayHdr10Plus }
-                view.applyHdrToneMapping(
-                    method = settings.hdrToneMapMethod,
-                    scope = settings.hdrToneMapScope,
-                    param = settings.hdrToneMapParam,
-                    targetPeakNits = settings.hdrToneMapTargetPeakNits,
-                    dynamicPeak = settings.hdrToneMapDynamicPeak,
-                    displaySupportsHdr10 = displayHdr10
-                )
-            }
 
             if (settings.rememberAudioDelayPerDevice && !wasRememberingAudioDelayPerDevice) {
                 applyStoredAudioDelayForCurrentRouteIfEnabled()

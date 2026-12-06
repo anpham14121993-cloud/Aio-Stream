@@ -44,10 +44,10 @@ import com.nuvio.tv.core.player.amlfel.AmlDvOutput
 import com.nuvio.tv.core.player.amlfel.AmlFelSupport
 import com.nuvio.tv.data.local.Dv7HandlingMode
 import com.nuvio.tv.data.local.FrameRateMatchingMode
-import com.nuvio.tv.data.local.HdrToneMapMethod
-import com.nuvio.tv.data.local.HdrToneMapScope
 import com.nuvio.tv.data.local.MpvHardwareDecodeMode
 import com.nuvio.tv.data.local.MpvDirectDecodeMode
+import com.nuvio.tv.data.local.Vs10Mode
+import com.nuvio.tv.data.local.Vs10Preset
 import com.nuvio.tv.data.local.PlayerPreference
 import com.nuvio.tv.data.local.PlayerSettings
 import com.nuvio.tv.ui.theme.NuvioTheme
@@ -80,70 +80,22 @@ internal fun PlaybackVideoSection(
         )
     }
 
-    SettingsSectionLabel(text = stringResource(R.string.playback_hdr_tonemap_section))
     if (settings.usesExoPlayerEngine) {
-        SettingsToggleRow(
-            title = stringResource(R.string.playback_hdr10_to_dv81),
-            subtitle = stringResource(R.string.playback_hdr10_to_dv81_sub),
-            checked = settings.hdr10ToDv81Enabled,
-            onToggle = { onUpdate { setHdr10ToDv81Enabled(!settings.hdr10ToDv81Enabled) } },
-            enabled = enabled
+        SettingsSectionLabel(text = stringResource(R.string.playback_vs10_section))
+        SettingsActionRow(
+            title = stringResource(R.string.playback_vs10_mode),
+            subtitle = stringResource(R.string.playback_vs10_mode_sub),
+            value = vs10ModeLabel(settings.vs10Mode),
+            enabled = enabled,
+            onClick = { onOpenDialog(PlaybackDialog.VS10_MODE) }
         )
-        if (settings.hdr10ToDv81Enabled) {
+        if (settings.vs10Mode != Vs10Mode.OFF) {
             SettingsActionRow(
-                title = stringResource(R.string.playback_hdr10_to_dv81_peak),
-                subtitle = stringResource(R.string.playback_hdr10_to_dv81_peak_sub),
-                value = hdr10ToDv81PeakLabel(settings.hdr10ToDv81PeakNits),
+                title = stringResource(R.string.playback_vs10_preset),
+                subtitle = stringResource(R.string.playback_vs10_preset_sub),
+                value = vs10PresetLabel(settings.vs10Preset),
                 enabled = enabled,
-                onClick = { onOpenDialog(PlaybackDialog.HDR10_TO_DV81_PEAK) }
-            )
-        }
-    }
-    SettingsActionRow(
-        title = stringResource(R.string.playback_hdr_tonemap_method),
-        subtitle = stringResource(R.string.playback_hdr_tonemap_method_sub),
-        value = hdrToneMapMethodLabel(settings.hdrToneMapMethod),
-        enabled = enabled,
-        onClick = { onOpenDialog(PlaybackDialog.HDR_TONE_MAP_METHOD) }
-    )
-    if (settings.hdrToneMapMethod != HdrToneMapMethod.OFF) {
-        SettingsActionRow(
-            title = stringResource(R.string.playback_hdr_tonemap_scope),
-            subtitle = stringResource(R.string.playback_hdr_tonemap_scope_sub),
-            value = hdrToneMapScopeLabel(settings.hdrToneMapScope),
-            enabled = enabled,
-            onClick = { onOpenDialog(PlaybackDialog.HDR_TONE_MAP_SCOPE) }
-        )
-        SettingsActionRow(
-            title = stringResource(R.string.playback_hdr_tonemap_param),
-            subtitle = stringResource(R.string.playback_hdr_tonemap_param_sub),
-            value = hdrToneMapParamLabel(settings.hdrToneMapParam),
-            enabled = enabled,
-            onClick = { onOpenDialog(PlaybackDialog.HDR_TONE_MAP_PARAM) }
-        )
-        SettingsActionRow(
-            title = stringResource(R.string.playback_hdr_tonemap_target_peak),
-            subtitle = stringResource(R.string.playback_hdr_tonemap_target_peak_sub),
-            value = hdrToneMapTargetPeakLabel(settings.hdrToneMapTargetPeakNits),
-            enabled = enabled,
-            onClick = { onOpenDialog(PlaybackDialog.HDR_TONE_MAP_TARGET_PEAK) }
-        )
-        if (settings.usesExoPlayerEngine) {
-            SettingsToggleRow(
-                title = stringResource(R.string.playback_hdr_tonemap_fast_1080p),
-                subtitle = stringResource(R.string.playback_hdr_tonemap_fast_1080p_sub),
-                checked = settings.hdrToneMapFast1080p,
-                onToggle = { onUpdate { setHdrToneMapFast1080p(!settings.hdrToneMapFast1080p) } },
-                enabled = enabled
-            )
-        }
-        if (settings.usesMpvEngine) {
-            SettingsToggleRow(
-                title = stringResource(R.string.playback_hdr_tonemap_dynamic_peak),
-                subtitle = stringResource(R.string.playback_hdr_tonemap_dynamic_peak_sub),
-                checked = settings.hdrToneMapDynamicPeak,
-                onToggle = { onUpdate { setHdrToneMapDynamicPeak(!settings.hdrToneMapDynamicPeak) } },
-                enabled = enabled
+                onClick = { onOpenDialog(PlaybackDialog.VS10_PRESET) }
             )
         }
     }
@@ -489,42 +441,18 @@ internal fun VideoSettingsDialogs(
             },
             onDismiss = onDismiss
         )
-        PlaybackDialog.HDR_TONE_MAP_METHOD -> HdrToneMapMethodDialog(
-            selectedMethod = settings.hdrToneMapMethod,
-            onMethodSelected = { method ->
-                onUpdate { setHdrToneMapMethod(method) }
+        PlaybackDialog.VS10_MODE -> Vs10ModeDialog(
+            selectedMode = settings.vs10Mode,
+            onModeSelected = { mode ->
+                onUpdate { setVs10Mode(mode) }
                 onDismiss()
             },
             onDismiss = onDismiss
         )
-        PlaybackDialog.HDR_TONE_MAP_SCOPE -> HdrToneMapScopeDialog(
-            selectedScope = settings.hdrToneMapScope,
-            onScopeSelected = { scope ->
-                onUpdate { setHdrToneMapScope(scope) }
-                onDismiss()
-            },
-            onDismiss = onDismiss
-        )
-        PlaybackDialog.HDR_TONE_MAP_PARAM -> HdrToneMapParamDialog(
-            selectedParam = settings.hdrToneMapParam,
-            onParamSelected = { param ->
-                onUpdate { setHdrToneMapParam(param) }
-                onDismiss()
-            },
-            onDismiss = onDismiss
-        )
-        PlaybackDialog.HDR_TONE_MAP_TARGET_PEAK -> HdrToneMapTargetPeakDialog(
-            selectedPeakNits = settings.hdrToneMapTargetPeakNits,
-            onPeakSelected = { peak ->
-                onUpdate { setHdrToneMapTargetPeakNits(peak) }
-                onDismiss()
-            },
-            onDismiss = onDismiss
-        )
-        PlaybackDialog.HDR10_TO_DV81_PEAK -> Hdr10ToDv81PeakDialog(
-            selectedPeakNits = settings.hdr10ToDv81PeakNits,
-            onPeakSelected = { peak ->
-                onUpdate { setHdr10ToDv81PeakNits(peak) }
+        PlaybackDialog.VS10_PRESET -> Vs10PresetDialog(
+            selectedPreset = settings.vs10Preset,
+            onPresetSelected = { preset ->
+                onUpdate { setVs10Preset(preset) }
                 onDismiss()
             },
             onDismiss = onDismiss
@@ -608,218 +536,92 @@ private fun HdrOverlayBrightnessDialog(
     )
 }
 
-private val HDR_TONE_MAP_PARAM_PRESETS = listOf(0.5f, 0.7f, 0.85f, 1.0f, 1.2f, 1.5f, 1.8f, 2.0f)
-private val HDR_TONE_MAP_TARGET_PEAK_PRESETS = listOf(0, 80, 100, 120, 150, 200, 250, 300, 400)
-
 @Composable
-private fun hdrToneMapMethodLabel(method: HdrToneMapMethod): String = when (method) {
-    HdrToneMapMethod.OFF -> stringResource(R.string.playback_hdr_tonemap_method_off)
-    HdrToneMapMethod.BT2390 -> stringResource(R.string.playback_hdr_tonemap_method_bt2390)
-    HdrToneMapMethod.SPLINE -> stringResource(R.string.playback_hdr_tonemap_method_spline)
-    HdrToneMapMethod.HABLE -> stringResource(R.string.playback_hdr_tonemap_method_hable)
-    HdrToneMapMethod.ACES -> stringResource(R.string.playback_hdr_tonemap_method_aces)
-    HdrToneMapMethod.REINHARD -> stringResource(R.string.playback_hdr_tonemap_method_reinhard)
+private fun vs10ModeLabel(mode: Vs10Mode): String = when (mode) {
+    Vs10Mode.OFF -> stringResource(R.string.playback_vs10_mode_off)
+    Vs10Mode.HDR_ONLY -> stringResource(R.string.playback_vs10_mode_hdr_only)
+    Vs10Mode.HDR_AND_DV -> stringResource(R.string.playback_vs10_mode_hdr_and_dv)
 }
 
 @Composable
-private fun hdrToneMapScopeLabel(scope: HdrToneMapScope): String = when (scope) {
-    HdrToneMapScope.SDR_DISPLAY_ONLY -> stringResource(R.string.playback_hdr_tonemap_scope_sdr)
-    HdrToneMapScope.ALL_DISPLAYS_PROJECTOR -> stringResource(R.string.playback_hdr_tonemap_scope_projector)
+private fun vs10PresetLabel(preset: Vs10Preset): String = when (preset) {
+    Vs10Preset.CINEMA -> stringResource(R.string.playback_vs10_preset_cinema)
+    Vs10Preset.PROJECTOR_BALANCED -> stringResource(R.string.playback_vs10_preset_balanced)
+    Vs10Preset.VS10_PUNCH -> stringResource(R.string.playback_vs10_preset_punch)
+    Vs10Preset.VS10_BRIGHT -> stringResource(R.string.playback_vs10_preset_bright)
 }
 
 @Composable
-private fun hdrToneMapParamLabel(param: Float): String {
-    val formatted = java.lang.String.format(java.util.Locale.US, "%.2f", param.coerceIn(0.5f, 2.0f))
-    return if (kotlin.math.abs(param - 1.0f) < 0.01f) {
-        stringResource(R.string.playback_hdr_tonemap_param_default, formatted)
-    } else {
-        formatted
-    }
-}
-
-@Composable
-private fun hdrToneMapTargetPeakLabel(peakNits: Int): String = when {
-    peakNits <= 0 -> stringResource(R.string.playback_hdr_tonemap_target_peak_auto)
-    peakNits == 150 -> stringResource(R.string.playback_hdr_tonemap_target_peak_projector_default, peakNits)
-    else -> stringResource(R.string.playback_hdr_tonemap_target_peak_value, peakNits)
-}
-
-@Composable
-private fun HdrToneMapMethodDialog(
-    selectedMethod: HdrToneMapMethod,
-    onMethodSelected: (HdrToneMapMethod) -> Unit,
+private fun Vs10ModeDialog(
+    selectedMode: Vs10Mode,
+    onModeSelected: (Vs10Mode) -> Unit,
     onDismiss: () -> Unit
 ) {
     val options = listOf(
         SettingsPickerOption(
-            HdrToneMapMethod.OFF,
-            stringResource(R.string.playback_hdr_tonemap_method_off),
-            stringResource(R.string.playback_hdr_tonemap_method_off_desc)
+            Vs10Mode.OFF,
+            stringResource(R.string.playback_vs10_mode_off),
+            stringResource(R.string.playback_vs10_mode_off_desc)
         ),
         SettingsPickerOption(
-            HdrToneMapMethod.BT2390,
-            stringResource(R.string.playback_hdr_tonemap_method_bt2390),
-            stringResource(R.string.playback_hdr_tonemap_method_bt2390_desc)
+            Vs10Mode.HDR_ONLY,
+            stringResource(R.string.playback_vs10_mode_hdr_only),
+            stringResource(R.string.playback_vs10_mode_hdr_only_desc)
         ),
         SettingsPickerOption(
-            HdrToneMapMethod.SPLINE,
-            stringResource(R.string.playback_hdr_tonemap_method_spline),
-            stringResource(R.string.playback_hdr_tonemap_method_spline_desc)
-        ),
-        SettingsPickerOption(
-            HdrToneMapMethod.ACES,
-            stringResource(R.string.playback_hdr_tonemap_method_aces),
-            stringResource(R.string.playback_hdr_tonemap_method_aces_desc)
-        ),
-        SettingsPickerOption(
-            HdrToneMapMethod.HABLE,
-            stringResource(R.string.playback_hdr_tonemap_method_hable),
-            stringResource(R.string.playback_hdr_tonemap_method_hable_desc)
-        ),
-        SettingsPickerOption(
-            HdrToneMapMethod.REINHARD,
-            stringResource(R.string.playback_hdr_tonemap_method_reinhard),
-            stringResource(R.string.playback_hdr_tonemap_method_reinhard_desc)
+            Vs10Mode.HDR_AND_DV,
+            stringResource(R.string.playback_vs10_mode_hdr_and_dv),
+            stringResource(R.string.playback_vs10_mode_hdr_and_dv_desc)
         )
     )
     SettingsSingleChoiceDialog(
-        title = stringResource(R.string.playback_hdr_tonemap_method),
-        subtitle = stringResource(R.string.playback_hdr_tonemap_method_sub),
+        title = stringResource(R.string.playback_vs10_mode),
+        subtitle = stringResource(R.string.playback_vs10_mode_sub),
         options = options,
-        selectedValue = selectedMethod,
-        onOptionSelected = onMethodSelected,
+        selectedValue = selectedMode,
+        onOptionSelected = onModeSelected,
         onDismiss = onDismiss,
         width = 480.dp,
-        maxHeight = 460.dp
+        maxHeight = 400.dp
     )
 }
 
 @Composable
-private fun HdrToneMapScopeDialog(
-    selectedScope: HdrToneMapScope,
-    onScopeSelected: (HdrToneMapScope) -> Unit,
+private fun Vs10PresetDialog(
+    selectedPreset: Vs10Preset,
+    onPresetSelected: (Vs10Preset) -> Unit,
     onDismiss: () -> Unit
 ) {
     val options = listOf(
         SettingsPickerOption(
-            HdrToneMapScope.SDR_DISPLAY_ONLY,
-            stringResource(R.string.playback_hdr_tonemap_scope_sdr),
-            stringResource(R.string.playback_hdr_tonemap_scope_sdr_desc)
+            Vs10Preset.CINEMA,
+            stringResource(R.string.playback_vs10_preset_cinema),
+            stringResource(R.string.playback_vs10_preset_cinema_desc)
         ),
         SettingsPickerOption(
-            HdrToneMapScope.ALL_DISPLAYS_PROJECTOR,
-            stringResource(R.string.playback_hdr_tonemap_scope_projector),
-            stringResource(R.string.playback_hdr_tonemap_scope_projector_desc)
+            Vs10Preset.PROJECTOR_BALANCED,
+            stringResource(R.string.playback_vs10_preset_balanced),
+            stringResource(R.string.playback_vs10_preset_balanced_desc)
+        ),
+        SettingsPickerOption(
+            Vs10Preset.VS10_PUNCH,
+            stringResource(R.string.playback_vs10_preset_punch),
+            stringResource(R.string.playback_vs10_preset_punch_desc)
+        ),
+        SettingsPickerOption(
+            Vs10Preset.VS10_BRIGHT,
+            stringResource(R.string.playback_vs10_preset_bright),
+            stringResource(R.string.playback_vs10_preset_bright_desc)
         )
     )
     SettingsSingleChoiceDialog(
-        title = stringResource(R.string.playback_hdr_tonemap_scope),
-        subtitle = stringResource(R.string.playback_hdr_tonemap_scope_sub),
+        title = stringResource(R.string.playback_vs10_preset),
+        subtitle = stringResource(R.string.playback_vs10_preset_sub),
         options = options,
-        selectedValue = selectedScope,
-        onOptionSelected = onScopeSelected,
+        selectedValue = selectedPreset,
+        onOptionSelected = onPresetSelected,
         onDismiss = onDismiss,
         width = 480.dp,
-        maxHeight = 340.dp
-    )
-}
-
-@Composable
-private fun HdrToneMapParamDialog(
-    selectedParam: Float,
-    onParamSelected: (Float) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val closest = HDR_TONE_MAP_PARAM_PRESETS.minByOrNull { kotlin.math.abs(it - selectedParam) } ?: 1.0f
-    SettingsSingleChoiceDialog(
-        title = stringResource(R.string.playback_hdr_tonemap_param),
-        subtitle = stringResource(R.string.playback_hdr_tonemap_param_sub),
-        options = HDR_TONE_MAP_PARAM_PRESETS.map { value ->
-            SettingsPickerOption(value, hdrToneMapParamLabel(value))
-        },
-        selectedValue = closest,
-        onOptionSelected = onParamSelected,
-        onDismiss = onDismiss,
-        width = 460.dp,
-        maxHeight = 460.dp
-    )
-}
-
-@Composable
-private fun HdrToneMapTargetPeakDialog(
-    selectedPeakNits: Int,
-    onPeakSelected: (Int) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val closest = HDR_TONE_MAP_TARGET_PEAK_PRESETS.minByOrNull { kotlin.math.abs(it - selectedPeakNits) } ?: 150
-    SettingsSingleChoiceDialog(
-        title = stringResource(R.string.playback_hdr_tonemap_target_peak),
-        subtitle = stringResource(R.string.playback_hdr_tonemap_target_peak_sub),
-        options = HDR_TONE_MAP_TARGET_PEAK_PRESETS.map { peak ->
-            SettingsPickerOption(peak, hdrToneMapTargetPeakLabel(peak))
-        },
-        selectedValue = closest,
-        onOptionSelected = onPeakSelected,
-        onDismiss = onDismiss,
-        width = 460.dp,
-        maxHeight = 460.dp
-    )
-}
-
-private val HDR10_TO_DV81_PEAK_PRESETS = listOf(0, 1000, 600, 400, 200)
-
-@Composable
-private fun hdr10ToDv81PeakLabel(peakNits: Int): String = when (peakNits) {
-    0 -> stringResource(R.string.playback_hdr10_to_dv81_peak_source)
-    1000 -> stringResource(R.string.playback_hdr10_to_dv81_peak_standard)
-    600 -> stringResource(R.string.playback_hdr10_to_dv81_peak_mild)
-    400 -> stringResource(R.string.playback_hdr10_to_dv81_peak_projector)
-    200 -> stringResource(R.string.playback_hdr10_to_dv81_peak_bright)
-    else -> stringResource(R.string.playback_hdr_tonemap_target_peak_value, peakNits)
-}
-
-@Composable
-private fun Hdr10ToDv81PeakDialog(
-    selectedPeakNits: Int,
-    onPeakSelected: (Int) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val selected = if (selectedPeakNits in HDR10_TO_DV81_PEAK_PRESETS) selectedPeakNits else 400
-    val options = listOf(
-        SettingsPickerOption(
-            0,
-            stringResource(R.string.playback_hdr10_to_dv81_peak_source),
-            stringResource(R.string.playback_hdr10_to_dv81_peak_source_desc)
-        ),
-        SettingsPickerOption(
-            1000,
-            stringResource(R.string.playback_hdr10_to_dv81_peak_standard),
-            stringResource(R.string.playback_hdr10_to_dv81_peak_standard_desc)
-        ),
-        SettingsPickerOption(
-            600,
-            stringResource(R.string.playback_hdr10_to_dv81_peak_mild),
-            stringResource(R.string.playback_hdr10_to_dv81_peak_mild_desc)
-        ),
-        SettingsPickerOption(
-            400,
-            stringResource(R.string.playback_hdr10_to_dv81_peak_projector),
-            stringResource(R.string.playback_hdr10_to_dv81_peak_projector_desc)
-        ),
-        SettingsPickerOption(
-            200,
-            stringResource(R.string.playback_hdr10_to_dv81_peak_bright),
-            stringResource(R.string.playback_hdr10_to_dv81_peak_bright_desc)
-        )
-    )
-    SettingsSingleChoiceDialog(
-        title = stringResource(R.string.playback_hdr10_to_dv81_peak),
-        subtitle = stringResource(R.string.playback_hdr10_to_dv81_peak_sub),
-        options = options,
-        selectedValue = selected,
-        onOptionSelected = onPeakSelected,
-        onDismiss = onDismiss,
-        width = 460.dp,
         maxHeight = 460.dp
     )
 }

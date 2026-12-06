@@ -7,6 +7,8 @@ import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.container.DolbyVisionConfig
 import com.nuvio.tv.core.player.dvmkv.MatroskaExtractor
+import com.nuvio.tv.data.local.Vs10Mode
+import com.nuvio.tv.data.local.Vs10Preset
 import java.io.ByteArrayOutputStream
 
 /**
@@ -34,12 +36,24 @@ internal class DolbyVisionMatroskaTransformer(
     private val stripRpuOnly: Boolean = false,
     private val stripHdr10PlusSei: Boolean = false,
     private val injectHdr10Sei: Boolean = false,
-    private val hdr10ToDv81Enabled: Boolean = false,
-    private val hdr10ToDv81PeakNits: Int = Hdr10ToDv81RpuGenerator.DEFAULT_TARGET_PEAK_NITS,
+    private val vs10Mode: Vs10Mode = Vs10Mode.OFF,
+    private val vs10Preset: Vs10Preset = Vs10Preset.VS10_PUNCH,
 ) : MatroskaExtractor.DolbyVisionSampleTransformer {
 
     private var lastTransformedLength = 0
     private var hdr10ToDv81RpuNal: ByteArray? = null
+    private var hdr10StaticInfoForTrack: ByteArray? = null
+    private var lastDynamicPeakPq = -1
+    private var lastDynamicAvgPq = -1
+    private var cachedDynamicRpuNal: ByteArray? = null
+    private var loggedDynamicHdr10Plus = false
+    private val vs10RewriteScratch = ExposedByteArrayOutputStream(64 * 1024)
+
+    private val vs10HdrActive: Boolean
+        get() = vs10Mode != Vs10Mode.OFF && !stripRpuOnly
+
+    private val vs10NativeDvActive: Boolean
+        get() = vs10Mode == Vs10Mode.HDR_AND_DV && !stripRpuOnly
 
     // HDR10 SEI NALs (MDCV/CLLI) built once per stream from the RPU
     // static metadata, injected on the strip path so non-DV HDR10 sinks tone-map
@@ -143,7 +157,21 @@ internal class DolbyVisionMatroskaTransformer(
         if (blockAdditionalData == null) return null
         if (stripRpuOnly) return ByteArray(0)
         val profile = resolveProfile(null, dolbyVisionConfigBytes)
-        if (!config.shouldConvert(profile)) return null
+        if (!config.shouldConvert(profile)) {
+            if (vs10NativeDvActive && profile != null) {
+                val rewritten = Hdr10ToDv81RpuGenerator.rewriteExistingRpuWithVs10(
+                    data = blockAdditionalData,
+                    offset = 0,
+                    len = blockAdditionalData.size,
+                    preset = vs10Preset
+                )
+                if (rewritten != null) {
+                    pendingRpuPreConverted = true
+                    return rewritten
+                }
+            }
+            return null
+        }
         // Fail fast: a stream that is failing every frame stops burning two
         // libdovi calls per frame for nothing.
         if (rpuConversionAbandoned) {
@@ -154,9 +182,15 @@ internal class DolbyVisionMatroskaTransformer(
         // appends the stored result verbatim.
         val converted = convertRpuNal(blockAdditionalData, config.conversionMode(profile))
         if (converted != null) {
+            val finalRpu = if (vs10NativeDvActive) {
+                Hdr10ToDv81RpuGenerator.rewriteExistingRpuWithVs10(converted, 0, converted.size, vs10Preset)
+                    ?: converted
+            } else {
+                converted
+            }
             pendingRpuPreConverted = true
             consecutiveRpuFailures = 0
-            return converted
+            return finalRpu
         }
         registerRpuFailure()
         return null
@@ -198,6 +232,7 @@ internal class DolbyVisionMatroskaTransformer(
         val isDv = codecs?.startsWith("dv", ignoreCase = true) == true ||
                 (dolbyVisionConfigBytes != null && dolbyVisionConfigBytes.isNotEmpty())
         if (stripRpuOnly) return isDv
+        if (vs10NativeDvActive && isDv) return true
         val profile = resolveProfile(codecs, dolbyVisionConfigBytes)
         return config.shouldConvert(profile)
     }
@@ -208,22 +243,27 @@ internal class DolbyVisionMatroskaTransformer(
         colorTransfer: Int,
         hdrStaticInfo: ByteArray?
     ): Boolean {
-        if (!hdr10ToDv81Enabled || stripRpuOnly) return false
+        if (!vs10HdrActive) return false
         if (mimeType != MimeTypes.VIDEO_H265) return false
         if (codecs?.startsWith("dv", ignoreCase = true) == true) return false
         return colorTransfer == C.COLOR_TRANSFER_ST2084
     }
 
     override fun configureHdr10ToDv81Track(hdrStaticInfo: ByteArray?): String? {
-        if (!hdr10ToDv81Enabled || stripRpuOnly) return null
+        if (!vs10HdrActive) return null
+        hdr10StaticInfoForTrack = hdrStaticInfo?.copyOf()
         val nal = Hdr10ToDv81RpuGenerator.buildAndValidateProfile81Nal(
-            hdrStaticInfo = hdrStaticInfo,
-            targetPeakNits = hdr10ToDv81PeakNits
+            hdrStaticInfo = hdrStaticInfoForTrack,
+            preset = vs10Preset
         ) ?: return null
         hdr10ToDv81RpuNal = nal
+        lastDynamicPeakPq = -1
+        lastDynamicAvgPq = -1
+        cachedDynamicRpuNal = null
+        loggedDynamicHdr10Plus = false
         android.util.Log.i(
             TAG,
-            "HDR10_TO_DV81: MKV active (rpu=${nal.size}B, targetPeak=${hdr10ToDv81PeakNits}nits)"
+            "AIO_VS10: MKV HDR10->DV8.1 active (rpu=${nal.size}B, preset=${vs10Preset.name}, peak=${vs10Preset.targetPeakNits}nits)"
         )
         return Hdr10ToDv81RpuGenerator.DV81_CODEC_STRING
     }
@@ -313,23 +353,78 @@ internal class DolbyVisionMatroskaTransformer(
         if (!config.shouldConvert(profile)) {
             val syntheticRpu = if (profile == null) hdr10ToDv81RpuNal else null
             if (syntheticRpu != null) {
-                val stripped = stripHdr10PlusIfEnabled(sample, sampleLength, nalUnitLengthFieldLength)
+                val dynLum = Hdr10PlusSeiParser.extractLengthDelimited(sample, sampleLength, nalUnitLengthFieldLength)
+                val rpuToAppend = if (dynLum != null) {
+                    if (!loggedDynamicHdr10Plus) {
+                        loggedDynamicHdr10Plus = true
+                        android.util.Log.i(
+                            TAG,
+                            "AIO_VS10: MKV dynamic HDR10+ -> DV8.1 L1 active (first frame peak=${dynLum.peakNits} avg=${dynLum.avgNits})"
+                        )
+                    }
+                    resolveDynamicProfile81Rpu(dynLum, syntheticRpu)
+                } else {
+                    syntheticRpu
+                }
+                // Strip conflicting HDR10+ SEI whenever dynamic HDR10+ is converted or user requested strip
+                val stripped = if (dynLum != null || stripHdr10PlusSei) {
+                    if (HevcHdr10PlusStripper.stripHdr10PlusLengthDelimited(sample, sampleLength, nalUnitLengthFieldLength, hdr10PlusScratch)) {
+                        lastTransformedLength = hdr10PlusScratch.size()
+                        hdr10PlusScratch.backingArray()
+                    } else null
+                } else null
                 val baseBuf = stripped ?: sample
                 val baseLen = if (stripped != null) lastTransformedLength else sampleLength
                 if (!Hdr10ToDv81RpuGenerator.hasUnSpec62LengthDelimited(baseBuf, baseLen, nalUnitLengthFieldLength)) {
                     scratch.reset()
                     scratch.write(baseBuf, 0, baseLen)
-                    if (appendLengthDelimitedNalToScratch(syntheticRpu, nalUnitLengthFieldLength)) {
+                    if (appendLengthDelimitedNalToScratch(rpuToAppend, nalUnitLengthFieldLength)) {
                         return finishScratch()
                     }
                 }
                 lastTransformedLength = baseLen
                 return baseBuf
             }
+            if (vs10NativeDvActive && profile != null) {
+                val rewrittenInBand = Hdr10ToDv81RpuGenerator.rewriteInBandRpuLengthDelimited(
+                    sample = sample,
+                    sampleLen = sampleLength,
+                    nalLengthFieldLength = nalUnitLengthFieldLength,
+                    preset = vs10Preset,
+                    out = vs10RewriteScratch
+                )
+                val curBuf = if (rewrittenInBand) vs10RewriteScratch.backingArray() else sample
+                val curLen = if (rewrittenInBand) vs10RewriteScratch.size() else sampleLength
+                if (blockAdditionalData != null && pendingRpuPreConverted) {
+                    scratch.reset()
+                    scratch.write(curBuf, 0, curLen)
+                    if (appendLengthDelimitedNalToScratch(blockAdditionalData, nalUnitLengthFieldLength)) {
+                        val withRpu = finishScratch()
+                        return stripHdr10PlusIfEnabled(withRpu, lastTransformedLength, nalUnitLengthFieldLength) ?: withRpu
+                    }
+                }
+                lastTransformedLength = curLen
+                return stripHdr10PlusIfEnabled(curBuf, curLen, nalUnitLengthFieldLength) ?: curBuf
+            }
             return stripHdr10PlusIfEnabled(sample, sampleLength, nalUnitLengthFieldLength) ?: sample
         }
 
         if (profile == 5 && !config.convertDv5Rpu) {
+            if (vs10NativeDvActive) {
+                val rewrittenInBand = Hdr10ToDv81RpuGenerator.rewriteInBandRpuLengthDelimited(
+                    sample = sample,
+                    sampleLen = sampleLength,
+                    nalLengthFieldLength = nalUnitLengthFieldLength,
+                    preset = vs10Preset,
+                    out = vs10RewriteScratch
+                )
+                if (rewrittenInBand) {
+                    val curLen = vs10RewriteScratch.size()
+                    val curBuf = vs10RewriteScratch.backingArray()
+                    lastTransformedLength = curLen
+                    return stripHdr10PlusIfEnabled(curBuf, curLen, nalUnitLengthFieldLength) ?: curBuf
+                }
+            }
             return stripHdr10PlusIfEnabled(sample, sampleLength, nalUnitLengthFieldLength) ?: sample
         }
 
@@ -369,6 +464,33 @@ internal class DolbyVisionMatroskaTransformer(
         }
         val dvResult = finishScratch()
         return stripHdr10PlusIfEnabled(dvResult, lastTransformedLength, nalUnitLengthFieldLength) ?: dvResult
+    }
+
+    private fun resolveDynamicProfile81Rpu(
+        lum: Hdr10PlusSeiParser.FrameLuminance,
+        fallbackStaticRpu: ByteArray
+    ): ByteArray {
+        val clampedPeak = lum.peakNits.coerceIn(50.0, vs10Preset.targetPeakNits.toDouble())
+        val clampedAvg = lum.avgNits.coerceIn(5.0, clampedPeak)
+        val peakPq = Hdr10ToDv81RpuGenerator.nitsToPq12(clampedPeak)
+        val avgPq = Hdr10ToDv81RpuGenerator.nitsToPq12(clampedAvg)
+        val cached = cachedDynamicRpuNal
+        if (cached != null && peakPq == lastDynamicPeakPq && avgPq == lastDynamicAvgPq) {
+            return cached
+        }
+        val built = Hdr10ToDv81RpuGenerator.buildProfile81UnSpec62Nal(
+            hdrStaticInfo = hdr10StaticInfoForTrack,
+            preset = vs10Preset,
+            dynamicPeakNits = clampedPeak,
+            dynamicAvgNits = clampedAvg
+        )
+        if (Hdr10ToDv81RpuGenerator.verifyRpuProfile(built) != 8) {
+            return fallbackStaticRpu
+        }
+        lastDynamicPeakPq = peakPq
+        lastDynamicAvgPq = avgPq
+        cachedDynamicRpuNal = built
+        return built
     }
 
     private fun finishScratch(): ByteArray {
@@ -530,8 +652,18 @@ internal class DolbyVisionMatroskaTransformer(
                     if (outLen > 0) {
                         changed = true
                         consecutiveRpuFailures = 0
-                        if (!writeLengthField(out, outLen, nalUnitLengthFieldLength)) return false
-                        out.write(DoviBridge.rpuOutBuffer, 0, outLen)
+                        val vs10Rpu = if (vs10NativeDvActive) {
+                            Hdr10ToDv81RpuGenerator.rewriteExistingRpuWithVs10(
+                                DoviBridge.rpuOutBuffer, 0, outLen, vs10Preset
+                            )
+                        } else null
+                        if (vs10Rpu != null) {
+                            if (!writeLengthField(out, vs10Rpu.size, nalUnitLengthFieldLength)) return false
+                            out.write(vs10Rpu, 0, vs10Rpu.size)
+                        } else {
+                            if (!writeLengthField(out, outLen, nalUnitLengthFieldLength)) return false
+                            out.write(DoviBridge.rpuOutBuffer, 0, outLen)
+                        }
                     } else {
                         // Conversion failed: DROP the RPU rather than forwarding
                         // the original P7 RPU under dvhe.08 signalling.

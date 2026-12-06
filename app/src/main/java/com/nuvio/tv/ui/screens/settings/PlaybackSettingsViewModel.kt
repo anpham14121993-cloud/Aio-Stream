@@ -298,36 +298,12 @@ class PlaybackSettingsViewModel @Inject constructor(
         playerSettingsDataStore.setHdrOverlayBrightnessPercent(percent)
     }
 
-    suspend fun setHdrToneMapMethod(method: com.nuvio.tv.data.local.HdrToneMapMethod) {
-        playerSettingsDataStore.setHdrToneMapMethod(method)
+    suspend fun setVs10Mode(mode: com.nuvio.tv.data.local.Vs10Mode) {
+        playerSettingsDataStore.setVs10Mode(mode)
     }
 
-    suspend fun setHdrToneMapScope(scope: com.nuvio.tv.data.local.HdrToneMapScope) {
-        playerSettingsDataStore.setHdrToneMapScope(scope)
-    }
-
-    suspend fun setHdrToneMapParam(param: Float) {
-        playerSettingsDataStore.setHdrToneMapParam(param)
-    }
-
-    suspend fun setHdrToneMapTargetPeakNits(nits: Int) {
-        playerSettingsDataStore.setHdrToneMapTargetPeakNits(nits)
-    }
-
-    suspend fun setHdrToneMapDynamicPeak(enabled: Boolean) {
-        playerSettingsDataStore.setHdrToneMapDynamicPeak(enabled)
-    }
-
-    suspend fun setHdrToneMapFast1080p(enabled: Boolean) {
-        playerSettingsDataStore.setHdrToneMapFast1080p(enabled)
-    }
-
-    suspend fun setHdr10ToDv81Enabled(enabled: Boolean) {
-        playerSettingsDataStore.setHdr10ToDv81Enabled(enabled)
-    }
-
-    suspend fun setHdr10ToDv81PeakNits(nits: Int) {
-        playerSettingsDataStore.setHdr10ToDv81PeakNits(nits)
+    suspend fun setVs10Preset(preset: com.nuvio.tv.data.local.Vs10Preset) {
+        playerSettingsDataStore.setVs10Preset(preset)
     }
 
     suspend fun setPauseOverlayEnabled(enabled: Boolean) {

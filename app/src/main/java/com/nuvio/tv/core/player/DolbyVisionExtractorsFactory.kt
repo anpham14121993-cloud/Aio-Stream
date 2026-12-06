@@ -17,6 +17,8 @@ import androidx.media3.extractor.SeekMap
 import androidx.media3.extractor.TrackOutput
 import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import com.nuvio.tv.core.player.dvmkv.MatroskaExtractor as DvMatroskaExtractor
+import com.nuvio.tv.data.local.Vs10Mode
+import com.nuvio.tv.data.local.Vs10Preset
 import java.io.EOFException
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
@@ -51,8 +53,8 @@ internal class DolbyVisionExtractorsFactory(
     private val stripHdr10PlusSei: Boolean = false,
     private val injectHdr10Sei: Boolean = false,
     autoSyncObservesText: Boolean = false,
-    private val hdr10ToDv81Enabled: Boolean = false,
-    private val hdr10ToDv81PeakNits: Int = Hdr10ToDv81RpuGenerator.DEFAULT_TARGET_PEAK_NITS
+    private val vs10Mode: Vs10Mode = Vs10Mode.OFF,
+    private val vs10Preset: Vs10Preset = Vs10Preset.VS10_PUNCH
 ) : ExtractorsFactory {
 
     private val subtitleParsers =
@@ -95,8 +97,8 @@ internal class DolbyVisionExtractorsFactory(
                     stripRpuOnly = stripDvRpu && !config.active,
                     stripHdr10PlusSei = stripHdr10PlusSei,
                     injectHdr10Sei = injectHdr10Sei,
-                    hdr10ToDv81Enabled = hdr10ToDv81Enabled,
-                    hdr10ToDv81PeakNits = hdr10ToDv81PeakNits,
+                    vs10Mode = vs10Mode,
+                    vs10Preset = vs10Preset,
                 )
             )
             // On the MKV strip path the base layer is HDR10 but its Format
@@ -105,7 +107,7 @@ internal class DolbyVisionExtractorsFactory(
             // outputs DV, whose own decoder path signals HDR).
             return if (stripDvRpu && !config.active) HdrColorSignalingExtractor(mkv) else mkv
         }
-        if (!config.active && !stripDvRpu && !stripHdr10PlusSei && !hdr10ToDv81Enabled) return extractor
+        if (!config.active && !stripDvRpu && !stripHdr10PlusSei && vs10Mode == Vs10Mode.OFF) return extractor
         val nalFormat = nalFormatFor(extractor) ?: return extractor
         return DolbyVisionExtractor(
             delegate = extractor,
@@ -113,8 +115,8 @@ internal class DolbyVisionExtractorsFactory(
             nalFormat = nalFormat,
             stripDvRpu = stripDvRpu,
             stripHdr10PlusSei = stripHdr10PlusSei,
-            hdr10ToDv81Enabled = hdr10ToDv81Enabled,
-            hdr10ToDv81PeakNits = hdr10ToDv81PeakNits
+            vs10Mode = vs10Mode,
+            vs10Preset = vs10Preset
         )
     }
 
@@ -435,8 +437,8 @@ private class DolbyVisionExtractor(
     private val nalFormat: NalFormat,
     private val stripDvRpu: Boolean = false,
     private val stripHdr10PlusSei: Boolean = false,
-    private val hdr10ToDv81Enabled: Boolean = false,
-    private val hdr10ToDv81PeakNits: Int = Hdr10ToDv81RpuGenerator.DEFAULT_TARGET_PEAK_NITS
+    private val vs10Mode: Vs10Mode = Vs10Mode.OFF,
+    private val vs10Preset: Vs10Preset = Vs10Preset.VS10_PUNCH
 ) : Extractor {
 
     override fun init(output: ExtractorOutput) {
@@ -447,8 +449,8 @@ private class DolbyVisionExtractor(
                 nalFormat = nalFormat,
                 stripDvRpu = stripDvRpu,
                 stripHdr10PlusSei = stripHdr10PlusSei,
-                hdr10ToDv81Enabled = hdr10ToDv81Enabled,
-                hdr10ToDv81PeakNits = hdr10ToDv81PeakNits
+                vs10Mode = vs10Mode,
+                vs10Preset = vs10Preset
             )
         )
     }
@@ -475,8 +477,8 @@ private class DolbyVisionExtractorOutput(
     private val nalFormat: NalFormat,
     private val stripDvRpu: Boolean = false,
     private val stripHdr10PlusSei: Boolean = false,
-    private val hdr10ToDv81Enabled: Boolean = false,
-    private val hdr10ToDv81PeakNits: Int = Hdr10ToDv81RpuGenerator.DEFAULT_TARGET_PEAK_NITS
+    private val vs10Mode: Vs10Mode = Vs10Mode.OFF,
+    private val vs10Preset: Vs10Preset = Vs10Preset.VS10_PUNCH
 ) : ExtractorOutput {
 
     override fun track(id: Int, type: Int): TrackOutput {
@@ -488,8 +490,8 @@ private class DolbyVisionExtractorOutput(
                 nalFormat = nalFormat,
                 stripDvRpu = stripDvRpu,
                 stripHdr10PlusSei = stripHdr10PlusSei,
-                hdr10ToDv81Enabled = hdr10ToDv81Enabled,
-                hdr10ToDv81PeakNits = hdr10ToDv81PeakNits
+                vs10Mode = vs10Mode,
+                vs10Preset = vs10Preset
             )
         } else {
             track
@@ -508,20 +510,28 @@ private class NativeOptimizedVideoTrackOutput(
     private val nalFormat: NalFormat,
     private val stripDvRpu: Boolean = false,
     private val stripHdr10PlusSei: Boolean = false,
-    private val hdr10ToDv81Enabled: Boolean = false,
-    private val hdr10ToDv81PeakNits: Int = Hdr10ToDv81RpuGenerator.DEFAULT_TARGET_PEAK_NITS
+    private val vs10Mode: Vs10Mode = Vs10Mode.OFF,
+    private val vs10Preset: Vs10Preset = Vs10Preset.VS10_PUNCH
 ) : TrackOutput {
 
     private var pendingBuf = ByteArray(0)
     private var pendingLen = 0
     private var inputScratch = ByteArray(0)
     private var rpuAppendBuf = ByteArray(0)
+    private val vs10RewriteScratch = ExposedByteArrayOutputStream(64 * 1024)
+    private val hdr10PlusStripScratch = ExposedByteArrayOutputStream(64 * 1024)
     private val scratch = ParsableByteArray()
 
     private var converting = false
     private var shouldProcess = false
     private var injectingHdr10ToDv81 = false
+    private var rewritingNativeDvVs10 = false
     private var hdr10ToDv81RpuNal: ByteArray? = null
+    private var hdr10StaticInfoForTrack: ByteArray? = null
+    private var lastDynamicPeakPq = -1
+    private var lastDynamicAvgPq = -1
+    private var cachedDynamicRpuNal: ByteArray? = null
+    private var loggedDynamicHdr10Plus = false
     private var profile: Int? = null
     private var codecs: String? = null
     private var nalLengthFieldLength = 4
@@ -553,6 +563,7 @@ private class NativeOptimizedVideoTrackOutput(
             shouldProcess = false
             converting = false
             injectingHdr10ToDv81 = false
+            rewritingNativeDvVs10 = false
             hdr10ToDv81RpuNal = null
             pendingLen = 0
             delegate.format(format)
@@ -561,7 +572,13 @@ private class NativeOptimizedVideoTrackOutput(
         profile = parseDvProfile(format.codecs)
         converting = config.active && config.shouldConvert(profile)
         injectingHdr10ToDv81 = false
+        rewritingNativeDvVs10 = false
         hdr10ToDv81RpuNal = null
+        hdr10StaticInfoForTrack = format.colorInfo?.hdrStaticInfo?.copyOf()
+        lastDynamicPeakPq = -1
+        lastDynamicAvgPq = -1
+        cachedDynamicRpuNal = null
+        loggedDynamicHdr10Plus = false
         nalLengthFieldLength = parseNalLengthFieldLength(format)
         // The SOURCE profile for the HUD / diagnostics (the codecs rewrite below says 8 for converted P7;
         // the MKV path records it in its transformer).
@@ -593,15 +610,15 @@ private class NativeOptimizedVideoTrackOutput(
         val rewriteSamples = converting && !(profile == 5 && !config.convertDv5Rpu)
         val shouldStripDovi = stripDvRpu && strippedCodecs != null && strippedCodecs != format.codecs
 
-        if (hdr10ToDv81Enabled &&
+        if (vs10Mode != Vs10Mode.OFF &&
             !stripDvRpu &&
             profile == null &&
             format.sampleMimeType == MimeTypes.VIDEO_H265 &&
             format.colorInfo?.colorTransfer == C.COLOR_TRANSFER_ST2084
         ) {
             val nal = Hdr10ToDv81RpuGenerator.buildAndValidateProfile81Nal(
-                hdrStaticInfo = format.colorInfo?.hdrStaticInfo,
-                targetPeakNits = hdr10ToDv81PeakNits
+                hdrStaticInfo = hdr10StaticInfoForTrack,
+                preset = vs10Preset
             )
             if (nal != null) {
                 hdr10ToDv81RpuNal = nal
@@ -611,13 +628,24 @@ private class NativeOptimizedVideoTrackOutput(
                     .setCodecs(Hdr10ToDv81RpuGenerator.DV81_CODEC_STRING)
                     .build()
                 android.util.Log.i(
-                    "Hdr10ToDv81Rpu",
-                    "HDR10_TO_DV81: $nalFormat active (rpu=${nal.size}B, targetPeak=${hdr10ToDv81PeakNits}nits)"
+                    "AioVs10Rpu",
+                    "AIO_VS10: $nalFormat HDR10->DV8.1 active (rpu=${nal.size}B, preset=${vs10Preset.name}, peak=${vs10Preset.targetPeakNits}nits)"
                 )
             }
+        } else if (vs10Mode == Vs10Mode.HDR_AND_DV &&
+            !stripDvRpu &&
+            profile != null &&
+            carriesHevc(format)
+        ) {
+            rewritingNativeDvVs10 = true
+            android.util.Log.i(
+                "AioVs10Rpu",
+                "AIO_VS10: $nalFormat native DV P$profile L2 trim active (preset=${vs10Preset.name}, peak=${vs10Preset.targetPeakNits}nits)"
+            )
         }
 
-        shouldProcess = carriesHevc(format) && (rewriteSamples || shouldStripDovi || stripHdr10PlusSei || injectingHdr10ToDv81)
+        shouldProcess = carriesHevc(format) &&
+            (rewriteSamples || shouldStripDovi || stripHdr10PlusSei || injectingHdr10ToDv81 || rewritingNativeDvVs10)
         codecs = outFormat.codecs
         delegate.format(outFormat)
     }
@@ -759,23 +787,38 @@ private class NativeOptimizedVideoTrackOutput(
         val outputLen: Int
 
         if (syntheticRpu != null) {
-            val written = if (stripHdr10PlusSei) {
-                DoviBridge.processVideoSampleNonAllocating(
-                    sample = pendingBuf,
-                    sampleLen = sampleEnd,
-                    nalFormat = formatVal,
-                    nalLengthFieldLength = nalLengthFieldLength,
-                    convertDovi = false,
-                    doviMode = 1,
-                    doviProfile = -1,
-                    stripDoviRpu = false,
-                    stripHdr10Plus = true
-                )
+            val dynLum = if (isAnnexB) {
+                Hdr10PlusSeiParser.extractAnnexB(pendingBuf, sampleEnd)
             } else {
-                0
+                Hdr10PlusSeiParser.extractLengthDelimited(pendingBuf, sampleEnd, nalLengthFieldLength)
             }
-            val baseBuf = if (written > 0) DoviBridge.rpuOutBuffer else pendingBuf
-            val baseLen = if (written > 0) written else sampleEnd
+            val rpuToAppend = if (dynLum != null) {
+                if (!loggedDynamicHdr10Plus) {
+                    loggedDynamicHdr10Plus = true
+                    android.util.Log.i(
+                        "AioVs10Rpu",
+                        "AIO_VS10: $nalFormat dynamic HDR10+ -> DV8.1 L1 active (peak=${dynLum.peakNits} avg=${dynLum.avgNits})"
+                    )
+                }
+                resolveDynamicProfile81Rpu(dynLum, syntheticRpu)
+            } else {
+                syntheticRpu
+            }
+
+            // Strip conflicting HDR10+ SEI when dynamic HDR10+ is converted or stripHdr10PlusSei is enabled
+            val strippedHdr10Plus = if (dynLum != null || stripHdr10PlusSei) {
+                if (isAnnexB) {
+                    HevcHdr10PlusStripper.stripHdr10PlusAnnexB(pendingBuf, sampleEnd, hdr10PlusStripScratch)
+                } else {
+                    HevcHdr10PlusStripper.stripHdr10PlusLengthDelimited(
+                        pendingBuf, sampleEnd, nalLengthFieldLength, hdr10PlusStripScratch
+                    )
+                }
+            } else {
+                false
+            }
+            val baseBuf = if (strippedHdr10Plus) hdr10PlusStripScratch.backingArray() else pendingBuf
+            val baseLen = if (strippedHdr10Plus) hdr10PlusStripScratch.size() else sampleEnd
             val alreadyHasRpu = if (isAnnexB) {
                 Hdr10ToDv81RpuGenerator.hasUnSpec62AnnexB(baseBuf, baseLen)
             } else {
@@ -783,7 +826,7 @@ private class NativeOptimizedVideoTrackOutput(
             }
             if (!alreadyHasRpu && (isAnnexB || nalLengthFieldLength in 1..4)) {
                 val prefixLen = if (isAnnexB) 4 else nalLengthFieldLength
-                val totalLen = baseLen + prefixLen + syntheticRpu.size
+                val totalLen = baseLen + prefixLen + rpuToAppend.size
                 if (rpuAppendBuf.size < totalLen) {
                     var newSize = if (rpuAppendBuf.isEmpty()) 32 * 1024 else rpuAppendBuf.size
                     while (newSize < totalLen) newSize = newSize shl 1
@@ -796,13 +839,13 @@ private class NativeOptimizedVideoTrackOutput(
                     rpuAppendBuf[baseLen + 2] = 0
                     rpuAppendBuf[baseLen + 3] = 1
                 } else {
-                    val nalSize = syntheticRpu.size
+                    val nalSize = rpuToAppend.size
                     for (i in 0 until nalLengthFieldLength) {
                         val shift = (nalLengthFieldLength - 1 - i) * 8
                         rpuAppendBuf[baseLen + i] = ((nalSize ushr shift) and 0xFF).toByte()
                     }
                 }
-                System.arraycopy(syntheticRpu, 0, rpuAppendBuf, baseLen + prefixLen, syntheticRpu.size)
+                System.arraycopy(rpuToAppend, 0, rpuAppendBuf, baseLen + prefixLen, rpuToAppend.size)
                 outputData = rpuAppendBuf
                 outputLen = totalLen
             } else {
@@ -810,22 +853,47 @@ private class NativeOptimizedVideoTrackOutput(
                 outputLen = baseLen
             }
         } else {
-            // Process in native C++ layer
-            val written = DoviBridge.processVideoSampleNonAllocating(
-                sample = pendingBuf,
-                sampleLen = sampleEnd,
-                nalFormat = formatVal,
-                nalLengthFieldLength = nalLengthFieldLength,
-                convertDovi = converting,
-                doviMode = mode,
-                doviProfile = profile ?: -1,
-                stripDoviRpu = stripDvRpu,
-                stripHdr10Plus = stripHdr10PlusSei
-            )
+            // Process in native C++ layer when converting/stripping
+            val needsNativePass = converting || stripDvRpu || stripHdr10PlusSei
+            val written = if (needsNativePass) {
+                DoviBridge.processVideoSampleNonAllocating(
+                    sample = pendingBuf,
+                    sampleLen = sampleEnd,
+                    nalFormat = formatVal,
+                    nalLengthFieldLength = nalLengthFieldLength,
+                    convertDovi = converting,
+                    doviMode = mode,
+                    doviProfile = profile ?: -1,
+                    stripDoviRpu = stripDvRpu,
+                    stripHdr10Plus = stripHdr10PlusSei
+                )
+            } else {
+                0
+            }
 
             val useRewritten = written > 0
-            outputData = if (useRewritten) DoviBridge.rpuOutBuffer else pendingBuf
-            outputLen = if (useRewritten) written else sampleEnd
+            val midData = if (useRewritten) DoviBridge.rpuOutBuffer else pendingBuf
+            val midLen = if (useRewritten) written else sampleEnd
+
+            if (rewritingNativeDvVs10) {
+                val vs10Rewritten = if (isAnnexB) {
+                    Hdr10ToDv81RpuGenerator.rewriteInBandRpuAnnexB(midData, midLen, vs10Preset, vs10RewriteScratch)
+                } else {
+                    Hdr10ToDv81RpuGenerator.rewriteInBandRpuLengthDelimited(
+                        midData, midLen, nalLengthFieldLength, vs10Preset, vs10RewriteScratch
+                    )
+                }
+                if (vs10Rewritten) {
+                    outputData = vs10RewriteScratch.backingArray()
+                    outputLen = vs10RewriteScratch.size()
+                } else {
+                    outputData = midData
+                    outputLen = midLen
+                }
+            } else {
+                outputData = midData
+                outputLen = midLen
+            }
         }
 
         scratch.reset(outputData, outputLen)
@@ -836,6 +904,33 @@ private class NativeOptimizedVideoTrackOutput(
             System.arraycopy(pendingBuf, sampleEnd, pendingBuf, 0, carrySize)
         }
         pendingLen = carrySize
+    }
+
+    private fun resolveDynamicProfile81Rpu(
+        lum: Hdr10PlusSeiParser.FrameLuminance,
+        fallbackStaticRpu: ByteArray
+    ): ByteArray {
+        val clampedPeak = lum.peakNits.coerceIn(50.0, vs10Preset.targetPeakNits.toDouble())
+        val clampedAvg = lum.avgNits.coerceIn(5.0, clampedPeak)
+        val peakPq = Hdr10ToDv81RpuGenerator.nitsToPq12(clampedPeak)
+        val avgPq = Hdr10ToDv81RpuGenerator.nitsToPq12(clampedAvg)
+        val cached = cachedDynamicRpuNal
+        if (cached != null && peakPq == lastDynamicPeakPq && avgPq == lastDynamicAvgPq) {
+            return cached
+        }
+        val built = Hdr10ToDv81RpuGenerator.buildProfile81UnSpec62Nal(
+            hdrStaticInfo = hdr10StaticInfoForTrack,
+            preset = vs10Preset,
+            dynamicPeakNits = clampedPeak,
+            dynamicAvgNits = clampedAvg
+        )
+        if (Hdr10ToDv81RpuGenerator.verifyRpuProfile(built) != 8) {
+            return fallbackStaticRpu
+        }
+        lastDynamicPeakPq = peakPq
+        lastDynamicAvgPq = avgPq
+        cachedDynamicRpuNal = built
+        return built
     }
 
     private companion object {

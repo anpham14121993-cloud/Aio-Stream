@@ -2,6 +2,8 @@ package com.nuvio.tv.core.player
 
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
+import com.nuvio.tv.data.local.Vs10Mode
+import com.nuvio.tv.data.local.Vs10Preset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -25,7 +27,7 @@ class Hdr10ToDv81RpuGeneratorTest {
     }
 
     @Test
-    fun `generated Profile 8_1 UNSPEC62 RPU passes guard, CRC-32, and RBSP escaping for all presets`() {
+    fun `generated VS10 Profile 8_1 UNSPEC62 RPU with dual L2 trims passes guard and H265 RBSP escaping for all presets`() {
         val staticInfo4000 = buildCta861HdrStaticInfo(
             maxMasterNits = 4000,
             minMaster0001Nits = 50,
@@ -33,57 +35,47 @@ class Hdr10ToDv81RpuGeneratorTest {
             maxFall = 120
         )
 
-        val cases = listOf(
-            null to 0,
-            staticInfo4000 to 0,
-            staticInfo4000 to 1000,
-            staticInfo4000 to 600,
-            staticInfo4000 to 400,
-            staticInfo4000 to 200
-        )
-
-        for ((staticInfo, peak) in cases) {
+        for (preset in Vs10Preset.entries) {
             val nal = Hdr10ToDv81RpuGenerator.buildProfile81UnSpec62Nal(
-                hdrStaticInfo = staticInfo,
-                targetPeakNits = peak
+                hdrStaticInfo = staticInfo4000,
+                preset = preset
             )
-            // Exact dovi_rpu_guard.h start pattern: 0x7C 0x01 0x19 0x08 0x09
-            assertEquals("NAL header byte 0 (UNSPEC62)", 0x7C, nal[0].toInt() and 0xFF)
-            assertEquals("NAL header byte 1", 0x01, nal[1].toInt() and 0xFF)
-            assertEquals("RPU prefix 0x19", 0x19, nal[2].toInt() and 0xFF)
-            assertEquals("rpu_type=2 header byte 0", 0x08, nal[3].toInt() and 0xFF)
-            assertEquals("rpu_format=18 header byte 1", 0x09, nal[4].toInt() and 0xFF)
-
-            // Must pass exact mirror of dovi_rpu_guard.h and resolve to Profile 8
-            assertEquals(
-                "dovi_rpu_guard mirror must accept peak=$peak as Profile 8",
-                8,
-                Hdr10ToDv81RpuGenerator.verifyProfile81Rpu(nal)
-            )
-
-            // Verify H.265 §7.4.1 RBSP escaping: 00 00 00, 00 00 01, 00 00 02 are forbidden,
-            // and any 00 00 03 emulation prevention byte must be followed by 0x00..0x03.
-            var zeros = 0
-            for (i in 2 until nal.size) {
-                val b = nal[i].toInt() and 0xFF
-                assertFalse(
-                    "Forbidden H.265 start-code sequence 00 00 0${b.toString(16)} at index $i for peak=$peak",
-                    zeros >= 2 && b <= 0x02
-                )
-                if (zeros >= 2 && b == 0x03) {
-                    assertTrue(
-                        "Stray 00 00 03 at end of NAL for peak=$peak",
-                        i + 1 < nal.size
-                    )
-                    val next = nal[i + 1].toInt() and 0xFF
-                    assertTrue(
-                        "00 00 03 must precede 0x00..0x03 (got 0x${next.toString(16)}) for peak=$peak",
-                        next <= 0x03
-                    )
-                }
-                zeros = if (b == 0) zeros + 1 else 0
-            }
+            assertValidUnSpec62Rpu(nal, expectedProfile = 8, label = "preset=${preset.name}")
         }
+    }
+
+    @Test
+    fun `rewriteExistingRpuWithVs10 rewrites native DV RPU cleanly and preserves validity`() {
+        // Start with a 1000-nit Profile 8.1 RPU (simulating native DV input)
+        val sourceRpu = Hdr10ToDv81RpuGenerator.buildProfile81UnSpec62Nal(
+            hdrStaticInfo = null,
+            preset = Vs10Preset.CINEMA
+        )
+        assertValidUnSpec62Rpu(sourceRpu, expectedProfile = 8, label = "source")
+
+        for (preset in Vs10Preset.entries) {
+            val rewritten = Hdr10ToDv81RpuGenerator.rewriteExistingRpuWithVs10(
+                data = sourceRpu,
+                offset = 0,
+                len = sourceRpu.size,
+                preset = preset
+            )
+            assertNotNull("Rewrite must succeed for ${preset.name}", rewritten)
+            assertValidUnSpec62Rpu(rewritten!!, expectedProfile = 8, label = "rewritten-${preset.name}")
+        }
+    }
+
+    @Test
+    fun `Hdr10PlusSeiParser extracts dynamic scene peak and average from ST 2094-40 SEI`() {
+        val t35 = buildSyntheticHdr10PlusT35(
+            maxScl01Nits = 12000, // 1200.0 nits
+            avgMaxRgb01Nits = 450, // 45.0 nits
+            p99Val01Nits = 8500 // 850.0 nits
+        )
+        val parsed = Hdr10PlusSeiParser.parseSt2094App4(t35, 0, t35.size)
+        assertNotNull("Expected ST 2094-40 payload to parse", parsed)
+        assertEquals(850.0, parsed!!.peakNits, 0.2)
+        assertEquals(45.0, parsed.avgNits, 0.2)
     }
 
     @Test
@@ -104,21 +96,24 @@ class Hdr10ToDv81RpuGeneratorTest {
     }
 
     @Test
-    fun `mkv transformer injects Profile 8_1 RPU only for HEVC HDR10 PQ samples`() {
+    fun `mkv transformer injects VS10 Profile 8_1 RPU for HEVC HDR10 PQ and rewrites native DV in HDR_AND_DV mode`() {
         val transformer = DolbyVisionMatroskaTransformer(
             config = DolbyVisionConversionConfig(active = false),
             stripRpuOnly = false,
             stripHdr10PlusSei = false,
             injectHdr10Sei = false,
-            hdr10ToDv81Enabled = true,
-            hdr10ToDv81PeakNits = 400
+            vs10Mode = Vs10Mode.HDR_AND_DV,
+            vs10Preset = Vs10Preset.VS10_PUNCH
         )
 
-        // SDR / HLG / already-DV must be rejected
+        // SDR / HLG / AV1 / already-DV must be rejected for HDR10->DV injection
         assertFalse(transformer.shouldInjectHdr10ToDv81(MimeTypes.VIDEO_H265, "hvc1.2.4.L150.B0", C.COLOR_TRANSFER_SDR, null))
         assertFalse(transformer.shouldInjectHdr10ToDv81(MimeTypes.VIDEO_H265, "hvc1.2.4.L150.B0", C.COLOR_TRANSFER_HLG, null))
         assertFalse(transformer.shouldInjectHdr10ToDv81(MimeTypes.VIDEO_DOLBY_VISION, "dvhe.08.06", C.COLOR_TRANSFER_ST2084, null))
         assertFalse(transformer.shouldInjectHdr10ToDv81(MimeTypes.VIDEO_AV1, "av01.0.08M.10", C.COLOR_TRANSFER_ST2084, null))
+
+        // Native DV track should be transformed in HDR_AND_DV mode
+        assertTrue(transformer.shouldTransform("dvhe.08.06", null))
 
         // Plain HEVC HDR10 PQ must be accepted
         assertTrue(transformer.shouldInjectHdr10ToDv81(MimeTypes.VIDEO_H265, "hvc1.2.4.L150.B0", C.COLOR_TRANSFER_ST2084, null))
@@ -127,9 +122,7 @@ class Hdr10ToDv81RpuGeneratorTest {
 
         // Build a synthetic 4-byte length-delimited HEVC IDR VCL NAL (type 19 -> 0x26 0x01)
         val vclPayload = byteArrayOf(0x26, 0x01, 0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte(), 0xDD.toByte())
-        val sample = ByteArray(4 + vclPayload.size)
-        sample[3] = vclPayload.size.toByte()
-        System.arraycopy(vclPayload, 0, sample, 4, vclPayload.size)
+        val sample = wrapLengthDelimitedNal(vclPayload)
 
         val out = transformer.transformHevcSample(sample, sample.size, 4, null, null)
         assertNotNull(out)
@@ -148,13 +141,92 @@ class Hdr10ToDv81RpuGeneratorTest {
             (out[sample.size + 3].toInt() and 0xFF)
         assertEquals(outLen - sample.size - 4, rpuSize)
         val extractedRpu = out.copyOfRange(sample.size + 4, outLen)
-        assertEquals(8, Hdr10ToDv81RpuGenerator.verifyProfile81Rpu(extractedRpu))
+        assertValidUnSpec62Rpu(extractedRpu, expectedProfile = 8, label = "mkv-injected")
         assertTrue(Hdr10ToDv81RpuGenerator.hasUnSpec62LengthDelimited(out, outLen, 4))
 
-        // Feeding an already-RPU-bearing sample must not double-append another RPU
+        // Feeding an already-RPU-bearing HDR10 sample must not double-append another RPU
         val secondPass = transformer.transformHevcSample(out.copyOf(outLen), outLen, 4, null, null)
         assertEquals(outLen, transformer.lastTransformedSampleLength())
         assertNotNull(secondPass)
+    }
+
+    @Test
+    fun `HDR_ONLY mode leaves native DV tracks untouched`() {
+        val transformer = DolbyVisionMatroskaTransformer(
+            config = DolbyVisionConversionConfig(active = false),
+            vs10Mode = Vs10Mode.HDR_ONLY,
+            vs10Preset = Vs10Preset.VS10_PUNCH
+        )
+        assertFalse("HDR_ONLY must not transform native DV8.1", transformer.shouldTransform("dvhe.08.06", null))
+        assertFalse("HDR_ONLY must not transform native DV5", transformer.shouldTransform("dvhe.05.06", null))
+    }
+
+    private fun assertValidUnSpec62Rpu(nal: ByteArray, expectedProfile: Int, label: String) {
+        assertEquals("$label: NAL header byte 0 (UNSPEC62)", 0x7C, nal[0].toInt() and 0xFF)
+        assertEquals("$label: NAL header byte 1", 0x01, nal[1].toInt() and 0xFF)
+        assertEquals("$label: RPU prefix 0x19", 0x19, nal[2].toInt() and 0xFF)
+        assertEquals("$label: rpu_type=2 byte", 0x08, nal[3].toInt() and 0xFF)
+        assertEquals("$label: rpu_format=18 byte", 0x09, nal[4].toInt() and 0xFF)
+        assertEquals(
+            "$label: dovi_rpu_guard mirror must accept as Profile $expectedProfile",
+            expectedProfile,
+            Hdr10ToDv81RpuGenerator.verifyRpuProfile(nal)
+        )
+        // Verify H.265 §7.4.1 RBSP escaping
+        var zeros = 0
+        for (i in 2 until nal.size) {
+            val b = nal[i].toInt() and 0xFF
+            assertFalse(
+                "$label: Forbidden H.265 sequence 00 00 0${b.toString(16)} at index $i",
+                zeros >= 2 && b <= 0x02
+            )
+            if (zeros >= 2 && b == 0x03) {
+                assertTrue("$label: Stray 00 00 03 at end of NAL", i + 1 < nal.size)
+                val next = nal[i + 1].toInt() and 0xFF
+                assertTrue("$label: 00 00 03 must precede 0x00..0x03", next <= 0x03)
+            }
+            zeros = if (b == 0) zeros + 1 else 0
+        }
+    }
+
+    private fun wrapLengthDelimitedNal(payload: ByteArray): ByteArray {
+        val out = ByteArray(4 + payload.size)
+        out[0] = ((payload.size ushr 24) and 0xFF).toByte()
+        out[1] = ((payload.size ushr 16) and 0xFF).toByte()
+        out[2] = ((payload.size ushr 8) and 0xFF).toByte()
+        out[3] = (payload.size and 0xFF).toByte()
+        System.arraycopy(payload, 0, out, 4, payload.size)
+        return out
+    }
+
+    private fun buildSyntheticHdr10PlusT35(
+        maxScl01Nits: Int,
+        avgMaxRgb01Nits: Int,
+        p99Val01Nits: Int
+    ): ByteArray {
+        val bits = ArrayList<Int>(256)
+        fun put(v: Int, n: Int) {
+            for (i in n - 1 downTo 0) bits.add((v ushr i) and 1)
+        }
+        // T.35 header: B5 00 3C 00 01 04
+        put(0xB5, 8); put(0x00, 8); put(0x3C, 8); put(0x00, 8); put(0x01, 8); put(0x04, 8)
+        put(1, 8)  // application_version = 1
+        put(1, 2)  // num_windows = 1
+        put(400, 27) // targeted_system_display_maximum_luminance
+        put(0, 1)  // targeted_system_display_actual_peak_luminance_flag = 0
+        put(maxScl01Nits, 17); put(maxScl01Nits, 17); put(maxScl01Nits, 17)
+        put(avgMaxRgb01Nits, 17)
+        put(2, 4)  // num_distribution_maxrgb_percentiles = 2
+        put(50, 7); put(avgMaxRgb01Nits, 17)
+        put(99, 7); put(p99Val01Nits, 17)
+        while (bits.size % 8 != 0) bits.add(0)
+        val out = ByteArray(bits.size / 8)
+        for (i in out.indices) {
+            var b = 0
+            for (k in 0 until 8) b = (b shl 1) or bits[i * 8 + k]
+            out[i] = b.toByte()
+        }
+        return out
     }
 
     private fun buildCta861HdrStaticInfo(
@@ -164,7 +236,7 @@ class Hdr10ToDv81RpuGeneratorTest {
         maxFall: Int
     ): ByteArray {
         val data = ByteArray(25)
-        data[0] = 0 // Static Metadata Descriptor Type 1
+        data[0] = 0
         putU16Le(data, 17, maxMasterNits)
         putU16Le(data, 19, minMaster0001Nits)
         putU16Le(data, 21, maxCll)
