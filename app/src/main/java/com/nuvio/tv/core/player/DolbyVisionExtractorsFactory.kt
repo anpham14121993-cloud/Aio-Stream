@@ -50,7 +50,9 @@ internal class DolbyVisionExtractorsFactory(
     private val stripDvRpu: Boolean = false,
     private val stripHdr10PlusSei: Boolean = false,
     private val injectHdr10Sei: Boolean = false,
-    autoSyncObservesText: Boolean = false
+    autoSyncObservesText: Boolean = false,
+    private val hdr10ToDv81Enabled: Boolean = false,
+    private val hdr10ToDv81PeakNits: Int = Hdr10ToDv81RpuGenerator.DEFAULT_TARGET_PEAK_NITS
 ) : ExtractorsFactory {
 
     private val subtitleParsers =
@@ -93,6 +95,8 @@ internal class DolbyVisionExtractorsFactory(
                     stripRpuOnly = stripDvRpu && !config.active,
                     stripHdr10PlusSei = stripHdr10PlusSei,
                     injectHdr10Sei = injectHdr10Sei,
+                    hdr10ToDv81Enabled = hdr10ToDv81Enabled,
+                    hdr10ToDv81PeakNits = hdr10ToDv81PeakNits,
                 )
             )
             // On the MKV strip path the base layer is HDR10 but its Format
@@ -101,9 +105,17 @@ internal class DolbyVisionExtractorsFactory(
             // outputs DV, whose own decoder path signals HDR).
             return if (stripDvRpu && !config.active) HdrColorSignalingExtractor(mkv) else mkv
         }
-        if (!config.active && !stripDvRpu && !stripHdr10PlusSei) return extractor
+        if (!config.active && !stripDvRpu && !stripHdr10PlusSei && !hdr10ToDv81Enabled) return extractor
         val nalFormat = nalFormatFor(extractor) ?: return extractor
-        return DolbyVisionExtractor(extractor, config, nalFormat, stripDvRpu, stripHdr10PlusSei)
+        return DolbyVisionExtractor(
+            delegate = extractor,
+            config = config,
+            nalFormat = nalFormat,
+            stripDvRpu = stripDvRpu,
+            stripHdr10PlusSei = stripHdr10PlusSei,
+            hdr10ToDv81Enabled = hdr10ToDv81Enabled,
+            hdr10ToDv81PeakNits = hdr10ToDv81PeakNits
+        )
     }
 
     private fun nalFormatFor(extractor: Extractor): NalFormat? {
@@ -422,11 +434,23 @@ private class DolbyVisionExtractor(
     private val config: DolbyVisionConversionConfig,
     private val nalFormat: NalFormat,
     private val stripDvRpu: Boolean = false,
-    private val stripHdr10PlusSei: Boolean = false
+    private val stripHdr10PlusSei: Boolean = false,
+    private val hdr10ToDv81Enabled: Boolean = false,
+    private val hdr10ToDv81PeakNits: Int = Hdr10ToDv81RpuGenerator.DEFAULT_TARGET_PEAK_NITS
 ) : Extractor {
 
     override fun init(output: ExtractorOutput) {
-        delegate.init(DolbyVisionExtractorOutput(output, config, nalFormat, stripDvRpu, stripHdr10PlusSei))
+        delegate.init(
+            DolbyVisionExtractorOutput(
+                delegate = output,
+                config = config,
+                nalFormat = nalFormat,
+                stripDvRpu = stripDvRpu,
+                stripHdr10PlusSei = stripHdr10PlusSei,
+                hdr10ToDv81Enabled = hdr10ToDv81Enabled,
+                hdr10ToDv81PeakNits = hdr10ToDv81PeakNits
+            )
+        )
     }
 
     @Throws(IOException::class)
@@ -450,7 +474,9 @@ private class DolbyVisionExtractorOutput(
     private val config: DolbyVisionConversionConfig,
     private val nalFormat: NalFormat,
     private val stripDvRpu: Boolean = false,
-    private val stripHdr10PlusSei: Boolean = false
+    private val stripHdr10PlusSei: Boolean = false,
+    private val hdr10ToDv81Enabled: Boolean = false,
+    private val hdr10ToDv81PeakNits: Int = Hdr10ToDv81RpuGenerator.DEFAULT_TARGET_PEAK_NITS
 ) : ExtractorOutput {
 
     override fun track(id: Int, type: Int): TrackOutput {
@@ -461,7 +487,9 @@ private class DolbyVisionExtractorOutput(
                 config = config,
                 nalFormat = nalFormat,
                 stripDvRpu = stripDvRpu,
-                stripHdr10PlusSei = stripHdr10PlusSei
+                stripHdr10PlusSei = stripHdr10PlusSei,
+                hdr10ToDv81Enabled = hdr10ToDv81Enabled,
+                hdr10ToDv81PeakNits = hdr10ToDv81PeakNits
             )
         } else {
             track
@@ -479,16 +507,21 @@ private class NativeOptimizedVideoTrackOutput(
     private val config: DolbyVisionConversionConfig,
     private val nalFormat: NalFormat,
     private val stripDvRpu: Boolean = false,
-    private val stripHdr10PlusSei: Boolean = false
+    private val stripHdr10PlusSei: Boolean = false,
+    private val hdr10ToDv81Enabled: Boolean = false,
+    private val hdr10ToDv81PeakNits: Int = Hdr10ToDv81RpuGenerator.DEFAULT_TARGET_PEAK_NITS
 ) : TrackOutput {
 
     private var pendingBuf = ByteArray(0)
     private var pendingLen = 0
     private var inputScratch = ByteArray(0)
+    private var rpuAppendBuf = ByteArray(0)
     private val scratch = ParsableByteArray()
 
     private var converting = false
     private var shouldProcess = false
+    private var injectingHdr10ToDv81 = false
+    private var hdr10ToDv81RpuNal: ByteArray? = null
     private var profile: Int? = null
     private var codecs: String? = null
     private var nalLengthFieldLength = 4
@@ -519,12 +552,16 @@ private class NativeOptimizedVideoTrackOutput(
         if (format.drmInitData != null || format.cryptoType != C.CRYPTO_TYPE_NONE) {
             shouldProcess = false
             converting = false
+            injectingHdr10ToDv81 = false
+            hdr10ToDv81RpuNal = null
             pendingLen = 0
             delegate.format(format)
             return
         }
         profile = parseDvProfile(format.codecs)
         converting = config.active && config.shouldConvert(profile)
+        injectingHdr10ToDv81 = false
+        hdr10ToDv81RpuNal = null
         nalLengthFieldLength = parseNalLengthFieldLength(format)
         // The SOURCE profile for the HUD / diagnostics (the codecs rewrite below says 8 for converted P7;
         // the MKV path records it in its transformer).
@@ -555,8 +592,32 @@ private class NativeOptimizedVideoTrackOutput(
 
         val rewriteSamples = converting && !(profile == 5 && !config.convertDv5Rpu)
         val shouldStripDovi = stripDvRpu && strippedCodecs != null && strippedCodecs != format.codecs
-        
-        shouldProcess = carriesHevc(format) && (rewriteSamples || shouldStripDovi || stripHdr10PlusSei)
+
+        if (hdr10ToDv81Enabled &&
+            !stripDvRpu &&
+            profile == null &&
+            format.sampleMimeType == MimeTypes.VIDEO_H265 &&
+            format.colorInfo?.colorTransfer == C.COLOR_TRANSFER_ST2084
+        ) {
+            val nal = Hdr10ToDv81RpuGenerator.buildAndValidateProfile81Nal(
+                hdrStaticInfo = format.colorInfo?.hdrStaticInfo,
+                targetPeakNits = hdr10ToDv81PeakNits
+            )
+            if (nal != null) {
+                hdr10ToDv81RpuNal = nal
+                injectingHdr10ToDv81 = true
+                outFormat = outFormat.buildUpon()
+                    .setSampleMimeType(MimeTypes.VIDEO_DOLBY_VISION)
+                    .setCodecs(Hdr10ToDv81RpuGenerator.DV81_CODEC_STRING)
+                    .build()
+                android.util.Log.i(
+                    "Hdr10ToDv81Rpu",
+                    "HDR10_TO_DV81: $nalFormat active (rpu=${nal.size}B, targetPeak=${hdr10ToDv81PeakNits}nits)"
+                )
+            }
+        }
+
+        shouldProcess = carriesHevc(format) && (rewriteSamples || shouldStripDovi || stripHdr10PlusSei || injectingHdr10ToDv81)
         codecs = outFormat.codecs
         delegate.format(outFormat)
     }
@@ -690,24 +751,82 @@ private class NativeOptimizedVideoTrackOutput(
 
         val mode = if (converting) config.conversionMode(profile) else 1
         // Same reason as the probe above: Mp4Extractor hands over start codes, not length prefixes.
-        val formatVal = if (nalFormat == NalFormat.ANNEX_B || hasFourByteStartCode(pendingBuf, sampleEnd)) 0 else 1
+        val isAnnexB = nalFormat == NalFormat.ANNEX_B || hasFourByteStartCode(pendingBuf, sampleEnd)
+        val formatVal = if (isAnnexB) 0 else 1
 
-        // Process in native C++ layer
-        val written = DoviBridge.processVideoSampleNonAllocating(
-            sample = pendingBuf,
-            sampleLen = sampleEnd,
-            nalFormat = formatVal,
-            nalLengthFieldLength = nalLengthFieldLength,
-            convertDovi = converting,
-            doviMode = mode,
-            doviProfile = profile ?: -1,
-            stripDoviRpu = stripDvRpu,
-            stripHdr10Plus = stripHdr10PlusSei
-        )
+        val syntheticRpu = if (injectingHdr10ToDv81) hdr10ToDv81RpuNal else null
+        val outputData: ByteArray
+        val outputLen: Int
 
-        val useRewritten = written > 0
-        val outputData = if (useRewritten) DoviBridge.rpuOutBuffer else pendingBuf
-        val outputLen = if (useRewritten) written else sampleEnd
+        if (syntheticRpu != null) {
+            val written = if (stripHdr10PlusSei) {
+                DoviBridge.processVideoSampleNonAllocating(
+                    sample = pendingBuf,
+                    sampleLen = sampleEnd,
+                    nalFormat = formatVal,
+                    nalLengthFieldLength = nalLengthFieldLength,
+                    convertDovi = false,
+                    doviMode = 1,
+                    doviProfile = -1,
+                    stripDoviRpu = false,
+                    stripHdr10Plus = true
+                )
+            } else {
+                0
+            }
+            val baseBuf = if (written > 0) DoviBridge.rpuOutBuffer else pendingBuf
+            val baseLen = if (written > 0) written else sampleEnd
+            val alreadyHasRpu = if (isAnnexB) {
+                Hdr10ToDv81RpuGenerator.hasUnSpec62AnnexB(baseBuf, baseLen)
+            } else {
+                Hdr10ToDv81RpuGenerator.hasUnSpec62LengthDelimited(baseBuf, baseLen, nalLengthFieldLength)
+            }
+            if (!alreadyHasRpu && (isAnnexB || nalLengthFieldLength in 1..4)) {
+                val prefixLen = if (isAnnexB) 4 else nalLengthFieldLength
+                val totalLen = baseLen + prefixLen + syntheticRpu.size
+                if (rpuAppendBuf.size < totalLen) {
+                    var newSize = if (rpuAppendBuf.isEmpty()) 32 * 1024 else rpuAppendBuf.size
+                    while (newSize < totalLen) newSize = newSize shl 1
+                    rpuAppendBuf = ByteArray(newSize)
+                }
+                System.arraycopy(baseBuf, 0, rpuAppendBuf, 0, baseLen)
+                if (isAnnexB) {
+                    rpuAppendBuf[baseLen] = 0
+                    rpuAppendBuf[baseLen + 1] = 0
+                    rpuAppendBuf[baseLen + 2] = 0
+                    rpuAppendBuf[baseLen + 3] = 1
+                } else {
+                    val nalSize = syntheticRpu.size
+                    for (i in 0 until nalLengthFieldLength) {
+                        val shift = (nalLengthFieldLength - 1 - i) * 8
+                        rpuAppendBuf[baseLen + i] = ((nalSize ushr shift) and 0xFF).toByte()
+                    }
+                }
+                System.arraycopy(syntheticRpu, 0, rpuAppendBuf, baseLen + prefixLen, syntheticRpu.size)
+                outputData = rpuAppendBuf
+                outputLen = totalLen
+            } else {
+                outputData = baseBuf
+                outputLen = baseLen
+            }
+        } else {
+            // Process in native C++ layer
+            val written = DoviBridge.processVideoSampleNonAllocating(
+                sample = pendingBuf,
+                sampleLen = sampleEnd,
+                nalFormat = formatVal,
+                nalLengthFieldLength = nalLengthFieldLength,
+                convertDovi = converting,
+                doviMode = mode,
+                doviProfile = profile ?: -1,
+                stripDoviRpu = stripDvRpu,
+                stripHdr10Plus = stripHdr10PlusSei
+            )
+
+            val useRewritten = written > 0
+            outputData = if (useRewritten) DoviBridge.rpuOutBuffer else pendingBuf
+            outputLen = if (useRewritten) written else sampleEnd
+        }
 
         scratch.reset(outputData, outputLen)
         delegate.sampleData(scratch, outputLen)

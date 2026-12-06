@@ -215,7 +215,8 @@ internal data class ExoConstructionFingerprint(
     val convertToDv81Active: Boolean,
     val mapDv7ToHevc: Boolean,
     val tunnelingEnabled: Boolean,
-    val nativeFelActive: Boolean = false
+    val nativeFelActive: Boolean = false,
+    val hdr10ToDv81Active: Boolean = false
 )
 
 /**
@@ -1618,6 +1619,24 @@ internal fun PlayerRuntimeController.initializePlayer(
                 Log.i(PlayerRuntimeController.TAG, "HDR10PLUS_STRIP: enabled — will remove HDR10+ SEI NALs")
             }
 
+            val displayCapabilitiesForHdr = com.nuvio.tv.core.player.DolbyVisionBaseLayerPolicy
+                .resolve(context, bridgeReady = false)
+            val hdr10ToDv81Active = playerSettings.hdr10ToDv81Enabled &&
+                !stripDvRpuEnabled &&
+                !nativeFelActive &&
+                displayCapabilitiesForHdr.displayDolbyVision
+            if (hdr10ToDv81Active) {
+                Log.i(
+                    PlayerRuntimeController.TAG,
+                    "HDR10_TO_DV81: active (Zero-GPU Profile 8.1 RPU injection, targetPeak=${playerSettings.hdr10ToDv81PeakNits}nits)"
+                )
+            } else if (playerSettings.hdr10ToDv81Enabled && !displayCapabilitiesForHdr.displayDolbyVision) {
+                Log.i(
+                    PlayerRuntimeController.TAG,
+                    "HDR10_TO_DV81: skipped (display does not report Dolby Vision support)"
+                )
+            }
+
             // The factory is always used. When no DV
             // feature is active it wraps with an inactive config - only the
             // Matroska swap fires (for the DTS-HD sniff); MP4/TS extractors are
@@ -1641,7 +1660,9 @@ internal fun PlayerRuntimeController.initializePlayer(
                         stripDvRpu = stripDvRpuEnabled,
                         stripHdr10PlusSei = stripHdr10PlusSei,
                         injectHdr10Sei = playerSettings.injectHdr10MetadataOnStrip,
-                        autoSyncObservesText = autoSyncObservesText
+                        autoSyncObservesText = autoSyncObservesText,
+                        hdr10ToDv81Enabled = hdr10ToDv81Active,
+                        hdr10ToDv81PeakNits = playerSettings.hdr10ToDv81PeakNits
                     ).let { MkvFrameTimingExtractorsFactory(it, startMkvFrameTiming()) }
                         .let { TsFieldPairsExtractorsFactory(it) }
             // The thumbnail tap wraps the outermost factory. The libass path takes the unwrapped one and wraps
@@ -1720,7 +1741,8 @@ internal fun PlayerRuntimeController.initializePlayer(
                 // Record the effective flag (raw toggle gated by
                 // prefer-app decoder): construction uses it, so reuse must too.
                 tunnelingEnabled = tunnelingActive,
-                nativeFelActive = nativeFelActive
+                nativeFelActive = nativeFelActive,
+                hdr10ToDv81Active = hdr10ToDv81Active
             )
             val reuseCandidatePlayer = _exoPlayer
             // Native renderers bind stats and decoder ownership to one playback session.
@@ -1852,14 +1874,13 @@ internal fun PlayerRuntimeController.initializePlayer(
             libassPipelineSwitchInFlight = false
 
             val videoEffects = mutableListOf<androidx.media3.common.Effect>()
-            val displaySupportsHdr10 = com.nuvio.tv.core.player.DolbyVisionBaseLayerPolicy
-                .resolve(context, bridgeReady = false)
-                .let { it.displayHdr10 || it.displayHdr10Plus }
+            val displaySupportsHdr10 = displayCapabilitiesForHdr.displayHdr10 || displayCapabilitiesForHdr.displayHdr10Plus
             val toneMapScopeAllows =
                 playerSettings.hdrToneMapScope == com.nuvio.tv.data.local.HdrToneMapScope.ALL_DISPLAYS_PROJECTOR ||
                     !displaySupportsHdr10
             val shouldApplyHdrToneMap =
-                playerSettings.hdrToneMapMethod != com.nuvio.tv.data.local.HdrToneMapMethod.OFF &&
+                !hdr10ToDv81Active &&
+                    playerSettings.hdrToneMapMethod != com.nuvio.tv.data.local.HdrToneMapMethod.OFF &&
                     toneMapScopeAllows &&
                     hasDetectedHdr10PqForCurrentStream &&
                     !hasDetectedDolbyVisionForCurrentStream &&

@@ -242,6 +242,29 @@ public class MatroskaExtractor implements Extractor {
         @Nullable String codecs, @Nullable byte[] dolbyVisionConfigBytes) {
       return null;
     }
+
+    /**
+     * Returns true when a plain HEVC HDR10 PQ track (without native Dolby Vision
+     * signalling) should be wrapped as Dolby Vision Profile 8.1 via per-sample
+     * static RPU injection (Zero-GPU hardware DV tone mapping).
+     */
+    default boolean shouldInjectHdr10ToDv81(
+        @Nullable String mimeType,
+        @Nullable String codecs,
+        @C.ColorTransfer int colorTransfer,
+        @Nullable byte[] hdrStaticInfo) {
+      return false;
+    }
+
+    /**
+     * Initializes the Profile 8.1 RPU payload for an HDR10 PQ track and returns
+     * the replacement Dolby Vision codec string (e.g. {@code dvhe.08.06}), or
+     * null to leave the track as plain HDR10.
+     */
+    @Nullable
+    default String configureHdr10ToDv81Track(@Nullable byte[] hdrStaticInfo) {
+      return null;
+    }
   }
 
   /**
@@ -4055,6 +4078,7 @@ public class MatroskaExtractor implements Extractor {
       Format.Builder formatBuilder = new Format.Builder();
       // TODO: Consider reading the name elements of the tracks and, if present, incorporating them
       // into the trackId passed when creating the formats.
+      boolean injectedHdr10ToDv81 = false;
       if (MimeTypes.isAudio(mimeType)) {
         formatBuilder
             .setChannelCount(channelCount)
@@ -4083,6 +4107,27 @@ public class MatroskaExtractor implements Extractor {
                   .build();
         }
         colorInfo = DolbyVisionBaseLayerColor.colorInfoFor(colorInfo, dolbyVisionBaseLayerTransfer);
+        if (dolbyVisionSampleTransformer != null
+            && !hasContentEncryption
+            && dolbyVisionConfigBytes == null
+            && MimeTypes.VIDEO_H265.equals(mimeType)) {
+          @C.ColorTransfer
+          int effectiveTransfer =
+              (colorInfo != null && colorInfo.colorTransfer != Format.NO_VALUE)
+                  ? colorInfo.colorTransfer
+                  : bitstreamColorTransfer;
+          @Nullable byte[] staticInfo = colorInfo != null ? colorInfo.hdrStaticInfo : null;
+          if (dolbyVisionSampleTransformer.shouldInjectHdr10ToDv81(
+              mimeType, codecs, effectiveTransfer, staticInfo)) {
+            @Nullable
+            String dv81Codecs = dolbyVisionSampleTransformer.configureHdr10ToDv81Track(staticInfo);
+            if (dv81Codecs != null && !dv81Codecs.isEmpty()) {
+              mimeType = MimeTypes.VIDEO_DOLBY_VISION;
+              codecs = dv81Codecs;
+              injectedHdr10ToDv81 = true;
+            }
+          }
+        }
         int rotationDegrees = Format.NO_VALUE;
 
         if (name != null && TRACK_NAME_TO_ROTATION_DEGREES.containsKey(name)) {
@@ -4157,11 +4202,16 @@ public class MatroskaExtractor implements Extractor {
               .setDrmInitData(drmInitData)
               .build();
       requiresDolbyVisionTransform =
-          dolbyVisionSampleTransformer != null && !hasContentEncryption
-              && dolbyVisionSampleTransformer.shouldTransform(codecs, dolbyVisionConfigBytes);
+          injectedHdr10ToDv81
+              || (dolbyVisionSampleTransformer != null
+                  && !hasContentEncryption
+                  && dolbyVisionSampleTransformer.shouldTransform(codecs, dolbyVisionConfigBytes));
       isHevc = CODEC_ID_H265.equals(codecId);
       probeFirstSample =
-          isHevc && dolbyVisionSampleTransformer != null && !hasContentEncryption
+          !injectedHdr10ToDv81
+              && isHevc
+              && dolbyVisionSampleTransformer != null
+              && !hasContentEncryption
               && dolbyVisionSampleTransformer.probesFirstSample(codecs, dolbyVisionConfigBytes);
     }
 

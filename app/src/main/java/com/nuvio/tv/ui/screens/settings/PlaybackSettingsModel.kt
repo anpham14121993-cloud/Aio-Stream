@@ -101,6 +101,7 @@ internal enum class PlaybackDialog {
     HDR_TONE_MAP_SCOPE,
     HDR_TONE_MAP_PARAM,
     HDR_TONE_MAP_TARGET_PEAK,
+    HDR10_TO_DV81_PEAK,
     SEEK_THUMBNAIL_PREPARE,
     SEEKING
 }

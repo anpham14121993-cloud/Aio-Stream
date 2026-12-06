@@ -483,14 +483,21 @@ internal fun PlayerRuntimeController.maybeAdjustLibassPipelineForTracks(tracks: 
     }
 
     val toneMapSettings = currentPlayerSettingsForReport
-    val displaySupportsHdr10 = com.nuvio.tv.core.player.DolbyVisionBaseLayerPolicy
+    val displayPolicyForToneMap = com.nuvio.tv.core.player.DolbyVisionBaseLayerPolicy
         .resolve(context, bridgeReady = false)
-        .let { it.displayHdr10 || it.displayHdr10Plus }
+    val displaySupportsHdr10 = displayPolicyForToneMap.displayHdr10 || displayPolicyForToneMap.displayHdr10Plus
+    val hdr10ToDv81ActiveForTracks =
+        toneMapSettings.hdr10ToDv81Enabled &&
+            toneMapSettings.dv7HandlingMode != com.nuvio.tv.data.local.Dv7HandlingMode.STRIP_DV &&
+            toneMapSettings.dv7HandlingMode != com.nuvio.tv.data.local.Dv7HandlingMode.HDR10_BASE_LAYER &&
+            !isNativeFelActiveForCurrentPlayback &&
+            displayPolicyForToneMap.displayDolbyVision
     val toneMapScopeAllows =
         toneMapSettings.hdrToneMapScope == com.nuvio.tv.data.local.HdrToneMapScope.ALL_DISPLAYS_PROJECTOR ||
             !displaySupportsHdr10
     val needsToneMapEffectRebuild =
-        toneMapSettings.hdrToneMapMethod != com.nuvio.tv.data.local.HdrToneMapMethod.OFF &&
+        !hdr10ToDv81ActiveForTracks &&
+            toneMapSettings.hdrToneMapMethod != com.nuvio.tv.data.local.HdrToneMapMethod.OFF &&
             toneMapScopeAllows &&
             hasDetectedHdr10PqForCurrentStream &&
             activeHdrToneMapEffect == null &&

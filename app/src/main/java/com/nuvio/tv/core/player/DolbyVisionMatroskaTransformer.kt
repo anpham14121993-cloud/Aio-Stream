@@ -2,6 +2,7 @@ package com.nuvio.tv.core.player
 
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.container.DolbyVisionConfig
@@ -33,9 +34,12 @@ internal class DolbyVisionMatroskaTransformer(
     private val stripRpuOnly: Boolean = false,
     private val stripHdr10PlusSei: Boolean = false,
     private val injectHdr10Sei: Boolean = false,
+    private val hdr10ToDv81Enabled: Boolean = false,
+    private val hdr10ToDv81PeakNits: Int = Hdr10ToDv81RpuGenerator.DEFAULT_TARGET_PEAK_NITS,
 ) : MatroskaExtractor.DolbyVisionSampleTransformer {
 
     private var lastTransformedLength = 0
+    private var hdr10ToDv81RpuNal: ByteArray? = null
 
     // HDR10 SEI NALs (MDCV/CLLI) built once per stream from the RPU
     // static metadata, injected on the strip path so non-DV HDR10 sinks tone-map
@@ -189,12 +193,39 @@ internal class DolbyVisionMatroskaTransformer(
     }
 
     override fun shouldTransform(codecs: String?, dolbyVisionConfigBytes: ByteArray?): Boolean {
+        if (hdr10ToDv81RpuNal != null && dolbyVisionConfigBytes == null) return true
         if (stripHdr10PlusSei) return true
         val isDv = codecs?.startsWith("dv", ignoreCase = true) == true ||
                 (dolbyVisionConfigBytes != null && dolbyVisionConfigBytes.isNotEmpty())
         if (stripRpuOnly) return isDv
         val profile = resolveProfile(codecs, dolbyVisionConfigBytes)
         return config.shouldConvert(profile)
+    }
+
+    override fun shouldInjectHdr10ToDv81(
+        mimeType: String?,
+        codecs: String?,
+        colorTransfer: Int,
+        hdrStaticInfo: ByteArray?
+    ): Boolean {
+        if (!hdr10ToDv81Enabled || stripRpuOnly) return false
+        if (mimeType != MimeTypes.VIDEO_H265) return false
+        if (codecs?.startsWith("dv", ignoreCase = true) == true) return false
+        return colorTransfer == C.COLOR_TRANSFER_ST2084
+    }
+
+    override fun configureHdr10ToDv81Track(hdrStaticInfo: ByteArray?): String? {
+        if (!hdr10ToDv81Enabled || stripRpuOnly) return null
+        val nal = Hdr10ToDv81RpuGenerator.buildAndValidateProfile81Nal(
+            hdrStaticInfo = hdrStaticInfo,
+            targetPeakNits = hdr10ToDv81PeakNits
+        ) ?: return null
+        hdr10ToDv81RpuNal = nal
+        android.util.Log.i(
+            TAG,
+            "HDR10_TO_DV81: MKV active (rpu=${nal.size}B, targetPeak=${hdr10ToDv81PeakNits}nits)"
+        )
+        return Hdr10ToDv81RpuGenerator.DV81_CODEC_STRING
     }
 
     override fun probesFirstSample(codecs: String?, dolbyVisionConfigBytes: ByteArray?): Boolean =
@@ -280,6 +311,21 @@ internal class DolbyVisionMatroskaTransformer(
         }
 
         if (!config.shouldConvert(profile)) {
+            val syntheticRpu = if (profile == null) hdr10ToDv81RpuNal else null
+            if (syntheticRpu != null) {
+                val stripped = stripHdr10PlusIfEnabled(sample, sampleLength, nalUnitLengthFieldLength)
+                val baseBuf = stripped ?: sample
+                val baseLen = if (stripped != null) lastTransformedLength else sampleLength
+                if (!Hdr10ToDv81RpuGenerator.hasUnSpec62LengthDelimited(baseBuf, baseLen, nalUnitLengthFieldLength)) {
+                    scratch.reset()
+                    scratch.write(baseBuf, 0, baseLen)
+                    if (appendLengthDelimitedNalToScratch(syntheticRpu, nalUnitLengthFieldLength)) {
+                        return finishScratch()
+                    }
+                }
+                lastTransformedLength = baseLen
+                return baseBuf
+            }
             return stripHdr10PlusIfEnabled(sample, sampleLength, nalUnitLengthFieldLength) ?: sample
         }
 

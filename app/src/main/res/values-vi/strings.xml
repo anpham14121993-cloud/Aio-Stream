@@ -4748,4 +4748,18 @@
     <string name="audio_passthrough_steady_clock_sub">Khóa đồng hồ mượt ngay từ đầu để sửa lỗi đứng hình khi phát AC-3/DTS qua cổng quang trên máy chiếu/TV MediaTek (như Formovie T1). Khi tắt vẫn tự động kích hoạt nếu phát hiện giật.</string>
     <string name="playback_hdr_tonemap_fast_1080p">Tối ưu mượt 1080p cho Tone Mapping 4K</string>
     <string name="playback_hdr_tonemap_fast_1080p_sub">Xử lý shader Tone Mapping ở 1080p (giảm 4 lần tải GPU Mali-G52 trên máy chiếu/TV Box, sau đó bộ scale phần cứng nâng lại 4K) để hết giật khung hình.</string>
+    <string name="playback_hdr10_to_dv81">Chuyển HDR10 PQ → Dolby Vision 8.1 (0% GPU)</string>
+    <string name="playback_hdr10_to_dv81_sub">Khuyên dùng cho máy chiếu/TV hỗ trợ Dolby Vision (như Formovie T1): chèn RPU Profile 8.1 để kích hoạt bộ xử lý Dolby Vision phần cứng của máy chiếu làm sáng phim HDR10 PQ, giữ nguyên 4K 10-bit Zero-Copy siêu mượt, 0% tải GPU.</string>
+    <string name="playback_hdr10_to_dv81_peak">Mức nâng sáng Dolby Vision (HDR10 → DV 8.1)</string>
+    <string name="playback_hdr10_to_dv81_peak_sub">Giá trị đỉnh sáng (nits) trong RPU càng thấp, bộ xử lý Dolby Vision của máy chiếu sẽ nâng sáng vùng tối càng mạnh.</string>
+    <string name="playback_hdr10_to_dv81_peak_source">Theo metadata phim gốc</string>
+    <string name="playback_hdr10_to_dv81_peak_source_desc">Lấy đúng độ sáng đỉnh (MDCV/MaxCLL) từ file phim HDR10 (mặc định 1000 nits nếu phim không ghi).</string>
+    <string name="playback_hdr10_to_dv81_peak_standard">1000 nits (Chuẩn Dolby Vision)</string>
+    <string name="playback_hdr10_to_dv81_peak_standard_desc">Cân bằng tự nhiên, giữ nguyên chi tiết vùng sáng chói; phù hợp TV OLED/Mini-LED.</string>
+    <string name="playback_hdr10_to_dv81_peak_mild">600 nits (Sáng nhẹ)</string>
+    <string name="playback_hdr10_to_dv81_peak_mild_desc">Nâng sáng nhẹ vùng tối và trung tính, hạn chế tối đa cháy sáng.</string>
+    <string name="playback_hdr10_to_dv81_peak_projector">400 nits (Gợi ý máy chiếu)</string>
+    <string name="playback_hdr10_to_dv81_peak_projector_desc">Mức tối ưu cho máy chiếu laser (Formovie T1): phim HDR10 sáng rõ, mượt như Dolby Vision gốc.</string>
+    <string name="playback_hdr10_to_dv81_peak_bright">200 nits (Rất sáng)</string>
+    <string name="playback_hdr10_to_dv81_peak_bright_desc">Nâng sáng tối đa cho các phim HDR10 rất tối hoặc phòng có ánh sáng môi trường.</string>
 </resources>

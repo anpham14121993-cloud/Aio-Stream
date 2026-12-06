@@ -322,6 +322,14 @@ class PlaybackSettingsViewModel @Inject constructor(
         playerSettingsDataStore.setHdrToneMapFast1080p(enabled)
     }
 
+    suspend fun setHdr10ToDv81Enabled(enabled: Boolean) {
+        playerSettingsDataStore.setHdr10ToDv81Enabled(enabled)
+    }
+
+    suspend fun setHdr10ToDv81PeakNits(nits: Int) {
+        playerSettingsDataStore.setHdr10ToDv81PeakNits(nits)
+    }
+
     suspend fun setPauseOverlayEnabled(enabled: Boolean) {
         playerSettingsDataStore.setPauseOverlayEnabled(enabled)
     }

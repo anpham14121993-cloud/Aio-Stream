@@ -81,6 +81,24 @@ internal fun PlaybackVideoSection(
     }
 
     SettingsSectionLabel(text = stringResource(R.string.playback_hdr_tonemap_section))
+    if (settings.usesExoPlayerEngine) {
+        SettingsToggleRow(
+            title = stringResource(R.string.playback_hdr10_to_dv81),
+            subtitle = stringResource(R.string.playback_hdr10_to_dv81_sub),
+            checked = settings.hdr10ToDv81Enabled,
+            onToggle = { onUpdate { setHdr10ToDv81Enabled(!settings.hdr10ToDv81Enabled) } },
+            enabled = enabled
+        )
+        if (settings.hdr10ToDv81Enabled) {
+            SettingsActionRow(
+                title = stringResource(R.string.playback_hdr10_to_dv81_peak),
+                subtitle = stringResource(R.string.playback_hdr10_to_dv81_peak_sub),
+                value = hdr10ToDv81PeakLabel(settings.hdr10ToDv81PeakNits),
+                enabled = enabled,
+                onClick = { onOpenDialog(PlaybackDialog.HDR10_TO_DV81_PEAK) }
+            )
+        }
+    }
     SettingsActionRow(
         title = stringResource(R.string.playback_hdr_tonemap_method),
         subtitle = stringResource(R.string.playback_hdr_tonemap_method_sub),
@@ -503,6 +521,14 @@ internal fun VideoSettingsDialogs(
             },
             onDismiss = onDismiss
         )
+        PlaybackDialog.HDR10_TO_DV81_PEAK -> Hdr10ToDv81PeakDialog(
+            selectedPeakNits = settings.hdr10ToDv81PeakNits,
+            onPeakSelected = { peak ->
+                onUpdate { setHdr10ToDv81PeakNits(peak) }
+                onDismiss()
+            },
+            onDismiss = onDismiss
+        )
         PlaybackDialog.AFR_SETTLE_DELAY -> AfrSettleDelayDialog(
             selectedSeconds = settings.afrSettleDelaySeconds,
             onSelected = { seconds ->
@@ -733,6 +759,64 @@ private fun HdrToneMapTargetPeakDialog(
             SettingsPickerOption(peak, hdrToneMapTargetPeakLabel(peak))
         },
         selectedValue = closest,
+        onOptionSelected = onPeakSelected,
+        onDismiss = onDismiss,
+        width = 460.dp,
+        maxHeight = 460.dp
+    )
+}
+
+private val HDR10_TO_DV81_PEAK_PRESETS = listOf(0, 1000, 600, 400, 200)
+
+@Composable
+private fun hdr10ToDv81PeakLabel(peakNits: Int): String = when (peakNits) {
+    0 -> stringResource(R.string.playback_hdr10_to_dv81_peak_source)
+    1000 -> stringResource(R.string.playback_hdr10_to_dv81_peak_standard)
+    600 -> stringResource(R.string.playback_hdr10_to_dv81_peak_mild)
+    400 -> stringResource(R.string.playback_hdr10_to_dv81_peak_projector)
+    200 -> stringResource(R.string.playback_hdr10_to_dv81_peak_bright)
+    else -> stringResource(R.string.playback_hdr_tonemap_target_peak_value, peakNits)
+}
+
+@Composable
+private fun Hdr10ToDv81PeakDialog(
+    selectedPeakNits: Int,
+    onPeakSelected: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val selected = if (selectedPeakNits in HDR10_TO_DV81_PEAK_PRESETS) selectedPeakNits else 400
+    val options = listOf(
+        SettingsPickerOption(
+            0,
+            stringResource(R.string.playback_hdr10_to_dv81_peak_source),
+            stringResource(R.string.playback_hdr10_to_dv81_peak_source_desc)
+        ),
+        SettingsPickerOption(
+            1000,
+            stringResource(R.string.playback_hdr10_to_dv81_peak_standard),
+            stringResource(R.string.playback_hdr10_to_dv81_peak_standard_desc)
+        ),
+        SettingsPickerOption(
+            600,
+            stringResource(R.string.playback_hdr10_to_dv81_peak_mild),
+            stringResource(R.string.playback_hdr10_to_dv81_peak_mild_desc)
+        ),
+        SettingsPickerOption(
+            400,
+            stringResource(R.string.playback_hdr10_to_dv81_peak_projector),
+            stringResource(R.string.playback_hdr10_to_dv81_peak_projector_desc)
+        ),
+        SettingsPickerOption(
+            200,
+            stringResource(R.string.playback_hdr10_to_dv81_peak_bright),
+            stringResource(R.string.playback_hdr10_to_dv81_peak_bright_desc)
+        )
+    )
+    SettingsSingleChoiceDialog(
+        title = stringResource(R.string.playback_hdr10_to_dv81_peak),
+        subtitle = stringResource(R.string.playback_hdr10_to_dv81_peak_sub),
+        options = options,
+        selectedValue = selected,
         onOptionSelected = onPeakSelected,
         onDismiss = onDismiss,
         width = 460.dp,

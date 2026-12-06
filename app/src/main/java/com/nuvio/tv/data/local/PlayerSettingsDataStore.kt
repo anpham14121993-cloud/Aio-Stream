@@ -376,6 +376,8 @@ data class PlayerSettings(
     val hdrToneMapTargetPeakNits: Int = 150,
     val hdrToneMapDynamicPeak: Boolean = false,
     val hdrToneMapFast1080p: Boolean = true,
+    val hdr10ToDv81Enabled: Boolean = false,
+    val hdr10ToDv81PeakNits: Int = 400,
     val osdClockEnabled: Boolean = true,
     val skipIntroEnabled: Boolean = true,
     val chaptersEnabled: Boolean = true,
@@ -946,6 +948,8 @@ class PlayerSettingsDataStore @Inject constructor(
     private val hdrToneMapTargetPeakNitsKey = intPreferencesKey("hdr_tone_map_target_peak_nits")
     private val hdrToneMapDynamicPeakKey = booleanPreferencesKey("hdr_tone_map_dynamic_peak")
     private val hdrToneMapFast1080pKey = booleanPreferencesKey("hdr_tone_map_fast_1080p")
+    private val hdr10ToDv81EnabledKey = booleanPreferencesKey("hdr10_to_dv81_enabled")
+    private val hdr10ToDv81PeakNitsKey = intPreferencesKey("hdr10_to_dv81_peak_nits")
     private val pauseOverlayEnabledKey = booleanPreferencesKey("pause_overlay_enabled")
     private val osdClockEnabledKey = booleanPreferencesKey("osd_clock_enabled")
     private val skipIntroEnabledKey = booleanPreferencesKey("skip_intro_enabled")
@@ -1496,6 +1500,8 @@ class PlayerSettingsDataStore @Inject constructor(
                 hdrToneMapTargetPeakNits = (prefs.typed(hdrToneMapTargetPeakNitsKey) ?: 150).coerceIn(0, 1000),
                 hdrToneMapDynamicPeak = prefs.typed(hdrToneMapDynamicPeakKey) ?: false,
                 hdrToneMapFast1080p = prefs.typed(hdrToneMapFast1080pKey) ?: true,
+                hdr10ToDv81Enabled = prefs.typed(hdr10ToDv81EnabledKey) ?: false,
+                hdr10ToDv81PeakNits = (prefs.typed(hdr10ToDv81PeakNitsKey) ?: 400).coerceIn(0, 4000),
                 osdClockEnabled = prefs.typed(osdClockEnabledKey) ?: true,
                 skipIntroEnabled = prefs.typed(skipIntroEnabledKey) ?: true,
                 chaptersEnabled = prefs.typed(chaptersEnabledKey) ?: true,
@@ -2142,6 +2148,18 @@ class PlayerSettingsDataStore @Inject constructor(
     suspend fun setHdrToneMapFast1080p(enabled: Boolean) {
         store().edit { prefs ->
             prefs[hdrToneMapFast1080pKey] = enabled
+        }
+    }
+
+    suspend fun setHdr10ToDv81Enabled(enabled: Boolean) {
+        store().edit { prefs ->
+            prefs[hdr10ToDv81EnabledKey] = enabled
+        }
+    }
+
+    suspend fun setHdr10ToDv81PeakNits(nits: Int) {
+        store().edit { prefs ->
+            prefs[hdr10ToDv81PeakNitsKey] = nits.coerceIn(0, 4000)
         }
     }
 
