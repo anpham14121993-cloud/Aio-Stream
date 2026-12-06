@@ -318,6 +318,10 @@ class PlaybackSettingsViewModel @Inject constructor(
         playerSettingsDataStore.setHdrToneMapDynamicPeak(enabled)
     }
 
+    suspend fun setHdrToneMapFast1080p(enabled: Boolean) {
+        playerSettingsDataStore.setHdrToneMapFast1080p(enabled)
+    }
+
     suspend fun setPauseOverlayEnabled(enabled: Boolean) {
         playerSettingsDataStore.setPauseOverlayEnabled(enabled)
     }

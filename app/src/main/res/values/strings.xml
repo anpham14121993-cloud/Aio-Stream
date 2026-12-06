@@ -4746,4 +4746,6 @@
     <string name="audio_ac3_transcode_keep_dsp_sub">Xử lý Tăng âm, Chế độ ban đêm, Tăng kênh thoại (Center) và chống vỡ tiếng ngay trong bộ giải mã FFmpeg trước khi nén AC-3 5.1 (giống Kodi).</string>
     <string name="audio_passthrough_steady_clock">Ổn định đồng hồ Passthrough (Optical / MediaTek)</string>
     <string name="audio_passthrough_steady_clock_sub">Khóa đồng hồ mượt ngay từ đầu để sửa lỗi đứng hình khi phát AC-3/DTS qua cổng quang trên máy chiếu/TV MediaTek (như Formovie T1). Khi tắt vẫn tự động kích hoạt nếu phát hiện giật.</string>
+    <string name="playback_hdr_tonemap_fast_1080p">Tối ưu mượt 1080p cho Tone Mapping 4K</string>
+    <string name="playback_hdr_tonemap_fast_1080p_sub">Xử lý shader Tone Mapping ở 1080p (giảm 4 lần tải GPU Mali-G52 trên máy chiếu/TV Box, sau đó bộ scale phần cứng nâng lại 4K) để hết giật khung hình.</string>
 </resources>

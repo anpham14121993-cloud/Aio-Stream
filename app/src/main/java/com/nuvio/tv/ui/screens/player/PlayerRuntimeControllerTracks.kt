@@ -477,6 +477,8 @@ internal fun PlayerRuntimeController.maybeAdjustLibassPipelineForTracks(tracks: 
     if (detectedHdr10PqFormat != null) {
         hasDetectedHdr10PqForCurrentStream = true
         hdr10StaticInfoForCurrentStream = detectedHdr10PqFormat.colorInfo?.hdrStaticInfo
+        hdr10VideoWidthForCurrentStream = detectedHdr10PqFormat.width.coerceAtLeast(0)
+        hdr10VideoHeightForCurrentStream = detectedHdr10PqFormat.height.coerceAtLeast(0)
         activeHdrToneMapEffect?.updateMetadata(hdr10StaticInfoForCurrentStream)
     }
 

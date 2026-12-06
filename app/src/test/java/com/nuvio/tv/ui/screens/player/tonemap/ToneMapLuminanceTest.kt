@@ -68,4 +68,13 @@ class ToneMapLuminanceTest {
         assertEquals(ToneMapLuminance.DEFAULT_REINHARD_PARAM, fallback, 0.001f)
         assertTrue(ToneMapLuminance.reinhardParam(HdrStaticMetadata(), 99f) <= 10f)
     }
+
+    @Test
+    fun `fast1080pTargetHeight downscales 4K preserving aspect ratio and skips 1080p or smaller`() {
+        assertEquals(1080, ToneMapLuminance.fast1080pTargetHeight(3840, 2160))
+        assertEquals(800, ToneMapLuminance.fast1080pTargetHeight(3840, 1600))
+        assertNull(ToneMapLuminance.fast1080pTargetHeight(1920, 1080))
+        assertNull(ToneMapLuminance.fast1080pTargetHeight(1280, 720))
+        assertNull(ToneMapLuminance.fast1080pTargetHeight(0, 0))
+    }
 }

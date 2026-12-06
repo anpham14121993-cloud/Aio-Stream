@@ -95,4 +95,17 @@ internal object ToneMapLuminance {
         }
         return (param * userParam.coerceIn(0.5f, 2.0f)).coerceIn(0.05f, 10.0f)
     }
+
+    /**
+     * Computes an even 1080p-bounded target height for GPU VideoEffects on 4K HDR streams
+     * (4x less GPU memory bandwidth on Mali-G52 / TV Box GPUs, hardware-upscaled back to 4K by HWC).
+     * Returns null when the input is already <= 1920x1080.
+     */
+    fun fast1080pTargetHeight(width: Int, height: Int): Int? {
+        if (width <= 0 || height <= 0) return null
+        if (width <= 1920 && height <= 1080) return null
+        val byWidth = (height.toLong() * 1920L / width.toLong()).toInt()
+        val target = minOf(1080, byWidth).coerceAtLeast(360)
+        return target and 1.inv()
+    }
 }

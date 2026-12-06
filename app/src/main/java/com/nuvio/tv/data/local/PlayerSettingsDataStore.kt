@@ -374,7 +374,8 @@ data class PlayerSettings(
     val hdrToneMapScope: HdrToneMapScope = HdrToneMapScope.SDR_DISPLAY_ONLY,
     val hdrToneMapParam: Float = 1.0f,
     val hdrToneMapTargetPeakNits: Int = 150,
-    val hdrToneMapDynamicPeak: Boolean = true,
+    val hdrToneMapDynamicPeak: Boolean = false,
+    val hdrToneMapFast1080p: Boolean = true,
     val osdClockEnabled: Boolean = true,
     val skipIntroEnabled: Boolean = true,
     val chaptersEnabled: Boolean = true,
@@ -944,6 +945,7 @@ class PlayerSettingsDataStore @Inject constructor(
     private val hdrToneMapParamKey = floatPreferencesKey("hdr_tone_map_param")
     private val hdrToneMapTargetPeakNitsKey = intPreferencesKey("hdr_tone_map_target_peak_nits")
     private val hdrToneMapDynamicPeakKey = booleanPreferencesKey("hdr_tone_map_dynamic_peak")
+    private val hdrToneMapFast1080pKey = booleanPreferencesKey("hdr_tone_map_fast_1080p")
     private val pauseOverlayEnabledKey = booleanPreferencesKey("pause_overlay_enabled")
     private val osdClockEnabledKey = booleanPreferencesKey("osd_clock_enabled")
     private val skipIntroEnabledKey = booleanPreferencesKey("skip_intro_enabled")
@@ -1492,7 +1494,8 @@ class PlayerSettingsDataStore @Inject constructor(
                 } ?: HdrToneMapScope.SDR_DISPLAY_ONLY,
                 hdrToneMapParam = (prefs.typed(hdrToneMapParamKey) ?: 1.0f).coerceIn(0.5f, 2.0f),
                 hdrToneMapTargetPeakNits = (prefs.typed(hdrToneMapTargetPeakNitsKey) ?: 150).coerceIn(0, 1000),
-                hdrToneMapDynamicPeak = prefs.typed(hdrToneMapDynamicPeakKey) ?: true,
+                hdrToneMapDynamicPeak = prefs.typed(hdrToneMapDynamicPeakKey) ?: false,
+                hdrToneMapFast1080p = prefs.typed(hdrToneMapFast1080pKey) ?: true,
                 osdClockEnabled = prefs.typed(osdClockEnabledKey) ?: true,
                 skipIntroEnabled = prefs.typed(skipIntroEnabledKey) ?: true,
                 chaptersEnabled = prefs.typed(chaptersEnabledKey) ?: true,
@@ -2133,6 +2136,12 @@ class PlayerSettingsDataStore @Inject constructor(
     suspend fun setHdrToneMapDynamicPeak(enabled: Boolean) {
         store().edit { prefs ->
             prefs[hdrToneMapDynamicPeakKey] = enabled
+        }
+    }
+
+    suspend fun setHdrToneMapFast1080p(enabled: Boolean) {
+        store().edit { prefs ->
+            prefs[hdrToneMapFast1080pKey] = enabled
         }
     }
 

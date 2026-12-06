@@ -110,6 +110,15 @@ internal fun PlaybackVideoSection(
             enabled = enabled,
             onClick = { onOpenDialog(PlaybackDialog.HDR_TONE_MAP_TARGET_PEAK) }
         )
+        if (settings.usesExoPlayerEngine) {
+            SettingsToggleRow(
+                title = stringResource(R.string.playback_hdr_tonemap_fast_1080p),
+                subtitle = stringResource(R.string.playback_hdr_tonemap_fast_1080p_sub),
+                checked = settings.hdrToneMapFast1080p,
+                onToggle = { onUpdate { setHdrToneMapFast1080p(!settings.hdrToneMapFast1080p) } },
+                enabled = enabled
+            )
+        }
         if (settings.usesMpvEngine) {
             SettingsToggleRow(
                 title = stringResource(R.string.playback_hdr_tonemap_dynamic_peak),

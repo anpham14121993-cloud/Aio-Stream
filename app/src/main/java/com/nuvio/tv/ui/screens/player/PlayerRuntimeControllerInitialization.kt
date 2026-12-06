@@ -1866,6 +1866,18 @@ internal fun PlayerRuntimeController.initializePlayer(
                     !nativeFelActive &&
                     !isTunnelingActiveForCurrentPlayback
             if (shouldApplyHdrToneMap) {
+                if (playerSettings.hdrToneMapFast1080p) {
+                    val targetHeight = com.nuvio.tv.ui.screens.player.tonemap.ToneMapLuminance
+                        .fast1080pTargetHeight(
+                            hdr10VideoWidthForCurrentStream,
+                            hdr10VideoHeightForCurrentStream
+                        )
+                    if (targetHeight != null) {
+                        videoEffects.add(
+                            androidx.media3.effect.Presentation.createForHeight(targetHeight)
+                        )
+                    }
+                }
                 val toneMapEffect = com.nuvio.tv.ui.screens.player.tonemap.KodiHdrToneMapEffect(
                     initialMethod = playerSettings.hdrToneMapMethod,
                     initialParam = playerSettings.hdrToneMapParam,
@@ -3504,6 +3516,8 @@ internal suspend fun PlayerRuntimeController.prepareStreamStartSubtitles(
         hasDetectedDolbyVisionForCurrentStream = false
         hasDetectedHdr10PqForCurrentStream = false
         hdr10StaticInfoForCurrentStream = null
+        hdr10VideoWidthForCurrentStream = 0
+        hdr10VideoHeightForCurrentStream = 0
         activeHdrToneMapEffect = null
     }
     resetAddonSubtitleStateForNewStream()
