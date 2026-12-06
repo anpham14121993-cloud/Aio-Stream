@@ -491,7 +491,7 @@ internal fun PlayerRuntimeController.maybeAdjustLibassPipelineForTracks(tracks: 
             toneMapSettings.dv7HandlingMode != com.nuvio.tv.data.local.Dv7HandlingMode.STRIP_DV &&
             toneMapSettings.dv7HandlingMode != com.nuvio.tv.data.local.Dv7HandlingMode.HDR10_BASE_LAYER &&
             !isNativeFelActiveForCurrentPlayback &&
-            displayPolicyForToneMap.displayDolbyVision
+            displayPolicyForToneMap.displayDv
     val toneMapScopeAllows =
         toneMapSettings.hdrToneMapScope == com.nuvio.tv.data.local.HdrToneMapScope.ALL_DISPLAYS_PROJECTOR ||
             !displaySupportsHdr10

@@ -1624,13 +1624,13 @@ internal fun PlayerRuntimeController.initializePlayer(
             val hdr10ToDv81Active = playerSettings.hdr10ToDv81Enabled &&
                 !stripDvRpuEnabled &&
                 !nativeFelActive &&
-                displayCapabilitiesForHdr.displayDolbyVision
+                displayCapabilitiesForHdr.displayDv
             if (hdr10ToDv81Active) {
                 Log.i(
                     PlayerRuntimeController.TAG,
                     "HDR10_TO_DV81: active (Zero-GPU Profile 8.1 RPU injection, targetPeak=${playerSettings.hdr10ToDv81PeakNits}nits)"
                 )
-            } else if (playerSettings.hdr10ToDv81Enabled && !displayCapabilitiesForHdr.displayDolbyVision) {
+            } else if (playerSettings.hdr10ToDv81Enabled && !displayCapabilitiesForHdr.displayDv) {
                 Log.i(
                     PlayerRuntimeController.TAG,
                     "HDR10_TO_DV81: skipped (display does not report Dolby Vision support)"
