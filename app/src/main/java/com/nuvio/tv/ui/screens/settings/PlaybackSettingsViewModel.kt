@@ -197,6 +197,10 @@ class PlaybackSettingsViewModel @Inject constructor(
         playerSettingsDataStore.setAc3TranscodeKeepDsp(enabled)
     }
 
+    suspend fun setPassthroughSteadyClock(enabled: Boolean) {
+        playerSettingsDataStore.setPassthroughSteadyClock(enabled)
+    }
+
     fun resetIecPassthroughProbe() {
         _iecProbeFeedback.tryEmit(IecProbeFeedback.STARTED)
         PlatformIecAudioTrackFactory.resetIec61937Probe { usable ->

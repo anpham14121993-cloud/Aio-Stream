@@ -339,6 +339,7 @@ data class PlayerSettings(
     val mpvAc3TranscodeEnabled: Boolean = false,
     val ac3TranscodeStereoUpmix: Boolean = false,
     val ac3TranscodeKeepDsp: Boolean = true,
+    val passthroughSteadyClock: Boolean = false,
     val surroundFormatMode: SurroundFormatMode = SurroundFormatMode.AUTO,
     val surroundChannelTarget: SurroundChannelTarget = SurroundChannelTarget.AUTO,
     val surroundTvArcSoundbar: Boolean = false,
@@ -908,6 +909,7 @@ class PlayerSettingsDataStore @Inject constructor(
     private val mpvAc3TranscodeEnabledKey = booleanPreferencesKey("mpv_ac3_transcode_enabled")
     private val ac3TranscodeStereoUpmixKey = booleanPreferencesKey("ac3_transcode_stereo_upmix")
     private val ac3TranscodeKeepDspKey = booleanPreferencesKey("ac3_transcode_keep_dsp")
+    private val passthroughSteadyClockKey = booleanPreferencesKey("passthrough_steady_clock")
     private val surroundFormatModeKey = stringPreferencesKey("surround_format_mode")
     private val surroundChannelTargetKey = stringPreferencesKey("surround_channel_target")
     private val surroundTvArcSoundbarKey = booleanPreferencesKey("surround_tv_arc_soundbar")
@@ -1427,6 +1429,7 @@ class PlayerSettingsDataStore @Inject constructor(
                 mpvAc3TranscodeEnabled = prefs.typed(mpvAc3TranscodeEnabledKey) ?: false,
                 ac3TranscodeStereoUpmix = prefs.typed(ac3TranscodeStereoUpmixKey) ?: false,
                 ac3TranscodeKeepDsp = prefs.typed(ac3TranscodeKeepDspKey) ?: true,
+                passthroughSteadyClock = prefs.typed(passthroughSteadyClockKey) ?: false,
                 surroundFormatMode = storedSurroundFormatMode(
                     storedMode = prefs.typed(surroundFormatModeKey),
                     allowSwitches = listOf(
@@ -1886,6 +1889,12 @@ class PlayerSettingsDataStore @Inject constructor(
     suspend fun setAc3TranscodeKeepDsp(enabled: Boolean) {
         store().edit { prefs ->
             prefs[ac3TranscodeKeepDspKey] = enabled
+        }
+    }
+
+    suspend fun setPassthroughSteadyClock(enabled: Boolean) {
+        store().edit { prefs ->
+            prefs[passthroughSteadyClockKey] = enabled
         }
     }
 

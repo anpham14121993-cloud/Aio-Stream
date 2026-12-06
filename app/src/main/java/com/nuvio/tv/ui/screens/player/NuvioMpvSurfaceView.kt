@@ -430,8 +430,13 @@ class NuvioMpvSurfaceView @JvmOverloads constructor(
         if (codecs == appliedSpdifCodecs) return
         runCatching {
             mpv.setPropertyString("audio-spdif", codecs)
+            // Smooths A/V clock when Android SPDIF AudioTrack HAL reports coarse/stalling head positions
+            // (e.g. MediaTek MT9669 / Formovie T1 over Optical).
+            runCatching {
+                mpv.setPropertyString("autosync", if (codecs.isNotEmpty()) "30" else "0")
+            }
             appliedSpdifCodecs = codecs
-            Log.i(TAG, "audio-spdif=[${codecs}]")
+            Log.i(TAG, "audio-spdif=[${codecs}] autosync=${if (codecs.isNotEmpty()) 30 else 0}")
         }.onFailure {
             Log.w(TAG, "Failed to set mpv passthrough codecs ($codecs): ${it.message}")
         }

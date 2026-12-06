@@ -288,6 +288,7 @@ jobs:
             --tests 'com.nuvio.tv.ui.screens.player.MpvSoundFiltersTest' \
             --tests 'com.nuvio.tv.ui.screens.player.MpvPassthroughTest' \
             --tests 'com.nuvio.tv.ui.screens.player.DialogueBoostTest' \
+            --tests 'com.nuvio.tv.ui.screens.player.PassthroughSteadyClockTest' \
             --tests 'com.nuvio.tv.core.player.FfmpegForkRoutingTest' \
             --tests 'com.nuvio.tv.core.player.Ac3TranscodeSampleRateTest' \
             --tests 'com.nuvio.tv.core.player.Ac3EncoderFlushTest' \

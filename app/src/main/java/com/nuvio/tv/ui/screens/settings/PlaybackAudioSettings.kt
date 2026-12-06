@@ -180,6 +180,13 @@ internal fun PlaybackAudioSection(
             onToggle = { onUpdate { setAc3TranscodeKeepDsp(!settings.ac3TranscodeKeepDsp) } },
             enabled = enabled && settings.decoderPriority != 0
         )
+        SettingsToggleRow(
+            title = stringResource(R.string.audio_passthrough_steady_clock),
+            subtitle = stringResource(R.string.audio_passthrough_steady_clock_sub),
+            checked = settings.passthroughSteadyClock,
+            onToggle = { onUpdate { setPassthroughSteadyClock(!settings.passthroughSteadyClock) } },
+            enabled = enabled
+        )
     }
 }
 

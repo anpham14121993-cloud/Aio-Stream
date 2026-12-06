@@ -419,7 +419,7 @@ internal class IecPassthroughAudioSink(
             playHeld = track.isPlayHeld(),
             timestamp = sample,
             playing = playing,
-            guardJumps = mode == Mode.TRUEHD
+            guardJumps = mode != Mode.FORWARD
         )
     }
 

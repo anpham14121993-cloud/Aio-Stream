@@ -76,6 +76,12 @@ internal class PlaybackSpeedAwareAudioSink(
     private var listener: AudioSink.Listener? = null
 
     private val passthroughPacer = PassthroughWaterLevelPacer(onDiagnosticEvent)
+    private val steadyClock = PassthroughSteadyClock(
+        onEngaged = { detail ->
+            Log.i(TAG, "PASSTHROUGH_STEADY_CLOCK engaged ($detail) mime=${currentInputFormat?.sampleMimeType}")
+            onDiagnosticEvent?.invoke("passthrough_steady_clock_engaged $detail")
+        }
+    )
     private val iecSink: IecPassthroughAudioSink? = sink as? IecPassthroughAudioSink
     private val monitor = PlaybackAudioSinkMonitor(platformSink, iecSink, reducedStartThresholdFrames)
 
@@ -143,6 +149,12 @@ internal class PlaybackSpeedAwareAudioSink(
     fun setStereoUpmixToAc3(enabled: Boolean) {
         stereoUpmixToAc3 = enabled
     }
+
+    fun setPassthroughSteadyClockForced(enabled: Boolean) {
+        steadyClock.forceEnabled = enabled
+    }
+
+    fun isPassthroughSteadyClockEngaged(): Boolean = steadyClock.engaged
 
     /** Surround AAC goes to the FFmpeg renderer, which sends it on as Dolby Digital 5.1. */
     fun isSurroundAacTranscodedToAc3(format: Format): Boolean =
@@ -225,6 +237,7 @@ internal class PlaybackSpeedAwareAudioSink(
     override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
         currentInputFormat = inputFormat
         passthroughPacer.onFormat(inputFormat, nowMs())
+        steadyClock.onTrackChanged()
         markPcmFallbackIfNeeded(inputFormat, playbackSpeed)
         currentTunnelAudioClass = tunnelAudioClass(inputFormat)
         isCurrentlyPassthrough =
@@ -238,16 +251,19 @@ internal class PlaybackSpeedAwareAudioSink(
 
     override fun play() {
         passthroughPacer.onPlay(nowMs())
+        steadyClock.onPlay()
         super.play()
     }
 
     override fun pause() {
         passthroughPacer.onPause(nowMs())
+        steadyClock.onPause()
         super.pause()
     }
 
     override fun flush() {
         passthroughPacer.onTimelineReset(nowMs())
+        steadyClock.onTimelineReset()
         monitor.onTrackReset()
         super.flush()
         armForwardAnchor(armedBy = "flush")
@@ -255,6 +271,7 @@ internal class PlaybackSpeedAwareAudioSink(
 
     override fun reset() {
         passthroughPacer.onReset()
+        steadyClock.onReset()
         super.reset()
     }
 
@@ -266,6 +283,7 @@ internal class PlaybackSpeedAwareAudioSink(
 
     override fun handleDiscontinuity() {
         passthroughPacer.onTimelineReset(nowMs())
+        steadyClock.onTimelineReset()
         super.handleDiscontinuity()
     }
 
@@ -313,6 +331,7 @@ internal class PlaybackSpeedAwareAudioSink(
                 presentationTimeUs
             }
             passthroughPacer.onBufferAccepted(acceptedPtsUs)
+            steadyClock.onBufferAccepted(acceptedPtsUs)
         }
         if (handled && encodedBytes > 0) {
             PlayerAudioBitrateMeter.record(encodedBytes, presentationTimeUs)
@@ -326,7 +345,8 @@ internal class PlaybackSpeedAwareAudioSink(
         if (!passthroughPacer.appliesTo(currentInputFormat)) {
             return sinkPositionUs
         }
-        return passthroughPacer.clampPositionUs(sinkPositionUs, nowMs(), playbackSpeed)
+        val clampedUs = passthroughPacer.clampPositionUs(sinkPositionUs, nowMs(), playbackSpeed)
+        return steadyClock.smoothPositionUs(clampedUs, playbackSpeed)
     }
 
     override fun setPlaybackParameters(playbackParameters: PlaybackParameters) {

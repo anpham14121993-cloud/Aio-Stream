@@ -1557,7 +1557,10 @@ internal fun PlayerRuntimeController.initializePlayer(
                 vendorUnstablePts = am9SystemProperty("debug.nuvio.aml_unstable_pts") == "1",
                 forceSoftwareAv1 = am9SystemProperty("debug.nuvio.sw_av1") == "1",
                 mapDv7ToHevc = mapDv7ToHevcEnabled,
-                onPlaybackSpeedAwareAudioSinkCreated = { playbackSpeedAwareAudioSink = it },
+                onPlaybackSpeedAwareAudioSinkCreated = {
+                    playbackSpeedAwareAudioSink = it
+                    it.setPassthroughSteadyClockForced(playerSettings.passthroughSteadyClock)
+                },
                 onAudioDiagnosticEvent = { line -> queuePlaybackRawEventLine(line) },
                 onFfmpegAudioRendererChanged = { renderer ->
                     ffmpegAudioRenderer = renderer
@@ -4538,7 +4541,7 @@ private fun passthroughBufferCapBytes(encoding: Int): Int {
         C.ENCODING_DTS_HD, C.ENCODING_DTS_UHD_P2 -> 4 * 30_720
         C.ENCODING_DTS -> 16 * 2_012
         C.ENCODING_E_AC3, C.ENCODING_E_AC3_JOC -> 2 * 10_752
-        C.ENCODING_AC3 -> 1_536 * 8
+        C.ENCODING_AC3 -> 2_560 * 16
         C.ENCODING_AC4 -> 16_384
         else -> 16_384
     }

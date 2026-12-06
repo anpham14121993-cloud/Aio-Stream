@@ -251,6 +251,7 @@ internal fun PlayerRuntimeController.syncFfmpegAc3DspAndUpmix() {
     val isBluetooth = currentAudioOutputRoute?.isBluetooth == true
     val stereoUpmix = !isBluetooth && settings.ac3TranscodeStereoUpmix && settings.decoderPriority != 0
     playbackSpeedAwareAudioSink?.setStereoUpmixToAc3(stereoUpmix)
+    playbackSpeedAwareAudioSink?.setPassthroughSteadyClockForced(settings.passthroughSteadyClock)
     ffmpegAudioRenderer?.setStereoUpmixToAc3(stereoUpmix)
     val state = _uiState.value
     val nightLevelInt = when (state.nightMode) {

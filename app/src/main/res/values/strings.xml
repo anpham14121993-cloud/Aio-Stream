@@ -4744,4 +4744,6 @@
     <string name="audio_ac3_transcode_stereo_upmix_sub">Trộn nguồn Stereo 2.0 thành Dolby Digital 5.1 (640 kbps) khi dùng Optical hoặc chuyển mã AC-3, giúp dàn loa 5.1 nhận đủ tín hiệu vòm.</string>
     <string name="audio_ac3_transcode_keep_dsp">Giữ Tăng âm / Ban đêm / Hội thoại khi chuyển mã AC-3</string>
     <string name="audio_ac3_transcode_keep_dsp_sub">Xử lý Tăng âm, Chế độ ban đêm, Tăng kênh thoại (Center) và chống vỡ tiếng ngay trong bộ giải mã FFmpeg trước khi nén AC-3 5.1 (giống Kodi).</string>
+    <string name="audio_passthrough_steady_clock">Ổn định đồng hồ Passthrough (Optical / MediaTek)</string>
+    <string name="audio_passthrough_steady_clock_sub">Khóa đồng hồ mượt ngay từ đầu để sửa lỗi đứng hình khi phát AC-3/DTS qua cổng quang trên máy chiếu/TV MediaTek (như Formovie T1). Khi tắt vẫn tự động kích hoạt nếu phát hiện giật.</string>
 </resources>
