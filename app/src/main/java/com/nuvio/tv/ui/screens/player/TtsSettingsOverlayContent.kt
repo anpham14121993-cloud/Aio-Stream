@@ -545,6 +545,20 @@ internal fun TtsSettingsPanel(
                 )
             }
 
+            item(key = "tts_expressive_voice") {
+                PlayerPanelRow(
+                    title = "Giọng biểu cảm & ấm tiếng",
+                    subtitle = if (ttsSettings.expressiveVoiceEnabled) {
+                        "Google: EQ ấm tiếng & nhấn nhá (! ? ...) • Edge Neural: ngữ điệu SSML"
+                    } else {
+                        "Giữ giọng đọc nguyên bản, không thêm EQ ấm tiếng hay ngữ điệu"
+                    },
+                    titleEnd = if (ttsSettings.expressiveVoiceEnabled) "Bật" else "Tắt",
+                    selected = ttsSettings.expressiveVoiceEnabled,
+                    onClick = { onEvent(PlayerEvent.OnSetTtsExpressiveVoiceEnabled(!ttsSettings.expressiveVoiceEnabled)) }
+                )
+            }
+
             item(key = "tts_hide_subtitles") {
                 PlayerPanelRow(
                     title = "Ẩn phụ đề khi thuyết minh",

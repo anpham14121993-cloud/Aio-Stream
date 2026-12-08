@@ -9,6 +9,9 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * TTS PCM post-processing (`Ll26.e` silence trim + `Lqo4.t` normalization, soft-clipping & WAV export).
@@ -163,5 +166,143 @@ object TtsAudioPostProcessor {
             put("data".toByteArray(Charsets.US_ASCII))
             putInt(dataByteCount)
         }.array()
+    }
+
+    /**
+     * Warm cinema voice EQ + gentle leveling for thin/nasal online TTS voices (e.g. Google Translate).
+     * Runs in-place on a mono float PCM buffer:
+     * 1. 85 Hz 2nd-order Butterworth high-pass (cleans rumble/DC offset)
+     * 2. +2.5 dB low-shelf @ 210 Hz (adds chest warmth and body)
+     * 3. -2.8 dB peaking EQ @ 3600 Hz, Q=1.35 (reduces robotic/nasal harshness)
+     * 4. -1.5 dB high-shelf @ 7500 Hz (softens digital sibilance/MP3 artifacts)
+     * 5. Optional cue-level prosody gain + smooth hyperbolic soft-clipper so output stays in [-1, 1].
+     */
+    fun applyWarmVoiceEnhancement(
+        samples: FloatArray,
+        sampleRate: Int,
+        gainMultiplier: Float = 1.0f
+    ) {
+        if (samples.isEmpty() || sampleRate < 8_000) return
+        val sr = sampleRate.toDouble()
+        val nyquist = sr * 0.45
+
+        val hpf = Biquad.highPass(sr, min(85.0, nyquist), 0.7071)
+        val warmShelf = Biquad.lowShelf(sr, min(210.0, nyquist), 2.5, 0.75)
+        val deHarsh = if (3600.0 < nyquist) {
+            Biquad.peakingEq(sr, 3600.0, -2.8, 1.35)
+        } else {
+            null
+        }
+        val airSoften = if (7500.0 < nyquist) {
+            Biquad.highShelf(sr, 7500.0, -1.5, 0.75)
+        } else {
+            null
+        }
+
+        val effectiveGain = gainMultiplier.coerceIn(0.75f, 1.35f) * 0.96f
+        for (i in samples.indices) {
+            var y = samples[i].toDouble()
+            if (!y.isFinite()) {
+                samples[i] = 0f
+                continue
+            }
+            y = hpf.process(y)
+            y = warmShelf.process(y)
+            if (deHarsh != null) y = deHarsh.process(y)
+            if (airSoften != null) y = airSoften.process(y)
+
+            val scaled = (y * effectiveGain).toFloat()
+            // Gentle soft-knee limiter only above 0.78 to preserve natural dynamics while preventing clipping.
+            val absScaled = abs(scaled)
+            samples[i] = if (absScaled > 0.78f) {
+                val sign = if (scaled >= 0f) 1f else -1f
+                sign * (0.78f + 0.20f * fastTanh((absScaled - 0.78f) * 3.2f))
+            } else {
+                scaled
+            }
+        }
+    }
+
+    private class Biquad(
+        private val b0: Double,
+        private val b1: Double,
+        private val b2: Double,
+        private val a1: Double,
+        private val a2: Double
+    ) {
+        private var z1 = 0.0
+        private var z2 = 0.0
+
+        fun process(x: Double): Double {
+            val y = b0 * x + z1
+            z1 = b1 * x - a1 * y + z2
+            z2 = b2 * x - a2 * y
+            return y
+        }
+
+        companion object {
+            fun highPass(sampleRate: Double, freqHz: Double, q: Double): Biquad {
+                val w0 = 2.0 * PI * freqHz / sampleRate
+                val cosW0 = cos(w0)
+                val alpha = sin(w0) / (2.0 * q)
+                val a0 = 1.0 + alpha
+                return Biquad(
+                    b0 = ((1.0 + cosW0) * 0.5) / a0,
+                    b1 = -(1.0 + cosW0) / a0,
+                    b2 = ((1.0 + cosW0) * 0.5) / a0,
+                    a1 = (-2.0 * cosW0) / a0,
+                    a2 = (1.0 - alpha) / a0
+                )
+            }
+
+            fun lowShelf(sampleRate: Double, freqHz: Double, gainDb: Double, slope: Double): Biquad {
+                val a = 10.0.pow(gainDb / 40.0)
+                val w0 = 2.0 * PI * freqHz / sampleRate
+                val cosW0 = cos(w0)
+                val sinW0 = sin(w0)
+                val alpha = sinW0 / 2.0 * sqrt((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0)
+                val twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
+                val a0 = (a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha
+                return Biquad(
+                    b0 = (a * ((a + 1.0) - (a - 1.0) * cosW0 + twoSqrtAAlpha)) / a0,
+                    b1 = (2.0 * a * ((a - 1.0) - (a + 1.0) * cosW0)) / a0,
+                    b2 = (a * ((a + 1.0) - (a - 1.0) * cosW0 - twoSqrtAAlpha)) / a0,
+                    a1 = (-2.0 * ((a - 1.0) + (a + 1.0) * cosW0)) / a0,
+                    a2 = ((a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha) / a0
+                )
+            }
+
+            fun highShelf(sampleRate: Double, freqHz: Double, gainDb: Double, slope: Double): Biquad {
+                val a = 10.0.pow(gainDb / 40.0)
+                val w0 = 2.0 * PI * freqHz / sampleRate
+                val cosW0 = cos(w0)
+                val sinW0 = sin(w0)
+                val alpha = sinW0 / 2.0 * sqrt((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0)
+                val twoSqrtAAlpha = 2.0 * sqrt(a) * alpha
+                val a0 = (a + 1.0) - (a - 1.0) * cosW0 + twoSqrtAAlpha
+                return Biquad(
+                    b0 = (a * ((a + 1.0) + (a - 1.0) * cosW0 + twoSqrtAAlpha)) / a0,
+                    b1 = (-2.0 * a * ((a - 1.0) + (a + 1.0) * cosW0)) / a0,
+                    b2 = (a * ((a + 1.0) + (a - 1.0) * cosW0 - twoSqrtAAlpha)) / a0,
+                    a1 = (2.0 * ((a - 1.0) - (a + 1.0) * cosW0)) / a0,
+                    a2 = ((a + 1.0) - (a - 1.0) * cosW0 - twoSqrtAAlpha) / a0
+                )
+            }
+
+            fun peakingEq(sampleRate: Double, freqHz: Double, gainDb: Double, q: Double): Biquad {
+                val a = 10.0.pow(gainDb / 40.0)
+                val w0 = 2.0 * PI * freqHz / sampleRate
+                val cosW0 = cos(w0)
+                val alpha = sin(w0) / (2.0 * q)
+                val a0 = 1.0 + alpha / a
+                return Biquad(
+                    b0 = (1.0 + alpha * a) / a0,
+                    b1 = (-2.0 * cosW0) / a0,
+                    b2 = (1.0 - alpha * a) / a0,
+                    a1 = (-2.0 * cosW0) / a0,
+                    a2 = (1.0 - alpha / a) / a0
+                )
+            }
+        }
     }
 }

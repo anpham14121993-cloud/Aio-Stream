@@ -225,6 +225,17 @@ internal fun PlaybackTtsSection() {
     SettingsSectionLabel(text = "Hiển thị & Âm thanh TV")
 
     SettingsToggleRow(
+        title = "Giọng biểu cảm & ấm tiếng (Google / Edge)",
+        subtitle = if (ttsSettings.expressiveVoiceEnabled) {
+            "Google: lọc ấm tiếng rạp & nhấn nhá dấu câu (! ? ...) • Edge Neural: truyền ngữ điệu SSML"
+        } else {
+            "Đọc nguyên bản không thêm EQ ấm tiếng và không đổi ngữ điệu theo câu"
+        },
+        checked = ttsSettings.expressiveVoiceEnabled,
+        onToggle = { prefs.setExpressiveVoiceEnabled(!ttsSettings.expressiveVoiceEnabled) }
+    )
+
+    SettingsToggleRow(
         title = "Ẩn phụ đề hiển thị khi thuyết minh",
         subtitle = "Mặc định bật: ẩn chữ phụ đề khi đang thuyết minh, vẫn hiện bình thường khi không đọc",
         checked = ttsSettings.hideSubtitlesOnTts,

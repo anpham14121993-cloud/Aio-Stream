@@ -511,6 +511,7 @@ sealed class PlayerEvent {
     data class OnSetTtsMovieVolumePercent(val percent: Int) : PlayerEvent()
     data class OnSetHideSubtitlesOnTts(val hide: Boolean) : PlayerEvent()
     data class OnSetPreserveTvPassthrough(val preserve: Boolean) : PlayerEvent()
+    data class OnSetTtsExpressiveVoiceEnabled(val enabled: Boolean) : PlayerEvent()
 }
 
 data class ParentalWarning(

@@ -22,7 +22,10 @@ data class TtsPlaybackItem(
     val audioFile: File,
     val baseSpeed: Float = 1.0f,
     val cueStartMs: Long = -1L,
-    val cueEndMs: Long = -1L
+    val cueEndMs: Long = -1L,
+    val pitchShiftRatio: Float = 1.0f,
+    val gainMultiplier: Float = 1.0f,
+    val applyWarmVoiceEq: Boolean = false
 )
 
 /**
@@ -215,6 +218,9 @@ class TtsAudioPlayerQueue(
                 val accepted = persistentWavStream.submitAudioFile(
                     file = next.audioFile,
                     speedRatio = effectiveSpeed,
+                    pitchShiftRatio = next.pitchShiftRatio,
+                    gainMultiplier = next.gainMultiplier,
+                    applyWarmVoiceEq = next.applyWarmVoiceEq,
                     onCompleted = {
                         postOnPlayerThread {
                             if (activeWavToken === wavToken) {
@@ -277,18 +283,19 @@ class TtsAudioPlayerQueue(
                 // Only apply PlaybackParams AFTER start() and only when speed actually differs from 1.0x:
                 // some Android TV OEM MediaPlayers return pitch=0f/speed=0f when queried in Prepared
                 // state or mute short clips if PlaybackParams is set before start().
-                if (abs(effectiveSpeed - 1.0f) > 0.02f) {
+                val targetPitch = next.pitchShiftRatio.coerceIn(0.92f, 1.08f)
+                if (abs(effectiveSpeed - 1.0f) > 0.02f || abs(targetPitch - 1.0f) > 0.008f) {
                     val applied = runCatching {
                         mp.playbackParams = PlaybackParams()
                             .setSpeed(effectiveSpeed)
-                            .setPitch(1.0f)
+                            .setPitch(targetPitch)
                         true
                     }.getOrDefault(false)
                     if (!applied && effectiveSpeed > 2.0f) {
                         runCatching {
                             mp.playbackParams = PlaybackParams()
                                 .setSpeed(2.0f)
-                                .setPitch(1.0f)
+                                .setPitch(targetPitch)
                         }
                     }
                 }

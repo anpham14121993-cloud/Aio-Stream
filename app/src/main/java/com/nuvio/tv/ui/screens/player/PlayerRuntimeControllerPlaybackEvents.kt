@@ -2950,6 +2950,9 @@ fun PlayerRuntimeController.onEvent(
         is PlayerEvent.OnSetPreserveTvPassthrough -> {
             ttsPreferences.setPreserveTvPassthrough(event.preserve)
         }
+        is PlayerEvent.OnSetTtsExpressiveVoiceEnabled -> {
+            ttsPreferences.setExpressiveVoiceEnabled(event.enabled)
+        }
     }
 }
 

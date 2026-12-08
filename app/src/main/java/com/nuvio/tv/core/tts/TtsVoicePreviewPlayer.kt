@@ -138,6 +138,7 @@ object TtsVoicePreviewPlayer {
                 file = file,
                 voiceId = voiceId,
                 speechSpeed = if (resolved.alreadySpeedScaled) 1.0f else speechSpeed,
+                applyWarmVoiceEq = resolved.applyWarmVoiceEq,
                 generation = generation
             )
         }
@@ -156,7 +157,8 @@ object TtsVoicePreviewPlayer {
     private data class PreviewResolveResult(
         val file: File?,
         val errorMessage: String? = null,
-        val alreadySpeedScaled: Boolean = false
+        val alreadySpeedScaled: Boolean = false,
+        val applyWarmVoiceEq: Boolean = false
     )
 
     private suspend fun resolvePreviewAudioFile(
@@ -171,7 +173,28 @@ object TtsVoicePreviewPlayer {
         when (option.backend) {
             TtsBackendType.GOOGLE_TRANSLATE -> {
                 val google = GoogleTranslateTtsEngine(appContext)
-                return PreviewResolveResult(google.synthesizeToMp3(previewText, "preview_${option.id}"))
+                val warmEq = TtsPreferencesStore(appContext).current.expressiveVoiceEnabled
+                return PreviewResolveResult(
+                    file = google.synthesizeToMp3(previewText, "preview_${option.id}"),
+                    applyWarmVoiceEq = warmEq
+                )
+            }
+            TtsBackendType.EDGE_TTS -> {
+                val edge = EdgeTtsEngine(appContext)
+                val fullName = TtsVoiceCatalog.edgeVoiceFullName(option.id)
+                val mp3 = edge.synthesizeToMp3(
+                    text = previewText,
+                    voiceFullName = fullName,
+                    targetCacheKey = "preview_${option.id}"
+                )
+                return if (mp3 != null) {
+                    PreviewResolveResult(file = mp3)
+                } else {
+                    PreviewResolveResult(
+                        file = null,
+                        errorMessage = "Edge TTS tạm thời bận — khi xem phim sẽ tự chuyển sang Google Dịch"
+                    )
+                }
             }
             TtsBackendType.PIPER_ONNX -> {
                 if (TtsVoiceCatalog.isVoiceReady(appContext, option.id)) {
@@ -273,14 +296,20 @@ object TtsVoicePreviewPlayer {
         }
     }
 
-    private fun playAudioFile(file: File, voiceId: String, speechSpeed: Float, generation: Long) {
+    private fun playAudioFile(
+        file: File,
+        voiceId: String,
+        speechSpeed: Float,
+        applyWarmVoiceEq: Boolean,
+        generation: Long
+    ) {
         playerHandler.post {
             if (playbackGeneration != generation) return@post
             releaseActiveOnPlayerThread()
 
             val clampedSpeed = speechSpeed.coerceIn(0.7f, 2.0f)
             // Use the same persistent 48 kHz stereo PCM AudioTrack path as in-movie TTS playback for
-            // .wav (Piper), .mp3 (Google Online), and .m4a (bundled samples) so Chinese projector /
+            // .wav (Piper), .mp3 (Google / Edge Online), and .m4a (bundled samples) so Chinese projector /
             // Android TV OEM ROMs with broken MediaPlayer/22050Hz mono HALs never throw IllegalStateException.
             val lowerName = file.name.lowercase()
             if (lowerName.endsWith(".wav") || lowerName.endsWith(".mp3") || lowerName.endsWith(".m4a")) {
@@ -289,6 +318,7 @@ object TtsVoicePreviewPlayer {
                 val accepted = previewPcmStream.submitAudioFile(
                     file = file,
                     speedRatio = clampedSpeed,
+                    applyWarmVoiceEq = applyWarmVoiceEq,
                     onCompleted = {
                         playerHandler.post {
                             if (activePcmToken === pcmToken) {
