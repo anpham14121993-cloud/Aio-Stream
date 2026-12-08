@@ -63,6 +63,8 @@ data class ProxySession(
     @Volatile var cachedCdnUrl: String? = null
     @Volatile var cachedCdnUrlAtMs: Long = 0L
     @Volatile var cachedCdnHeaders: Map<String, String> = headers
+    val abyssHeadLock = Any()
+    @Volatile var cachedAbyssHead64k: ByteArray? = null
 
     fun validCdnTarget(nowMs: Long = System.currentTimeMillis()): Pair<String, Map<String, String>>? {
         val cdn = cachedCdnUrl ?: return null
@@ -476,9 +478,286 @@ class LocalProxyHttpServer(
                 handleBufferedTsUnwrapRequest(session, targetUrl, refererOverride, rangeHeader, isHead, output)
                 false
             }
+            LocalProxyMode.ABYSS_CDN -> {
+                handleAbyssCdnRequest(session, rangeHeader, isHead, wantKeepAlive, output)
+            }
             LocalProxyMode.HTTP_HEADERS, LocalProxyMode.NONE -> {
                 handleRawAssetRequest(session, targetUrl, refererOverride, rangeHeader, isHead, session.hints?.contentType, output)
             }
+        }
+    }
+
+    private fun handleAbyssCdnRequest(
+        session: ProxySession,
+        rangeHeader: String?,
+        isHead: Boolean,
+        wantKeepAlive: Boolean,
+        output: OutputStream
+    ): Boolean {
+        val hints = session.hints
+            ?: return sendTextError(output, 400, "Bad Request", "Missing AbyssCDN hints", wantKeepAlive)
+        val totalSize = hints.totalSize?.takeIf { it > 0L }
+            ?: return sendTextError(output, 400, "Bad Request", "Invalid AbyssCDN totalSize", wantKeepAlive)
+        val contentType = hints.contentType?.takeIf { it.isNotBlank() } ?: "video/mp4"
+
+        // Fast-path HEAD without Range -> 200 OK with exact totalSize, 0 upstream requests
+        if (isHead && rangeHeader.isNullOrBlank()) {
+            val respHeaders = LinkedHashMap<String, String>()
+            respHeaders["Content-Length"] = totalSize.toString()
+            respHeaders["Accept-Ranges"] = "bytes"
+            respHeaders["Cache-Control"] = "no-store"
+            writeResponseHeader(output, 200, "OK", contentType, respHeaders, keepAlive = wantKeepAlive)
+            return wantKeepAlive
+        }
+
+        val parsed = RangeHeaderParser.parse(rangeHeader, totalSize)
+        val (isPartial, start, end) = when (parsed) {
+            is RangeParseResult.NoRange -> Triple(false, 0L, totalSize - 1L)
+            is RangeParseResult.SingleRange -> Triple(
+                true,
+                parsed.spec.start,
+                parsed.spec.endInclusive ?: (totalSize - 1L)
+            )
+            is RangeParseResult.Unsatisfiable -> {
+                val respHeaders = LinkedHashMap<String, String>()
+                respHeaders["Content-Length"] = "0"
+                respHeaders["Content-Range"] = "bytes */$totalSize"
+                writeResponseHeader(output, 416, "Range Not Satisfiable", "text/plain; charset=utf-8", respHeaders, keepAlive = wantKeepAlive)
+                return wantKeepAlive
+            }
+        }
+        val contentLength = (end - start + 1L).coerceAtLeast(0L)
+        val statusCode = if (isPartial) 206 else 200
+        val respHeaders = LinkedHashMap<String, String>()
+        respHeaders["Content-Length"] = contentLength.toString()
+        respHeaders["Accept-Ranges"] = "bytes"
+        respHeaders["Cache-Control"] = "no-store"
+        if (isPartial) {
+            respHeaders["Content-Range"] = "bytes $start-$end/$totalSize"
+        }
+
+        if (isHead) {
+            writeResponseHeader(output, statusCode, statusReason(statusCode), contentType, respHeaders, keepAlive = wantKeepAlive)
+            return wantKeepAlive
+        }
+
+        val abyssType = hints.abyssType?.trim()?.lowercase()
+            ?: if (!hints.abyssMd5Id.isNullOrBlank() && hints.abyssResId != null) "chunk" else "r2"
+        val baseUrl = hints.baseUrl?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return sendTextError(output, 400, "Bad Request", "Missing AbyssCDN baseUrl", wantKeepAlive)
+        val baseHeaders = mergeRequestHeaders(
+            session.activeHeaders,
+            refererOverride = "https://abysscdn.com/"
+        )
+        session.updateCdnTarget(baseUrl, baseHeaders)
+
+        var headersWritten = false
+        var totalWritten = 0L
+        val flushTracker = StreamFlushTracker(output)
+
+        fun ensureHeadersWritten() {
+            if (!headersWritten) {
+                writeResponseHeader(output, statusCode, statusReason(statusCode), contentType, respHeaders, keepAlive = wantKeepAlive)
+                headersWritten = true
+            }
+        }
+
+        fun fetchUpstreamRange(url: String, relStart: Long, relEnd: Long): Response? {
+            val reqHeaders = mergeRequestHeaders(
+                baseHeaders,
+                refererOverride = "https://abysscdn.com/",
+                extra = mapOf("Range" to "bytes=$relStart-$relEnd")
+            )
+            var lastError: IOException? = null
+            for (attempt in 1..3) {
+                try {
+                    val (resp, _) = executeWithRedirects(url, reqHeaders, isHead = false)
+                    if (resp.isSuccessful) {
+                        return resp
+                    }
+                    val code = resp.code
+                    resp.close()
+                    if (code in 400..499 && code != 408 && code != 429) {
+                        return null
+                    }
+                } catch (e: IOException) {
+                    lastError = e
+                }
+                if (attempt < 3) {
+                    runCatching { Thread.sleep(150L * attempt) }
+                }
+            }
+            if (lastError != null && !headersWritten) {
+                throw lastError
+            }
+            return null
+        }
+
+        fun getOrFetchDecryptedHead(headUrl: String, headLimit: Long, keyString: String): ByteArray? {
+            session.cachedAbyssHead64k?.let { return it }
+            synchronized(session.abyssHeadLock) {
+                session.cachedAbyssHead64k?.let { return it }
+                val headEnd = minOf(AbyssCdnCrypto.HEAD_ENCRYPT_BYTES.toLong() - 1L, headLimit - 1L)
+                if (headEnd < 0L) return null
+                val resp = fetchUpstreamRange(headUrl, 0L, headEnd) ?: return null
+                val raw = resp.use { it.body?.bytes() } ?: return null
+                if (raw.isEmpty()) return null
+                val decrypted = AbyssCdnCrypto.decryptFirst64K(raw, keyString)
+                session.cachedAbyssHead64k = decrypted
+                return decrypted
+            }
+        }
+
+        fun streamResponseSlice(resp: Response, relStart: Long, expectedLen: Long): Long {
+            resp.use { r ->
+                val bodyStream = r.body?.byteStream() ?: throw IOException("Empty upstream body")
+                if (r.code == 200 && relStart > 0L) {
+                    skipFully(bodyStream, relStart)
+                }
+                val buf = ByteArray(64 * 1024)
+                var remaining = expectedLen
+                var copied = 0L
+                while (remaining > 0L) {
+                    val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                    val n = bodyStream.read(buf, 0, toRead)
+                    if (n < 0) break
+                    if (n == 0) continue
+                    output.write(buf, 0, n)
+                    bytesServedCounter.addAndGet(n.toLong())
+                    flushTracker.onBytesWritten(n)
+                    copied += n.toLong()
+                    remaining -= n.toLong()
+                }
+                return copied
+            }
+        }
+
+        try {
+            if (abyssType == "r2") {
+                val partSize = hints.partSize?.takeIf { it > 0L }
+                    ?: return sendTextError(output, 400, "Bad Request", "Missing AbyssCDN R2 partSize", wantKeepAlive)
+                val keyString = hints.headDecryptKey?.takeIf { it.isNotBlank() }
+                    ?: AbyssCdnCrypto.filenameOfUrl(baseUrl)
+                var pos = start
+                if (pos < AbyssCdnCrypto.HEAD_ENCRYPT_BYTES.toLong()) {
+                    val head = getOrFetchDecryptedHead(baseUrl, minOf(partSize, totalSize), keyString)
+                        ?: return sendTextError(output, 502, "Bad Gateway", "Failed to load AbyssCDN R2 head", wantKeepAlive)
+                    val sliceStart = pos.toInt()
+                    val sliceEnd = minOf(end, (head.size - 1).toLong()).toInt()
+                    if (sliceEnd >= sliceStart) {
+                        ensureHeadersWritten()
+                        val len = sliceEnd - sliceStart + 1
+                        output.write(head, sliceStart, len)
+                        bytesServedCounter.addAndGet(len.toLong())
+                        flushTracker.onBytesWritten(len)
+                        totalWritten += len.toLong()
+                        pos += len.toLong()
+                    }
+                }
+                while (pos <= end) {
+                    val partIdx = pos / partSize
+                    val partStartByte = partIdx * partSize
+                    val partEndByte = minOf(totalSize - 1L, partStartByte + partSize - 1L)
+                    val segEnd = minOf(end, partEndByte)
+                    val relStart = pos - partStartByte
+                    val relEnd = segEnd - partStartByte
+                    val expectedLen = segEnd - pos + 1L
+                    val partUrl = AbyssCdnCrypto.buildR2PartUrl(baseUrl, partIdx)
+                    val resp = fetchUpstreamRange(partUrl, relStart, relEnd)
+                    if (resp == null) {
+                        if (!headersWritten) {
+                            return sendTextError(output, 502, "Bad Gateway", "Failed to load AbyssCDN R2 part $partIdx", wantKeepAlive)
+                        }
+                        break
+                    }
+                    ensureHeadersWritten()
+                    val copied = streamResponseSlice(resp, relStart, expectedLen)
+                    totalWritten += copied
+                    pos += copied
+                    if (copied < expectedLen) break
+                }
+            } else {
+                // Chunk 2MB Edge-CDN + optional fristDatas (12-24MB CDN head)
+                val md5Id = hints.abyssMd5Id?.takeIf { it.isNotBlank() }
+                    ?: return sendTextError(output, 400, "Bad Request", "Missing AbyssCDN abyssMd5Id", wantKeepAlive)
+                val resId = hints.abyssResId
+                    ?: return sendTextError(output, 400, "Bad Request", "Missing AbyssCDN abyssResId", wantKeepAlive)
+                val chunkSize = (hints.partSize ?: AbyssCdnCrypto.DEFAULT_CHUNK_BYTES).coerceAtLeast(65_536L)
+                val fdUrl = hints.firstDataUrl?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) }
+                val fdSize = (hints.firstDataSize ?: 0L).coerceAtMost(totalSize)
+                var pos = start
+
+                // Serve head bytes [0..fdSize-1] from fristDatas CDN when available; fall back seamlessly to Chunk2MB on error
+                if (fdUrl != null && fdSize > 0L && pos < fdSize) {
+                    val fdEnd = minOf(end, fdSize - 1L)
+                    var fdActive = true
+                    if (pos < AbyssCdnCrypto.HEAD_ENCRYPT_BYTES.toLong()) {
+                        val fdKey = AbyssCdnCrypto.filenameOfUrl(fdUrl)
+                        val head = getOrFetchDecryptedHead(fdUrl, fdSize, fdKey)
+                        if (head != null) {
+                            val sliceStart = pos.toInt()
+                            val sliceEnd = minOf(fdEnd, (head.size - 1).toLong()).toInt()
+                            if (sliceEnd >= sliceStart) {
+                                ensureHeadersWritten()
+                                val len = sliceEnd - sliceStart + 1
+                                output.write(head, sliceStart, len)
+                                bytesServedCounter.addAndGet(len.toLong())
+                                flushTracker.onBytesWritten(len)
+                                totalWritten += len.toLong()
+                                pos += len.toLong()
+                            }
+                        } else {
+                            fdActive = false
+                        }
+                    }
+                    if (fdActive && pos <= fdEnd) {
+                        val expectedLen = fdEnd - pos + 1L
+                        val fdResp = fetchUpstreamRange(fdUrl, pos, fdEnd)
+                        if (fdResp != null) {
+                            ensureHeadersWritten()
+                            val copied = streamResponseSlice(fdResp, pos, expectedLen)
+                            totalWritten += copied
+                            pos += copied
+                        }
+                    }
+                }
+
+                // Serve remaining bytes via 2MB Cloudflare CDN chunks
+                while (pos <= end) {
+                    val partIdx = pos / chunkSize
+                    val partStartByte = partIdx * chunkSize
+                    val partEndByte = minOf(totalSize - 1L, partStartByte + chunkSize - 1L)
+                    val segEnd = minOf(end, partEndByte)
+                    val relStart = pos - partStartByte
+                    val relEnd = segEnd - partStartByte
+                    val expectedLen = segEnd - pos + 1L
+                    val chunkUrl = AbyssCdnCrypto.buildChunkUrl(baseUrl, md5Id, resId, totalSize, chunkSize, partIdx)
+                    val resp = fetchUpstreamRange(chunkUrl, relStart, relEnd)
+                    if (resp == null) {
+                        if (!headersWritten) {
+                            return sendTextError(output, 502, "Bad Gateway", "Failed to load AbyssCDN chunk $partIdx", wantKeepAlive)
+                        }
+                        break
+                    }
+                    ensureHeadersWritten()
+                    val copied = streamResponseSlice(resp, relStart, expectedLen)
+                    totalWritten += copied
+                    pos += copied
+                    if (copied < expectedLen) break
+                }
+            }
+
+            if (headersWritten) {
+                output.flush()
+            }
+            return headersWritten && wantKeepAlive && totalWritten == contentLength
+        } catch (_: IOException) {
+            if (!headersWritten) {
+                return runCatching {
+                    sendTextError(output, 502, "Bad Gateway", "AbyssCDN upstream I/O error", keepAlive = false)
+                }.getOrDefault(false)
+            }
+            return false
         }
     }
 

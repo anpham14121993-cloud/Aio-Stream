@@ -15,7 +15,8 @@ enum class LocalProxyMode {
     DASH_REWRITE,
     HF_XOR_256,
     PREFIX_SKIP,
-    MPEG_TS_UNWRAP
+    MPEG_TS_UNWRAP,
+    ABYSS_CDN
 }
 
 /**
@@ -35,7 +36,16 @@ data class LocalProxyHints(
     val contentType: String? = null,
     val forceRewrite: Boolean? = null,
     val autoUnwrapTs: Boolean? = null,
-    val headers: Map<String, String>? = null
+    val headers: Map<String, String>? = null,
+    val abyssType: String? = null,
+    val totalSize: Long? = null,
+    val partSize: Long? = null,
+    val baseUrl: String? = null,
+    val headDecryptKey: String? = null,
+    val abyssMd5Id: String? = null,
+    val abyssResId: Int? = null,
+    val firstDataUrl: String? = null,
+    val firstDataSize: Long? = null
 ) {
     fun isExplicitlyDisabled(): Boolean {
         if (enabled == false) return true
@@ -57,6 +67,7 @@ data class LocalProxyHints(
                 "hf-xor-256", "hf-xor", "hfxor", "xor-256", "xor256", "p4k-hf", "hf" -> LocalProxyMode.HF_XOR_256
                 "prefix-skip", "skip-prefix", "skip-bytes" -> LocalProxyMode.PREFIX_SKIP
                 "mpegts-unwrap", "mpeg-ts-unwrap", "ts-unwrap", "png-ts" -> LocalProxyMode.MPEG_TS_UNWRAP
+                "abyss-cdn", "abyss", "abyss-r2", "abyss-chunk" -> LocalProxyMode.ABYSS_CDN
                 else -> null
             }
         }
@@ -143,7 +154,16 @@ data class LocalProxyHintsDto(
     @Json(name = "contentType") val contentType: String? = null,
     @Json(name = "forceRewrite") val forceRewrite: Boolean? = null,
     @Json(name = "autoUnwrapTs") val autoUnwrapTs: Boolean? = null,
-    @Json(name = "headers") val headers: Map<String, String>? = null
+    @Json(name = "headers") val headers: Map<String, String>? = null,
+    @Json(name = "abyssType") val abyssType: String? = null,
+    @Json(name = "totalSize") val totalSize: Long? = null,
+    @Json(name = "partSize") val partSize: Long? = null,
+    @Json(name = "baseUrl") val baseUrl: String? = null,
+    @Json(name = "headDecryptKey") val headDecryptKey: String? = null,
+    @Json(name = "abyssMd5Id") val abyssMd5Id: String? = null,
+    @Json(name = "abyssResId") val abyssResId: Int? = null,
+    @Json(name = "firstDataUrl") val firstDataUrl: String? = null,
+    @Json(name = "firstDataSize") val firstDataSize: Long? = null
 ) {
     fun toDomain(): LocalProxyHints = LocalProxyHints(
         enabled = enabled,
@@ -157,6 +177,15 @@ data class LocalProxyHintsDto(
         contentType = contentType,
         forceRewrite = forceRewrite,
         autoUnwrapTs = autoUnwrapTs,
-        headers = headers?.takeIf { it.isNotEmpty() }
+        headers = headers?.takeIf { it.isNotEmpty() },
+        abyssType = abyssType,
+        totalSize = totalSize,
+        partSize = partSize,
+        baseUrl = baseUrl,
+        headDecryptKey = headDecryptKey,
+        abyssMd5Id = abyssMd5Id,
+        abyssResId = abyssResId,
+        firstDataUrl = firstDataUrl,
+        firstDataSize = firstDataSize
     )
 }

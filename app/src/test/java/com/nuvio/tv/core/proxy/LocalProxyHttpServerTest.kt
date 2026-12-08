@@ -938,6 +938,219 @@ class LocalProxyHttpServerTest {
         assertEquals(initialStamp, session.cachedCdnUrlAtMs)
     }
 
+    @Test
+    fun abyssCdnR2DecryptsHeadAndStitchesMultiplePartsWithEofClamp() {
+        val totalLen = 200 * 1024
+        val partSize = 80 * 1024
+        val plain = ByteArray(totalLen) { idx -> ((idx * 31 + 7) and 0xFF).toByte() }
+        // Place valid MP4 ftypmp42 signature at offset 4..11
+        "ftypmp42".toByteArray(StandardCharsets.US_ASCII).copyInto(plain, destinationOffset = 4)
+
+        val filename = "efa3cc6e1a6f2052d4b994012697c.204800.5"
+        val keyBytes = AbyssCdnCrypto.md5Utf8Hex(filename).toByteArray(StandardCharsets.US_ASCII)
+        val cipher = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding")
+        cipher.init(
+            javax.crypto.Cipher.ENCRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
+            javax.crypto.spec.IvParameterSpec(keyBytes.copyOfRange(0, 16))
+        )
+        val part0 = plain.copyOfRange(0, partSize)
+        val encHead = cipher.doFinal(part0.copyOfRange(0, AbyssCdnCrypto.HEAD_ENCRYPT_BYTES))
+        encHead.copyInto(part0, destinationOffset = 0)
+        val part1 = plain.copyOfRange(partSize, partSize * 2)
+        val part2 = plain.copyOfRange(partSize * 2, totalLen)
+
+        val headFetchCount = AtomicInteger(0)
+        upstream.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.path) {
+                    "/7/5/f/$filename" -> {
+                        if (request.getHeader("Range") == "bytes=0-65535") {
+                            headFetchCount.incrementAndGet()
+                        }
+                        serveRangedBytes(request, part0, "application/octet-stream")
+                    }
+                    "/7/5/f/${filename}1" -> serveRangedBytes(request, part1, "application/octet-stream")
+                    "/7/5/f/${filename}2" -> serveRangedBytes(request, part2, "application/octet-stream")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val r2BaseUrl = upstream.url("/7/5/f/$filename").toString()
+        val session = server.registerSession(
+            originalUrl = upstream.url("/fallback/sora").toString(),
+            targetUrl = upstream.url("/fallback/sora").toString(),
+            mode = LocalProxyMode.ABYSS_CDN,
+            headers = mapOf("Referer" to "https://abysscdn.com/"),
+            hints = LocalProxyHints(
+                enabled = true,
+                mode = "abyss-cdn",
+                abyssType = "r2",
+                totalSize = totalLen.toLong(),
+                partSize = partSize.toLong(),
+                baseUrl = r2BaseUrl,
+                headDecryptKey = filename,
+                contentType = "video/mp4"
+            )
+        )
+        val mediaUrl = server.buildSessionEntryUrl(session, "media")
+
+        // 1. HEAD returns exact totalSize with 0 upstream calls
+        client.newCall(Request.Builder().url(mediaUrl).head().build()).execute().use { resp ->
+            assertEquals(200, resp.code)
+            assertEquals(totalLen.toString(), resp.header("Content-Length"))
+            assertEquals("bytes", resp.header("Accept-Ranges"))
+        }
+        assertEquals(0, headFetchCount.get())
+
+        // 2. Full GET returns 100% bit-identical decrypted + stitched MP4
+        client.newCall(Request.Builder().url(mediaUrl).get().build()).execute().use { resp ->
+            assertEquals(200, resp.code)
+            assertArrayEquals(plain, resp.body!!.bytes())
+        }
+        assertEquals(1, headFetchCount.get())
+
+        // 3. Second request to 0..1023 uses cached decrypted 64KB head (0 extra upstream head fetch)
+        client.newCall(
+            Request.Builder().url(mediaUrl).addHeader("Range", "bytes=0-1023").get().build()
+        ).execute().use { resp ->
+            assertEquals(206, resp.code)
+            assertArrayEquals(plain.copyOfRange(0, 1024), resp.body!!.bytes())
+        }
+        assertEquals(1, headFetchCount.get())
+
+        // 4. Range crossing 64KB decrypt boundary (65000..66000)
+        client.newCall(
+            Request.Builder().url(mediaUrl).addHeader("Range", "bytes=65000-66000").get().build()
+        ).execute().use { resp ->
+            assertEquals(206, resp.code)
+            assertArrayEquals(plain.copyOfRange(65000, 66001), resp.body!!.bytes())
+        }
+
+        // 5. Range crossing R2 part boundary (81000..83000 across 81920)
+        client.newCall(
+            Request.Builder().url(mediaUrl).addHeader("Range", "bytes=81000-83000").get().build()
+        ).execute().use { resp ->
+            assertEquals(206, resp.code)
+            assertArrayEquals(plain.copyOfRange(81000, 83001), resp.body!!.bytes())
+        }
+
+        // 6. EOF overshoot Range (end >= totalLen) clamps cleanly per RFC 9110 -> 206, NO 416!
+        client.newCall(
+            Request.Builder().url(mediaUrl).addHeader("Range", "bytes=${totalLen - 512}-${totalLen + 99999}").get().build()
+        ).execute().use { resp ->
+            assertEquals(206, resp.code)
+            assertEquals("bytes ${totalLen - 512}-${totalLen - 1}/$totalLen", resp.header("Content-Range"))
+            assertArrayEquals(plain.copyOfRange(totalLen - 512, totalLen), resp.body!!.bytes())
+        }
+
+        // 7. Single last byte Range -> 206
+        client.newCall(
+            Request.Builder().url(mediaUrl).addHeader("Range", "bytes=${totalLen - 1}-${totalLen - 1}").get().build()
+        ).execute().use { resp ->
+            assertEquals(206, resp.code)
+            assertArrayEquals(byteArrayOf(plain[totalLen - 1]), resp.body!!.bytes())
+        }
+
+        // 8. Start >= totalLen -> 416 with Content-Range: bytes */totalLen
+        client.newCall(
+            Request.Builder().url(mediaUrl).addHeader("Range", "bytes=$totalLen-${totalLen + 10}").get().build()
+        ).execute().use { resp ->
+            assertEquals(416, resp.code)
+            assertEquals("bytes */$totalLen", resp.header("Content-Range"))
+        }
+    }
+
+    @Test
+    fun abyssCdnChunkModeWithFristDatasStitchesSeamlessly() {
+        val totalLen = 256 * 1024
+        val chunkSize = 64 * 1024
+        val fdSize = 128 * 1024
+        val md5Id = "32367513"
+        val resId = 5
+        val plain = ByteArray(totalLen) { idx -> ((idx * 17 + 13) and 0xFF).toByte() }
+        "ftypisom".toByteArray(StandardCharsets.US_ASCII).copyInto(plain, destinationOffset = 4)
+
+        val fdFilename = "d4034bcd513124731f25a159b1b1c.262144.5.fd"
+        val fdKey = AbyssCdnCrypto.md5Utf8Hex(fdFilename).toByteArray(StandardCharsets.US_ASCII)
+        val cipher = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding")
+        cipher.init(
+            javax.crypto.Cipher.ENCRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(fdKey, "AES"),
+            javax.crypto.spec.IvParameterSpec(fdKey.copyOfRange(0, 16))
+        )
+        val fdData = plain.copyOfRange(0, fdSize)
+        cipher.doFinal(fdData.copyOfRange(0, AbyssCdnCrypto.HEAD_ENCRYPT_BYTES))
+            .copyInto(fdData, destinationOffset = 0)
+
+        val expectedChunkPaths = (0 until 4).associate { pIdx ->
+            val enc = AbyssCdnCrypto.encryptSoraPath(
+                "/mp4/$md5Id/$resId/$totalLen/$chunkSize/$pIdx",
+                totalLen.toLong()
+            )
+            "/sora/$totalLen/$enc" to plain.copyOfRange(pIdx * chunkSize, (pIdx + 1) * chunkSize)
+        }
+
+        upstream.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val p = request.path.orEmpty()
+                if (p == "/5/e/3/$fdFilename") {
+                    return serveRangedBytes(request, fdData, "application/octet-stream")
+                }
+                val chunkBytes = expectedChunkPaths[p]
+                if (chunkBytes != null) {
+                    return serveRangedBytes(request, chunkBytes, "application/octet-stream")
+                }
+                return MockResponse().setResponseCode(404)
+            }
+        }
+
+        val origin = upstream.url("/").toString().trimEnd('/')
+        val session = server.registerSession(
+            originalUrl = upstream.url("/fallback/sora").toString(),
+            targetUrl = upstream.url("/fallback/sora").toString(),
+            mode = LocalProxyMode.ABYSS_CDN,
+            headers = mapOf("Referer" to "https://abysscdn.com/"),
+            hints = LocalProxyHints(
+                enabled = true,
+                mode = "abyss-cdn",
+                abyssType = "chunk",
+                totalSize = totalLen.toLong(),
+                partSize = chunkSize.toLong(),
+                baseUrl = origin,
+                abyssMd5Id = md5Id,
+                abyssResId = resId,
+                firstDataUrl = "$origin/5/e/3/$fdFilename",
+                firstDataSize = fdSize.toLong(),
+                contentType = "video/mp4"
+            )
+        )
+        val mediaUrl = server.buildSessionEntryUrl(session, "media")
+
+        // 1. Startup range [0..100000] served from fristDatas (64KB decrypted + 36KB raw)
+        client.newCall(
+            Request.Builder().url(mediaUrl).addHeader("Range", "bytes=0-100000").get().build()
+        ).execute().use { resp ->
+            assertEquals(206, resp.code)
+            assertArrayEquals(plain.copyOfRange(0, 100001), resp.body!!.bytes())
+        }
+
+        // 2. Range [100000..210000] crosses from fristDatas into chunk 2 and chunk 3
+        client.newCall(
+            Request.Builder().url(mediaUrl).addHeader("Range", "bytes=100000-210000").get().build()
+        ).execute().use { resp ->
+            assertEquals(206, resp.code)
+            assertArrayEquals(plain.copyOfRange(100000, 210001), resp.body!!.bytes())
+        }
+
+        // 3. Full GET across fristDatas + chunks 2..3 is 100% bit-identical
+        client.newCall(Request.Builder().url(mediaUrl).get().build()).execute().use { resp ->
+            assertEquals(200, resp.code)
+            assertArrayEquals(plain, resp.body!!.bytes())
+        }
+    }
+
     private fun serveRangedBytes(
         request: RecordedRequest,
         data: ByteArray,
