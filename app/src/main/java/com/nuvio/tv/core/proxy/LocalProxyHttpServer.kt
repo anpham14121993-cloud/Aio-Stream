@@ -65,6 +65,7 @@ data class ProxySession(
     @Volatile var cachedCdnHeaders: Map<String, String> = headers
     val abyssHeadLock = Any()
     @Volatile var cachedAbyssHead64k: ByteArray? = null
+    @Volatile var abyssPrefetcher: AbyssChunkPrefetcher? = null
 
     fun validCdnTarget(nowMs: Long = System.currentTimeMillis()): Pair<String, Map<String, String>>? {
         val cdn = cachedCdnUrl ?: return null
@@ -189,6 +190,7 @@ class LocalProxyHttpServer(
             acceptThread = null
             activeClientSockets.forEach { socket -> runCatching { socket.close() } }
             activeClientSockets.clear()
+            sessions.values.forEach { it.abyssPrefetcher?.clear() }
             requestExecutor?.shutdownNow()
             requestExecutor = null
             laneExecutor?.shutdownNow()
@@ -240,6 +242,7 @@ class LocalProxyHttpServer(
     }
 
     fun clearSessions() {
+        sessions.values.forEach { it.abyssPrefetcher?.clear() }
         sessions.clear()
     }
 
@@ -683,12 +686,58 @@ class LocalProxyHttpServer(
                 val resId = hints.abyssResId
                     ?: return sendTextError(output, 400, "Bad Request", "Missing AbyssCDN abyssResId", wantKeepAlive)
                 val chunkSize = (hints.partSize ?: AbyssCdnCrypto.DEFAULT_CHUNK_BYTES).coerceAtLeast(65_536L)
+                val totalChunks = (totalSize + chunkSize - 1L) / chunkSize
+                val prefetcher = session.abyssPrefetcher ?: synchronized(session.abyssHeadLock) {
+                    session.abyssPrefetcher ?: AbyssChunkPrefetcher(totalChunks).also {
+                        session.abyssPrefetcher = it
+                    }
+                }
                 val fdUrl = hints.firstDataUrl?.trim()?.takeIf { it.startsWith("http", ignoreCase = true) }
                 val fdSize = (hints.firstDataSize ?: 0L).coerceAtMost(totalSize)
                 var pos = start
 
+                fun fetchFullChunk(partIdx: Long): ByteArray? {
+                    val chunkUrl = AbyssCdnCrypto.buildChunkUrl(baseUrl, md5Id, resId, totalSize, chunkSize, partIdx)
+                    val reqHeaders = mergeRequestHeaders(
+                        baseHeaders,
+                        refererOverride = "https://abysscdn.com/"
+                    )
+                    for (attempt in 1..3) {
+                        try {
+                            val (resp, _) = executeWithRedirects(chunkUrl, reqHeaders, isHead = false)
+                            resp.use { r ->
+                                if (r.isSuccessful) {
+                                    val bytes = r.body?.bytes()
+                                    if (bytes != null && bytes.isNotEmpty()) {
+                                        return bytes
+                                    }
+                                } else if (r.code in 400..499 && r.code != 408 && r.code != 429) {
+                                    return null
+                                }
+                            }
+                        } catch (_: IOException) {
+                            // Retry transient chunk network errors
+                        }
+                        if (attempt < 3) {
+                            runCatching { Thread.sleep(150L * attempt) }
+                        }
+                    }
+                    return null
+                }
+
                 // Serve head bytes [0..fdSize-1] from fristDatas CDN when available; fall back seamlessly to Chunk2MB on error
                 if (fdUrl != null && fdSize > 0L && pos < fdSize) {
+                    // Proactively warm-prefetch the chunks immediately after fristDatas in parallel while FD plays!
+                    val pool = laneExecutor
+                    if (pool != null && fdSize < totalSize) {
+                        val firstPostFdPart = fdSize / chunkSize
+                        prefetcher.warmAhead(
+                            startPart = firstPostFdPart,
+                            count = AbyssChunkPrefetcher.DEFAULT_PREFETCH_AHEAD,
+                            executor = pool,
+                            fetcher = { p -> fetchFullChunk(p) }
+                        )
+                    }
                     val fdEnd = minOf(end, fdSize - 1L)
                     var fdActive = true
                     if (pos < AbyssCdnCrypto.HEAD_ENCRYPT_BYTES.toLong()) {
@@ -722,28 +771,35 @@ class LocalProxyHttpServer(
                     }
                 }
 
-                // Serve remaining bytes via 2MB Cloudflare CDN chunks
+                // Serve remaining bytes via parallel 10-lane 2MB Cloudflare CDN chunk prefetcher
+                val workerPool = laneExecutor
                 while (pos <= end) {
                     val partIdx = pos / chunkSize
                     val partStartByte = partIdx * chunkSize
                     val partEndByte = minOf(totalSize - 1L, partStartByte + chunkSize - 1L)
                     val segEnd = minOf(end, partEndByte)
-                    val relStart = pos - partStartByte
-                    val relEnd = segEnd - partStartByte
-                    val expectedLen = segEnd - pos + 1L
-                    val chunkUrl = AbyssCdnCrypto.buildChunkUrl(baseUrl, md5Id, resId, totalSize, chunkSize, partIdx)
-                    val resp = fetchUpstreamRange(chunkUrl, relStart, relEnd)
-                    if (resp == null) {
+                    val relStart = (pos - partStartByte).toInt()
+                    val expectedLen = (segEnd - pos + 1L).toInt()
+
+                    val chunkBytes = if (workerPool != null) {
+                        prefetcher.getChunk(partIdx, workerPool) { p -> fetchFullChunk(p) }
+                    } else {
+                        fetchFullChunk(partIdx)
+                    }
+                    if (chunkBytes == null || relStart >= chunkBytes.size) {
                         if (!headersWritten) {
                             return sendTextError(output, 502, "Bad Gateway", "Failed to load AbyssCDN chunk $partIdx", wantKeepAlive)
                         }
                         break
                     }
                     ensureHeadersWritten()
-                    val copied = streamResponseSlice(resp, relStart, expectedLen)
-                    totalWritten += copied
-                    pos += copied
-                    if (copied < expectedLen) break
+                    val avail = minOf(expectedLen, chunkBytes.size - relStart)
+                    output.write(chunkBytes, relStart, avail)
+                    bytesServedCounter.addAndGet(avail.toLong())
+                    flushTracker.onBytesWritten(avail)
+                    totalWritten += avail.toLong()
+                    pos += avail.toLong()
+                    if (avail < expectedLen) break
                 }
             }
 
@@ -1833,7 +1889,7 @@ class LocalProxyHttpServer(
         synchronized(clientLock) {
             cachedStreamingClient?.takeIf { cachedBaseClientId == id }?.let { return it }
             val built = base.newBuilder()
-                .connectionPool(ConnectionPool(16, 45, TimeUnit.SECONDS))
+                .connectionPool(ConnectionPool(24, 45, TimeUnit.SECONDS))
                 .dispatcher(
                     Dispatcher().apply {
                         maxRequests = 64
@@ -2245,13 +2301,15 @@ class LocalProxyHttpServer(
         val now = System.currentTimeMillis()
         val maxTtlMs = 6L * 60L * 60L * 1000L
         sessions.entries.removeIf { (_, session) ->
-            now - session.lastAccessMs > maxTtlMs
+            val expired = now - session.lastAccessMs > maxTtlMs
+            if (expired) session.abyssPrefetcher?.clear()
+            expired
         }
         if (sessions.size > 256) {
             val sorted = sessions.values.sortedBy { it.lastAccessMs }
             val excess = sessions.size - 256
             for (i in 0 until excess) {
-                sessions.remove(sorted[i].id)
+                sessions.remove(sorted[i].id)?.abyssPrefetcher?.clear()
             }
         }
     }

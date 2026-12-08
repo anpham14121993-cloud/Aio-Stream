@@ -1151,6 +1151,81 @@ class LocalProxyHttpServerTest {
         }
     }
 
+    @Test
+    fun abyssCdnChunkPrefetcherDownloadsConcurrentlyAndDeduplicatesMisalignedRanges() {
+        val chunkSize = 64 * 1024
+        val numChunks = 4
+        val totalLen = chunkSize * numChunks
+        val md5Id = "99887766"
+        val resId = 5
+        val plain = ByteArray(totalLen) { idx -> ((idx * 23 + 11) and 0xFF).toByte() }
+        "ftypisom".toByteArray(StandardCharsets.US_ASCII).copyInto(plain, destinationOffset = 4)
+
+        val fetchCounts = java.util.concurrent.ConcurrentHashMap<String, AtomicInteger>()
+        val expectedChunkPaths = (0 until numChunks).associate { pIdx ->
+            val enc = AbyssCdnCrypto.encryptSoraPath(
+                "/mp4/$md5Id/$resId/$totalLen/$chunkSize/$pIdx",
+                totalLen.toLong()
+            )
+            "/sora/$totalLen/$enc" to plain.copyOfRange(pIdx * chunkSize, (pIdx + 1) * chunkSize)
+        }
+
+        upstream.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val p = request.path.orEmpty()
+                val chunkBytes = expectedChunkPaths[p] ?: return MockResponse().setResponseCode(404)
+                fetchCounts.computeIfAbsent(p) { AtomicInteger(0) }.incrementAndGet()
+                // Simulate slow AbyssCDN origin (300ms per chunk) to verify parallel prefetch scaling
+                return MockResponse()
+                    .setResponseCode(200)
+                    .setHeadersDelay(300, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .addHeader("Content-Type", "application/octet-stream")
+                    .setBody(Buffer().write(chunkBytes))
+            }
+        }
+
+        val origin = upstream.url("/").toString().trimEnd('/')
+        val session = server.registerSession(
+            originalUrl = upstream.url("/fallback/moana").toString(),
+            targetUrl = upstream.url("/fallback/moana").toString(),
+            mode = LocalProxyMode.ABYSS_CDN,
+            headers = mapOf("Referer" to "https://abysscdn.com/"),
+            hints = LocalProxyHints(
+                enabled = true,
+                mode = "abyss-cdn",
+                abyssType = "chunk",
+                totalSize = totalLen.toLong(),
+                partSize = chunkSize.toLong(),
+                baseUrl = origin,
+                abyssMd5Id = md5Id,
+                abyssResId = resId,
+                contentType = "video/mp4"
+            )
+        )
+        val mediaUrl = server.buildSessionEntryUrl(session, "media")
+
+        // Full 4-chunk GET should finish in ~300-800ms (parallel), well under 4*300ms=1200ms sequential!
+        val t0 = System.nanoTime()
+        client.newCall(Request.Builder().url(mediaUrl).get().build()).execute().use { resp ->
+            assertEquals(200, resp.code)
+            assertArrayEquals(plain, resp.body!!.bytes())
+        }
+        val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
+        assertTrue("Expected parallel chunk prefetch (< 1100ms), got ${elapsedMs}ms", elapsedMs < 1100L)
+
+        // Misaligned Range crossing chunk 0->1 and chunk 1->2 must hit cache with 0 duplicate upstream fetches!
+        client.newCall(
+            Request.Builder().url(mediaUrl).addHeader("Range", "bytes=60000-140000").get().build()
+        ).execute().use { resp ->
+            assertEquals(206, resp.code)
+            assertArrayEquals(plain.copyOfRange(60000, 140001), resp.body!!.bytes())
+        }
+
+        for ((path, count) in fetchCounts) {
+            assertEquals("Chunk $path should be fetched exactly once", 1, count.get())
+        }
+    }
+
     private fun serveRangedBytes(
         request: RecordedRequest,
         data: ByteArray,
