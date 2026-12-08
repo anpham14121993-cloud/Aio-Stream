@@ -65,7 +65,7 @@ data class ProxySession(
     @Volatile var cachedCdnHeaders: Map<String, String> = headers
     val abyssHeadLock = Any()
     @Volatile var cachedAbyssHead64k: ByteArray? = null
-    @Volatile var abyssPrefetcher: AbyssChunkPrefetcher? = null
+    @Volatile internal var abyssPrefetcher: AbyssChunkPrefetcher? = null
 
     fun validCdnTarget(nowMs: Long = System.currentTimeMillis()): Pair<String, Map<String, String>>? {
         val cdn = cachedCdnUrl ?: return null
