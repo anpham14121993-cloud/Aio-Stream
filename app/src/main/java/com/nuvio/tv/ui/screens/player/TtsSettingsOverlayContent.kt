@@ -549,7 +549,7 @@ internal fun TtsSettingsPanel(
                 PlayerPanelRow(
                     title = "Giọng biểu cảm & ấm tiếng",
                     subtitle = if (ttsSettings.expressiveVoiceEnabled) {
-                        "Google: EQ ấm tiếng & nhấn nhá (! ? ...) • Edge Neural: ngữ điệu SSML"
+                        "Google Dịch: EQ ấm tiếng rạp & nhấn nhá theo dấu câu (! ? ...)"
                     } else {
                         "Giữ giọng đọc nguyên bản, không thêm EQ ấm tiếng hay ngữ điệu"
                     },

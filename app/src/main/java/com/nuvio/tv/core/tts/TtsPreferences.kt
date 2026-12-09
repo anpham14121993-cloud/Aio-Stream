@@ -123,7 +123,9 @@ class TtsPreferencesStore(context: Context) {
 
     private fun sanitizeVoiceId(raw: String?, fallback: String): String {
         val candidate = raw?.takeIf { it.isNotBlank() } ?: return fallback
-        if (candidate == LEGACY_SYSTEM_VOICE_ID) return TtsVoiceCatalog.GOOGLE_VOICE_ID
+        if (candidate == LEGACY_SYSTEM_VOICE_ID || candidate.startsWith("edge_")) {
+            return TtsVoiceCatalog.GOOGLE_VOICE_ID
+        }
         return candidate
     }
 

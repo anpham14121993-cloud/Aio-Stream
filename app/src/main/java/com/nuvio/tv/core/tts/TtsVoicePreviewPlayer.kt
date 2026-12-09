@@ -179,23 +179,6 @@ object TtsVoicePreviewPlayer {
                     applyWarmVoiceEq = warmEq
                 )
             }
-            TtsBackendType.EDGE_TTS -> {
-                val edge = EdgeTtsEngine(appContext)
-                val fullName = TtsVoiceCatalog.edgeVoiceFullName(option.id)
-                val mp3 = edge.synthesizeToMp3(
-                    text = previewText,
-                    voiceFullName = fullName,
-                    targetCacheKey = "preview_${option.id}"
-                )
-                return if (mp3 != null) {
-                    PreviewResolveResult(file = mp3)
-                } else {
-                    PreviewResolveResult(
-                        file = null,
-                        errorMessage = "Edge TTS tạm thời bận — khi xem phim sẽ tự chuyển sang Google Dịch"
-                    )
-                }
-            }
             TtsBackendType.PIPER_ONNX -> {
                 if (TtsVoiceCatalog.isVoiceReady(appContext, option.id)) {
                     val clamped = speechSpeed.coerceIn(0.7f, 2.0f)
@@ -309,7 +292,7 @@ object TtsVoicePreviewPlayer {
 
             val clampedSpeed = speechSpeed.coerceIn(0.7f, 2.0f)
             // Use the same persistent 48 kHz stereo PCM AudioTrack path as in-movie TTS playback for
-            // .wav (Piper), .mp3 (Google / Edge Online), and .m4a (bundled samples) so Chinese projector /
+            // .wav (Piper), .mp3 (Google Online), and .m4a (bundled samples) so Chinese projector /
             // Android TV OEM ROMs with broken MediaPlayer/22050Hz mono HALs never throw IllegalStateException.
             val lowerName = file.name.lowercase()
             if (lowerName.endsWith(".wav") || lowerName.endsWith(".mp3") || lowerName.endsWith(".m4a")) {

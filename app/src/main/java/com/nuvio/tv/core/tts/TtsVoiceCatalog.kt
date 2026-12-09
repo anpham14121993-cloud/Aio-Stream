@@ -25,8 +25,7 @@ enum class SpeakerGender {
 
 enum class TtsBackendType {
     PIPER_ONNX,
-    GOOGLE_TRANSLATE,
-    EDGE_TTS
+    GOOGLE_TRANSLATE
 }
 
 data class TtsVoiceOption(
@@ -51,8 +50,6 @@ data class TtsDownloadState(
  */
 object TtsVoiceCatalog {
     const val GOOGLE_VOICE_ID = "google_online"
-    const val EDGE_FEMALE_VOICE_ID = "edge_hoaimy"
-    const val EDGE_MALE_VOICE_ID = "edge_namminh"
     const val DEFAULT_FEMALE_VOICE_ID = "ngoc_huyen_new"
     const val DEFAULT_MALE_VOICE_ID = "minh_quang"
 
@@ -91,23 +88,7 @@ object TtsVoiceCatalog {
         TtsVoiceOption("ngoc_ngan", "Ngọc Ngạn (Nam)", "Miền Nam", SpeakerGender.MALE, TtsBackendType.PIPER_ONNX),
         TtsVoiceOption("tran_thanh", "Trấn Thành (Nam)", "Miền Nam", SpeakerGender.MALE, TtsBackendType.PIPER_ONNX),
         TtsVoiceOption("viet_thao", "Việt Thảo (Nam)", "Miền Nam", SpeakerGender.MALE, TtsBackendType.PIPER_ONNX),
-        // Built-in online backends (no model download required)
-        TtsVoiceOption(
-            id = EDGE_FEMALE_VOICE_ID,
-            displayName = "Edge Neural • Hoài My (Nữ)",
-            regionLabel = "Trực tuyến • Biểu cảm",
-            gender = SpeakerGender.FEMALE,
-            backend = TtsBackendType.EDGE_TTS,
-            sizeMb = 0.0
-        ),
-        TtsVoiceOption(
-            id = EDGE_MALE_VOICE_ID,
-            displayName = "Edge Neural • Nam Minh (Nam)",
-            regionLabel = "Trực tuyến • Biểu cảm",
-            gender = SpeakerGender.MALE,
-            backend = TtsBackendType.EDGE_TTS,
-            sizeMb = 0.0
-        ),
+        // Built-in online backend
         TtsVoiceOption(
             id = GOOGLE_VOICE_ID,
             displayName = "Google Dịch (Online)",
@@ -119,11 +100,6 @@ object TtsVoiceCatalog {
     )
 
     val piperVoices: List<TtsVoiceOption> = voices.filter { it.backend == TtsBackendType.PIPER_ONNX }
-
-    fun edgeVoiceFullName(voiceId: String): String = when (voiceId) {
-        EDGE_MALE_VOICE_ID -> EdgeTtsEngine.DEFAULT_VI_MALE_VOICE
-        else -> EdgeTtsEngine.DEFAULT_VI_FEMALE_VOICE
-    }
 
     fun findVoice(voiceId: String): TtsVoiceOption =
         voices.firstOrNull { it.id == voiceId }

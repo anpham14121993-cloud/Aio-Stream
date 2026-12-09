@@ -338,7 +338,7 @@ internal object TtsWavPcmHelper {
     }
 
     /**
-     * Decodes a short compressed audio clip (e.g. Google Translate / Edge Neural `.mp3`) via
+     * Decodes a short compressed audio clip (e.g. Google Translate `.mp3`) via
      * [MediaExtractor] + [MediaCodec] directly into 48 kHz stereo PCM16 so [PersistentTtsAudioStream]
      * can play it with optional Warm Cinema Voice EQ and subtle cue-level pitch/speed prosody.
      */

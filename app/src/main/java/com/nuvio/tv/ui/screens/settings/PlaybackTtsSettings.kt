@@ -225,9 +225,9 @@ internal fun PlaybackTtsSection() {
     SettingsSectionLabel(text = "Hiển thị & Âm thanh TV")
 
     SettingsToggleRow(
-        title = "Giọng biểu cảm & ấm tiếng (Google / Edge)",
+        title = "Giọng biểu cảm & ấm tiếng (Google Dịch)",
         subtitle = if (ttsSettings.expressiveVoiceEnabled) {
-            "Google: lọc ấm tiếng rạp & nhấn nhá dấu câu (! ? ...) • Edge Neural: truyền ngữ điệu SSML"
+            "Lọc ấm tiếng rạp (EQ) & nhấn nhá nhẹ tốc độ, cao độ, âm lượng theo dấu câu (! ? ...)"
         } else {
             "Đọc nguyên bản không thêm EQ ấm tiếng và không đổi ngữ điệu theo câu"
         },

@@ -1,12 +1,9 @@
 package com.nuvio.tv.core.tts
 
-import kotlin.math.roundToInt
-
 /**
  * Lightweight cue-level prosody analyzer derived from subtitle punctuation and optional
- * `[E:emotion]` metadata tags. Drives:
- *  - Hướng 1 DSP shaping on Google Translate MP3s (subtle speed, volume, pitch & warm voice EQ)
- *  - Native SSML `<prosody rate pitch volume>` on Microsoft Edge TTS Neural voices
+ * `[E:emotion]` metadata tags. Drives client-side DSP shaping on Google Translate MP3s
+ * (subtle speed, volume, pitch & warm cinema voice EQ).
  */
 enum class CueMood {
     NEUTRAL,
@@ -23,30 +20,8 @@ data class CueProsodyProfile(
     /** Relative linear gain multiplier (e.g. 1.12f = +1 dB for urgent lines). */
     val gainMultiplier: Float = 1.0f,
     /** Subtle pitch ratio for DSP path (tightly bounded in 0.97..1.03 to avoid robotic artifacts). */
-    val pitchShiftRatio: Float = 1.0f,
-    /** SSML rate delta percentage for Edge TTS (e.g. +6 -> "+6%"). */
-    val edgeRateDeltaPercent: Int = 0,
-    /** SSML pitch delta in Hz for Edge TTS (e.g. +3 -> "+3Hz"). */
-    val edgePitchDeltaHz: Int = 0,
-    /** SSML volume delta percentage for Edge TTS (e.g. +8 -> "+8%"). */
-    val edgeVolumeDeltaPercent: Int = 0
+    val pitchShiftRatio: Float = 1.0f
 ) {
-    fun edgeRateAttr(baseSpeechSpeed: Float = 1.0f): String {
-        val basePct = ((baseSpeechSpeed.coerceIn(0.6f, 2.0f) - 1.0f) * 100f).roundToInt()
-        val total = (basePct + edgeRateDeltaPercent).coerceIn(-40, 100)
-        return if (total >= 0) "+$total%" else "$total%"
-    }
-
-    fun edgePitchAttr(): String {
-        val clamped = edgePitchDeltaHz.coerceIn(-12, 12)
-        return if (clamped >= 0) "+${clamped}Hz" else "${clamped}Hz"
-    }
-
-    fun edgeVolumeAttr(): String {
-        val clamped = edgeVolumeDeltaPercent.coerceIn(-25, 25)
-        return if (clamped >= 0) "+$clamped%" else "$clamped%"
-    }
-
     companion object {
         val NEUTRAL = CueProsodyProfile()
     }
@@ -69,37 +44,25 @@ object TtsCueProsodyAnalyzer {
                 mood = mood,
                 speedMultiplier = 1.06f,
                 gainMultiplier = 1.12f,
-                pitchShiftRatio = 1.024f,
-                edgeRateDeltaPercent = 6,
-                edgePitchDeltaHz = 3,
-                edgeVolumeDeltaPercent = 8
+                pitchShiftRatio = 1.024f
             )
             CueMood.QUESTION -> CueProsodyProfile(
                 mood = mood,
                 speedMultiplier = 1.01f,
                 gainMultiplier = 1.03f,
-                pitchShiftRatio = 1.016f,
-                edgeRateDeltaPercent = 1,
-                edgePitchDeltaHz = 3,
-                edgeVolumeDeltaPercent = 0
+                pitchShiftRatio = 1.016f
             )
             CueMood.SOFT_SAD -> CueProsodyProfile(
                 mood = mood,
                 speedMultiplier = 0.93f,
                 gainMultiplier = 0.90f,
-                pitchShiftRatio = 0.976f,
-                edgeRateDeltaPercent = -7,
-                edgePitchDeltaHz = -3,
-                edgeVolumeDeltaPercent = -8
+                pitchShiftRatio = 0.976f
             )
             CueMood.DRAMATIC_HEAVY -> CueProsodyProfile(
                 mood = mood,
                 speedMultiplier = 0.96f,
                 gainMultiplier = 1.04f,
-                pitchShiftRatio = 0.982f,
-                edgeRateDeltaPercent = -4,
-                edgePitchDeltaHz = -2,
-                edgeVolumeDeltaPercent = 4
+                pitchShiftRatio = 0.982f
             )
             CueMood.NEUTRAL -> CueProsodyProfile.NEUTRAL
         }
