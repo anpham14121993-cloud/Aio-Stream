@@ -928,21 +928,30 @@ class LocalProxyHttpServer(
             // Peek up to 32KB to detect PNG/JPEG/GIF/HTML wrappers around ISOBMFF/fMP4 (`ftyp`/`styp`/`moov`/`moof`) OR MPEG-TS (`0x47`).
             val peekBuffer = ByteArray(32 * 1024)
             var peekRead = 0
+            var reachedEof = false
             while (peekRead < peekBuffer.size) {
                 val n = stream.read(peekBuffer, peekRead, peekBuffer.size - peekRead)
-                if (n < 0) break
+                if (n < 0) {
+                    reachedEof = true
+                    break
+                }
                 peekRead += n
-                if (peekRead >= 2048 && DisguisedMediaDetector.detectPayload(peekBuffer, peekRead, upstreamType) != null) {
+                if (peekRead >= 2048 && DisguisedMediaDetector.detectPayload(peekBuffer, peekRead, upstreamType, allowEmptyWrapper = false) != null) {
                     break
                 }
             }
-            val detected = DisguisedMediaDetector.detectPayload(peekBuffer, peekRead, upstreamType)
+            val detected = DisguisedMediaDetector.detectPayload(
+                bytes = peekBuffer,
+                length = peekRead,
+                upstreamContentType = upstreamType,
+                allowEmptyWrapper = reachedEof
+            )
             val syncOffset = detected?.syncOffset ?: 0
             if (syncOffset > 0 && detected != null) {
                 cacheDisguisedPrefix(prefixKey, detected)
             }
             val contentLength = resp.header("Content-Length")?.toLongOrNull()
-            val adjustedLength = if (syncOffset > 0 && contentLength != null && contentLength > syncOffset) {
+            val adjustedLength = if (syncOffset > 0 && contentLength != null && contentLength >= syncOffset) {
                 contentLength - syncOffset
             } else {
                 contentLength
@@ -2203,7 +2212,12 @@ class LocalProxyHttpServer(
                 if (!resp.isSuccessful) return null
                 val upstreamType = resp.header("Content-Type")?.trim().orEmpty()
                 val probeBytes = resp.body?.byteStream()?.let { readUpTo(it, 32 * 1024) } ?: ByteArray(0)
-                val detected = DisguisedMediaDetector.detectPayload(probeBytes, probeBytes.size, upstreamType)
+                val detected = DisguisedMediaDetector.detectPayload(
+                    bytes = probeBytes,
+                    length = probeBytes.size,
+                    upstreamContentType = upstreamType,
+                    allowEmptyWrapper = probeBytes.size < 32 * 1024
+                )
                 if (detected != null && detected.syncOffset > 0) {
                     cacheDisguisedPrefix(prefixKey, detected)
                     return detected
@@ -2244,6 +2258,20 @@ class LocalProxyHttpServer(
         }
         val (response, _) = executeWithRedirects(targetUrl, headers, isHead = isHead)
         response.use { resp ->
+            val rangeSpec = parsedRange
+            // Empty disguised wrapper (e.g. 67-byte PNG with 0 media bytes): upstream returns 416
+            // for `bytes=67-` when player requests `bytes=0-`. Serve clean 0-byte 200 OK instead.
+            if (resp.code == 416 && rangeSpec != null && rangeSpec.start == 0L) {
+                return sendBytes(
+                    output = output,
+                    statusCode = 200,
+                    reason = "OK",
+                    contentType = detected.contentType,
+                    body = ByteArray(0),
+                    isHead = isHead,
+                    keepAlive = false
+                )
+            }
             if (!resp.isSuccessful) {
                 relayErrorResponse(resp, isHead = isHead, wantKeepAlive = false, output = output)
                 return false
@@ -2254,7 +2282,6 @@ class LocalProxyHttpServer(
 
             // If client requested a Range but upstream ignored it and returned full 200 OK from byte 0,
             // slice accurately after stripping the disguised prefix so seeking never delivers misaligned bytes.
-            val rangeSpec = parsedRange
             if (rangeSpec != null && resp.code == 200) {
                 val decodedTotal = upstreamLen?.let { (it - skip).coerceAtLeast(0L) }
                 val reqStart = rangeSpec.start.coerceAtLeast(0L)

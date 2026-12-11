@@ -299,7 +299,8 @@ object DisguisedMediaDetector {
     fun detectPayload(
         bytes: ByteArray,
         length: Int,
-        upstreamContentType: String? = null
+        upstreamContentType: String? = null,
+        allowEmptyWrapper: Boolean = true
     ): DetectedSegmentPayload? {
         val lowerType = upstreamContentType?.trim()?.lowercase().orEmpty()
         if (lowerType.startsWith("text/") ||
@@ -330,6 +331,18 @@ object DisguisedMediaDetector {
         }
         if (tsOffset > 0) {
             return DetectedSegmentPayload(syncOffset = tsOffset, contentType = "video/mp2t")
+        }
+        // Empty disguised image placeholder (e.g. 67-byte 1x1 PNG ending cleanly at IEND+CRC with
+        // zero media bytes after it). Strip the entire wrapper so ExoPlayer sees clean 0-byte EOF
+        // instead of raw `\x89PNG` (0x89504E47 > Integer.MAX_VALUE -> Skipping atom with length >2147483647).
+        if (allowEmptyWrapper) {
+            val limit = length.coerceAtMost(bytes.size)
+            val wrapperEnd = IsobmffSyncDetector.findImageWrapperEnd(bytes, limit)
+            if (wrapperEnd in 1..limit && wrapperEnd == limit &&
+                (lowerType.isEmpty() || lowerType.startsWith("image/") || lowerType == "application/octet-stream")
+            ) {
+                return DetectedSegmentPayload(syncOffset = wrapperEnd, contentType = "video/mp4")
+            }
         }
         return null
     }

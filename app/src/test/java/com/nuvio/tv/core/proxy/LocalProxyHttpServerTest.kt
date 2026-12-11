@@ -1316,6 +1316,79 @@ class LocalProxyHttpServerTest {
         }
     }
 
+    @Test
+    fun empty67BytePngSegmentStripsToCleanZeroByteMp4ForGetHeadAndRange0() {
+        val emptyPng = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4.toByte(),
+            0x89.toByte(), 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+            0x54, 0x78, 0x9C.toByte(), 0x63, 0x00, 0x01, 0x00, 0x00,
+            0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4.toByte(), 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE.toByte(),
+            0x42, 0x60, 0x82.toByte()
+        )
+        val playlist = """
+            #EXTM3U
+            #EXT-X-VERSION:7
+            #EXT-X-TARGETDURATION:20
+            #EXTINF:20.0,
+            /tt/empty_seg.image
+            #EXT-X-ENDLIST
+        """.trimIndent()
+
+        upstream.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/v.m3u8") -> MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "application/vnd.apple.mpegurl")
+                        .setBody(playlist)
+                    path.startsWith("/tt/empty_seg.image") -> serveRangedBytes(request, emptyPng, "image/png")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val session = server.registerSession(
+            originalUrl = upstream.url("/v.m3u8").toString(),
+            targetUrl = upstream.url("/v.m3u8").toString(),
+            mode = LocalProxyMode.HLS_REWRITE,
+            headers = mapOf("Referer" to "https://fiml4k.fun/"),
+            hints = LocalProxyHints(enabled = true, mode = "hls-rewrite", autoUnwrapTs = true)
+        )
+        val rewritten = client.newCall(Request.Builder().url(server.buildSessionEntryUrl(session, "hls")).get().build()).execute().use {
+            assertEquals(200, it.code)
+            it.body!!.string()
+        }
+        val segUrl = rewritten.lineSequence().first { it.trim().startsWith("http://127.0.0.1:") }.trim()
+
+        // 1. Plain GET must return clean 0-byte video/mp4 (NOT 67-byte raw \x89PNG!)
+        client.newCall(Request.Builder().url(segUrl).get().build()).execute().use { resp ->
+            assertEquals(200, resp.code)
+            assertEquals("video/mp4", resp.header("Content-Type"))
+            assertEquals("0", resp.header("Content-Length"))
+            assertEquals(0, resp.body!!.bytes().size)
+        }
+
+        // 2. HEAD must report Content-Length: 0
+        client.newCall(Request.Builder().url(segUrl).head().build()).execute().use { resp ->
+            assertEquals(200, resp.code)
+            assertEquals("video/mp4", resp.header("Content-Type"))
+            assertEquals("0", resp.header("Content-Length"))
+        }
+
+        // 3. Range: bytes=0- (e.g. seek/retry) must return clean 0-byte 200 OK instead of 416 or raw PNG
+        client.newCall(Request.Builder().url(segUrl).header("Range", "bytes=0-").get().build()).execute().use { resp ->
+            assertEquals(200, resp.code)
+            assertEquals("video/mp4", resp.header("Content-Type"))
+            assertEquals("0", resp.header("Content-Length"))
+            assertEquals(0, resp.body!!.bytes().size)
+        }
+    }
+
     private fun serveRangedBytes(
         request: RecordedRequest,
         data: ByteArray,
