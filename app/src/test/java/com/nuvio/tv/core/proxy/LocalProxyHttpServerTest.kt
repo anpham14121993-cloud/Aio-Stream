@@ -1226,6 +1226,96 @@ class LocalProxyHttpServerTest {
         }
     }
 
+    @Test
+    fun disguisedFmp4SeekSlicesCleanlyEvenWhenUpstreamIgnoresRangeAndHas0x47TailPairs() {
+        val pngHeader = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4.toByte(),
+            0x89.toByte(), 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+            0x54, 0x78, 0x9C.toByte(), 0x63, 0x00, 0x01, 0x00, 0x00,
+            0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4.toByte(), 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE.toByte(),
+            0x42, 0x60, 0x82.toByte()
+        )
+        fun box(type: String, payloadLen: Int): ByteArray {
+            val sz = 8 + payloadLen
+            val b = ByteArray(sz) { i -> ((i * 13 + 5) and 0xFF).toByte() }
+            b[0] = ((sz ushr 24) and 0xFF).toByte()
+            b[1] = ((sz ushr 16) and 0xFF).toByte()
+            b[2] = ((sz ushr 8) and 0xFF).toByte()
+            b[3] = (sz and 0xFF).toByte()
+            System.arraycopy(type.encodeToByteArray(), 0, b, 4, 4)
+            return b
+        }
+        val segFmp4 = box("styp", 16) + box("sidx", 44) + box("moof", 1000) + box("mdat", 8192)
+        // Plant accidental 0x47 stride-188 bytes inside mdat near tail of 8KB window
+        segFmp4[7850] = 0x47
+        segFmp4[7850 + 188] = 0x47
+        val disguisedSeg = pngHeader + segFmp4
+
+        val playlist = """
+            #EXTM3U
+            #EXT-X-VERSION:7
+            #EXT-X-TARGETDURATION:6
+            #EXTINF:6.0,
+            /cdn/seg_norange.image
+            #EXT-X-ENDLIST
+        """.trimIndent()
+
+        upstream.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                return when {
+                    path.startsWith("/playlist.m3u8") -> MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "application/vnd.apple.mpegurl")
+                        .setBody(playlist)
+                    path.startsWith("/cdn/seg_norange.image") -> MockResponse()
+                        // Deliberately ignore Range header and always return full 200 OK
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "image/png")
+                        .addHeader("Content-Length", disguisedSeg.size.toString())
+                        .setBody(Buffer().write(disguisedSeg))
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+
+        val session = server.registerSession(
+            originalUrl = upstream.url("/playlist.m3u8").toString(),
+            targetUrl = upstream.url("/playlist.m3u8").toString(),
+            mode = LocalProxyMode.HLS_REWRITE,
+            headers = mapOf("Referer" to "https://fiml4k.fun/"),
+            hints = LocalProxyHints(enabled = true, mode = "hls-rewrite", autoUnwrapTs = true)
+        )
+        val playlistUrl = server.buildSessionEntryUrl(session, "hls")
+        val rewritten = client.newCall(Request.Builder().url(playlistUrl).get().build()).execute().use { resp ->
+            assertEquals(200, resp.code)
+            resp.body!!.string()
+        }
+        val segUrl = rewritten.lineSequence().first { it.trim().startsWith("http://127.0.0.1:") }.trim()
+
+        // 1. Seek / Range request directly before any full GET (uncached prefix) when upstream ignores Range
+        client.newCall(
+            Request.Builder().url(segUrl).header("Range", "bytes=16-79").get().build()
+        ).execute().use { resp ->
+            assertEquals(206, resp.code)
+            assertEquals("video/mp4", resp.header("Content-Type"))
+            assertEquals("bytes 16-79/${segFmp4.size}", resp.header("Content-Range"))
+            assertEquals("64", resp.header("Content-Length"))
+            assertArrayEquals(segFmp4.copyOfRange(16, 80), resp.body!!.bytes())
+        }
+
+        // 2. Full GET must return exact unwrapped fMP4 starting with styp (never PNG, never chopped at 0x47)
+        client.newCall(Request.Builder().url(segUrl).get().build()).execute().use { resp ->
+            assertEquals(200, resp.code)
+            assertEquals("video/mp4", resp.header("Content-Type"))
+            assertArrayEquals(segFmp4, resp.body!!.bytes())
+        }
+    }
+
     private fun serveRangedBytes(
         request: RecordedRequest,
         data: ByteArray,

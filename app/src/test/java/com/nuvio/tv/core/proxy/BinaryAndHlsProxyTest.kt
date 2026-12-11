@@ -28,6 +28,81 @@ class BinaryAndHlsProxyTest {
     }
 
     @Test
+    fun pngDisguisedFmp4IgnoresAccidental0x47PairsNearBufferTail() {
+        // Real 67-byte 1x1 PNG header ending with IEND + CRC
+        val pngHeader = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4.toByte(),
+            0x89.toByte(), 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+            0x54, 0x78, 0x9C.toByte(), 0x63, 0x00, 0x01, 0x00, 0x00,
+            0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4.toByte(), 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE.toByte(),
+            0x42, 0x60, 0x82.toByte()
+        )
+        assertEquals(67, pngHeader.size)
+
+        fun mp4Box(type: String, payloadSize: Int): ByteArray {
+            val total = 8 + payloadSize
+            val out = ByteArray(total)
+            out[0] = ((total ushr 24) and 0xFF).toByte()
+            out[1] = ((total ushr 16) and 0xFF).toByte()
+            out[2] = ((total ushr 8) and 0xFF).toByte()
+            out[3] = (total and 0xFF).toByte()
+            val t = type.encodeToByteArray()
+            System.arraycopy(t, 0, out, 4, 4)
+            return out
+        }
+
+        val styp = mp4Box("styp", 16)
+        val sidx = mp4Box("sidx", 44)
+        val moof = mp4Box("moof", 1200)
+        val mdat = mp4Box("mdat", 8192)
+        val disguised = pngHeader + styp + sidx + moof + mdat
+
+        // Plant a 2-byte 0x47 pair at stride 188 near the tail of an 8192-byte peek window
+        // (previously triggered MpegTsSyncDetector false positive before IsobmffSyncDetector ran).
+        disguised[7900] = 0x47
+        disguised[7900 + 188] = 0x47
+
+        val detected = DisguisedMediaDetector.detectPayload(disguised, 8192, "image/png")
+        assertEquals(67, detected?.syncOffset)
+        assertEquals("video/mp4", detected?.contentType)
+    }
+
+    @Test
+    fun pngDisguisedFmp4DetectsLargeMoofExceedingPeekWindow() {
+        val pngHeader = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4.toByte(),
+            0x89.toByte(), 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+            0x54, 0x78, 0x9C.toByte(), 0x63, 0x00, 0x01, 0x00, 0x00,
+            0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4.toByte(), 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE.toByte(),
+            0x42, 0x60, 0x82.toByte()
+        )
+        // Build a 12KB moof box (larger than 8KB peek) whose first child is a valid 16-byte mfhd box
+        val moofSize = 12 * 1024
+        val moof = ByteArray(moofSize)
+        moof[0] = ((moofSize ushr 24) and 0xFF).toByte()
+        moof[1] = ((moofSize ushr 16) and 0xFF).toByte()
+        moof[2] = ((moofSize ushr 8) and 0xFF).toByte()
+        moof[3] = (moofSize and 0xFF).toByte()
+        System.arraycopy("moof".encodeToByteArray(), 0, moof, 4, 4)
+        // Child box at offset 8: 16-byte mfhd
+        moof[11] = 16
+        System.arraycopy("mfhd".encodeToByteArray(), 0, moof, 12, 4)
+
+        val disguised = pngHeader + moof
+        val detected = DisguisedMediaDetector.detectPayload(disguised, 8192, "image/png")
+        assertEquals(67, detected?.syncOffset)
+        assertEquals("video/mp4", detected?.contentType)
+    }
+
+    @Test
     fun rewritesMasterAndMediaHlsPlaylistsCompletely() {
         val master = """
             #EXTM3U

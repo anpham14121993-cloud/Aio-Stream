@@ -87,10 +87,18 @@ object MpegTsSyncDetector {
     private fun hasConsecutiveSync(bytes: ByteArray, limit: Int, offset: Int): Boolean {
         val next1 = offset + TS_PACKET_SIZE
         val next2 = offset + TS_PACKET_SIZE * 2
+        val next3 = offset + TS_PACKET_SIZE * 3
+        if (next3 < limit) {
+            return bytes[next1] == TS_SYNC_BYTE &&
+                bytes[next2] == TS_SYNC_BYTE &&
+                bytes[next3] == TS_SYNC_BYTE
+        }
         if (next2 < limit) {
             return bytes[next1] == TS_SYNC_BYTE && bytes[next2] == TS_SYNC_BYTE
         }
-        if (next1 < limit) {
+        // For non-zero offsets, never accept a weak 2-byte match at the tail of the buffer:
+        // random 0x47 pairs 188 bytes apart inside fMP4 moof/mdat payloads otherwise false-positive.
+        if (offset == 0 && next1 < limit) {
             return bytes[next1] == TS_SYNC_BYTE
         }
         return offset == 0 && limit == TS_PACKET_SIZE
@@ -104,14 +112,23 @@ object MpegTsSyncDetector {
 object IsobmffSyncDetector {
     private const val MAX_REASONABLE_BOX_BYTES = 64L * 1024L * 1024L
     private const val MAX_SCAN_OFFSET = 64 * 1024
-    private val START_BOX_TYPES = setOf("ftyp", "styp", "moov", "moof", "sidx")
-    private val FOLLOW_BOX_TYPES = START_BOX_TYPES + setOf("mdat", "free", "skip", "emsg", "prft")
+    private val START_BOX_TYPES = setOf("ftyp", "styp", "moov", "moof", "sidx", "emsg", "prft")
+    private val FOLLOW_BOX_TYPES = START_BOX_TYPES + setOf("mdat", "free", "skip")
+    private val MOOF_CHILD_TYPES = setOf("mfhd", "traf", "pssh", "uuid")
+    private val MOOV_CHILD_TYPES = setOf("mvhd", "trak", "mvex", "udta", "pssh", "meta")
 
     fun detectSyncOffset(bytes: ByteArray, length: Int = bytes.size): Int {
         val limit = length.coerceAtMost(bytes.size)
         if (limit < 12) return -1
         if (isBoxBoundary(bytes, limit, 0, requireFollowUp = false)) {
             return 0
+        }
+        // Fast-path deterministic image wrapper end (PNG IEND+CRC, JPEG EOI, GIF trailer).
+        val wrapperEnd = findImageWrapperEnd(bytes, limit)
+        if (wrapperEnd in 1 until (limit - 7) &&
+            isBoxBoundary(bytes, limit, wrapperEnd, requireFollowUp = false)
+        ) {
+            return wrapperEnd
         }
         val disguisedWrapper = looksLikeWrapperPrefix(bytes, limit)
         val maxOffset = minOf(limit - 8, MAX_SCAN_OFFSET)
@@ -139,10 +156,23 @@ object IsobmffSyncDetector {
             return follow.second in FOLLOW_BOX_TYPES
         }
         if (requireFollowUp) return false
-        if (boxType == "ftyp" && offset + 12 <= limit) {
-            return isPrintableBrand(bytes, offset + 8)
+        return when (boxType) {
+            "ftyp", "styp" -> offset + 12 <= limit && isPrintableBrand(bytes, offset + 8)
+            "moof" -> hasValidChildBox(bytes, limit, offset + 8, MOOF_CHILD_TYPES)
+            "moov" -> hasValidChildBox(bytes, limit, offset + 8, MOOV_CHILD_TYPES)
+            "sidx" -> boxSize >= 32L && offset + 20 <= limit && ((bytes[offset + 8].toInt() and 0xFF) <= 1)
+            else -> false
         }
-        return false
+    }
+
+    private fun hasValidChildBox(
+        bytes: ByteArray,
+        limit: Int,
+        childOffset: Int,
+        allowedChildTypes: Set<String>
+    ): Boolean {
+        val child = readBoxHeader(bytes, limit, childOffset) ?: return false
+        return child.second in allowedChildTypes
     }
 
     private fun readBoxHeader(bytes: ByteArray, limit: Int, offset: Int): Pair<Long, String>? {
@@ -166,6 +196,62 @@ object IsobmffSyncDetector {
             if (c !in 0x20..0x7E) return false
         }
         return true
+    }
+
+    internal fun findImageWrapperEnd(bytes: ByteArray, limit: Int): Int {
+        // PNG: 89 50 4E 47 0D 0A 1A 0A ... IEND + 4-byte CRC
+        if (limit >= 16 &&
+            (bytes[0].toInt() and 0xFF) == 0x89 &&
+            bytes[1] == 'P'.code.toByte() &&
+            bytes[2] == 'N'.code.toByte() &&
+            bytes[3] == 'G'.code.toByte()
+        ) {
+            val maxSearch = minOf(limit - 8, MAX_SCAN_OFFSET)
+            // First try strict PNG chunk walk (starting at byte 8) to avoid matching stray ASCII "IEND".
+            var pos = 8
+            while (pos + 12 <= limit && pos < MAX_SCAN_OFFSET) {
+                val chunkLen = ((bytes[pos].toLong() and 0xFF) shl 24) or
+                    ((bytes[pos + 1].toLong() and 0xFF) shl 16) or
+                    ((bytes[pos + 2].toLong() and 0xFF) shl 8) or
+                    (bytes[pos + 3].toLong() and 0xFF)
+                val isIend = bytes[pos + 4] == 'I'.code.toByte() &&
+                    bytes[pos + 5] == 'E'.code.toByte() &&
+                    bytes[pos + 6] == 'N'.code.toByte() &&
+                    bytes[pos + 7] == 'D'.code.toByte()
+                val nextPos = pos + 12L + chunkLen
+                if (chunkLen < 0L || nextPos > limit.toLong()) break
+                if (isIend && chunkLen == 0L) {
+                    return nextPos.toInt()
+                }
+                pos = nextPos.toInt()
+            }
+            // Fallback scan for literal IEND + 4-byte CRC in minimal dummy PNG headers.
+            for (i in 8..maxSearch) {
+                if (bytes[i] == 'I'.code.toByte() &&
+                    bytes[i + 1] == 'E'.code.toByte() &&
+                    bytes[i + 2] == 'N'.code.toByte() &&
+                    bytes[i + 3] == 'D'.code.toByte()
+                ) {
+                    return i + 8
+                }
+            }
+        }
+        // JPEG: FF D8 FF ... FF D9
+        if (limit >= 6 &&
+            (bytes[0].toInt() and 0xFF) == 0xFF &&
+            (bytes[1].toInt() and 0xFF) == 0xD8 &&
+            (bytes[2].toInt() and 0xFF) == 0xFF
+        ) {
+            val maxSearch = minOf(limit - 2, MAX_SCAN_OFFSET)
+            for (i in 3..maxSearch) {
+                if ((bytes[i].toInt() and 0xFF) == 0xFF &&
+                    (bytes[i + 1].toInt() and 0xFF) == 0xD9
+                ) {
+                    return i + 2
+                }
+            }
+        }
+        return -1
     }
 
     internal fun looksLikeWrapperPrefix(bytes: ByteArray, limit: Int): Boolean {
@@ -222,13 +308,28 @@ object DisguisedMediaDetector {
         ) {
             return null
         }
-        val tsOffset = MpegTsSyncDetector.detectSyncOffset(bytes, length)
-        if (tsOffset >= 0) {
-            return DetectedSegmentPayload(syncOffset = tsOffset, contentType = "video/mp2t")
-        }
         val mp4Offset = IsobmffSyncDetector.detectSyncOffset(bytes, length)
-        if (mp4Offset >= 0) {
+        if (mp4Offset == 0) {
+            return DetectedSegmentPayload(syncOffset = 0, contentType = "video/mp4")
+        }
+        val tsOffset = MpegTsSyncDetector.detectSyncOffset(bytes, length)
+        if (tsOffset == 0) {
+            return DetectedSegmentPayload(syncOffset = 0, contentType = "video/mp2t")
+        }
+        // When both detectors find non-zero candidates, prefer the earliest container boundary
+        // (real wrapper prefixes end near offset 0, whereas accidental payload matches occur deeper).
+        if (mp4Offset > 0 && tsOffset > 0) {
+            return if (mp4Offset <= tsOffset) {
+                DetectedSegmentPayload(syncOffset = mp4Offset, contentType = "video/mp4")
+            } else {
+                DetectedSegmentPayload(syncOffset = tsOffset, contentType = "video/mp2t")
+            }
+        }
+        if (mp4Offset > 0) {
             return DetectedSegmentPayload(syncOffset = mp4Offset, contentType = "video/mp4")
+        }
+        if (tsOffset > 0) {
+            return DetectedSegmentPayload(syncOffset = tsOffset, contentType = "video/mp2t")
         }
         return null
     }

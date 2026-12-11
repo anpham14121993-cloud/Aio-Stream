@@ -878,7 +878,7 @@ class LocalProxyHttpServer(
             return handleRawAssetRequest(session, targetUrl, refererOverride, rangeHeader, isHead, session.hints?.contentType, output)
         }
 
-        val prefixKey = "${session.id}|${targetUrl.substringBefore('?')}"
+        val prefixKey = "${session.id}|${targetUrl.substringBefore('#')}"
         if (isHead || !rangeHeader.isNullOrBlank()) {
             val cached = disguisedPrefixCache[prefixKey]
                 ?: if (!looksLikeKnownPlainSegmentUrl(targetUrl)) probeDisguisedSegmentPrefix(session, targetUrl, refererOverride) else null
@@ -925,14 +925,14 @@ class LocalProxyHttpServer(
                 sendBytes(output, 200, "OK", upstreamType.ifEmpty { "video/mp2t" }, ByteArray(0), isHead = false, keepAlive = false)
                 return false
             }
-            // Peek first 8KB to detect PNG/JPEG/GIF/HTML wrappers around MPEG-TS (`0x47`) OR ISOBMFF/fMP4 (`ftyp`/`styp`/`moov`/`moof`).
-            val peekBuffer = ByteArray(8192)
+            // Peek up to 32KB to detect PNG/JPEG/GIF/HTML wrappers around ISOBMFF/fMP4 (`ftyp`/`styp`/`moov`/`moof`) OR MPEG-TS (`0x47`).
+            val peekBuffer = ByteArray(32 * 1024)
             var peekRead = 0
             while (peekRead < peekBuffer.size) {
                 val n = stream.read(peekBuffer, peekRead, peekBuffer.size - peekRead)
                 if (n < 0) break
                 peekRead += n
-                if (peekRead >= 1024 && DisguisedMediaDetector.detectPayload(peekBuffer, peekRead, upstreamType) != null) {
+                if (peekRead >= 2048 && DisguisedMediaDetector.detectPayload(peekBuffer, peekRead, upstreamType) != null) {
                     break
                 }
             }
@@ -2087,6 +2087,33 @@ class LocalProxyHttpServer(
         }
     }
 
+    private fun copyUpToWithCancelCheck(
+        stream: InputStream,
+        output: OutputStream,
+        resp: Response,
+        maxBytes: Long
+    ) {
+        var remaining = maxBytes.coerceAtLeast(0L)
+        val buf = ByteArray(64 * 1024)
+        val flushTracker = StreamFlushTracker(output)
+        try {
+            while (remaining > 0L) {
+                val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                val n = stream.read(buf, 0, toRead)
+                if (n < 0) break
+                if (n == 0) continue
+                output.write(buf, 0, n)
+                bytesServedCounter.addAndGet(n.toLong())
+                flushTracker.onBytesWritten(n)
+                remaining -= n.toLong()
+            }
+            output.flush()
+        } catch (e: IOException) {
+            runCatching { resp.close() }
+            throw e
+        }
+    }
+
     private fun skipFully(stream: InputStream, bytesToSkip: Long) {
         var remaining = bytesToSkip
         val scratch = ByteArray(8192)
@@ -2164,23 +2191,28 @@ class LocalProxyHttpServer(
         targetUrl: String,
         refererOverride: String?
     ): DetectedSegmentPayload? {
-        val headers = mergeRequestHeaders(session.activeHeaders, refererOverride).toMutableMap()
-        headers["Range"] = "bytes=0-8191"
-        val prefixKey = "${session.id}|${targetUrl.substringBefore('?')}"
-        return runCatching {
+        val baseHeaders = mergeRequestHeaders(session.activeHeaders, refererOverride)
+        val prefixKey = "${session.id}|${targetUrl.substringBefore('#')}"
+        fun executeProbe(useRange: Boolean): DetectedSegmentPayload? {
+            val headers = baseHeaders.toMutableMap()
+            if (useRange) {
+                headers["Range"] = "bytes=0-32767"
+            }
             val (response, _) = executeWithRedirects(targetUrl, headers, isHead = false)
             response.use { resp ->
                 if (!resp.isSuccessful) return null
                 val upstreamType = resp.header("Content-Type")?.trim().orEmpty()
-                val probeBytes = resp.body?.byteStream()?.let { readUpTo(it, 8192) } ?: ByteArray(0)
+                val probeBytes = resp.body?.byteStream()?.let { readUpTo(it, 32 * 1024) } ?: ByteArray(0)
                 val detected = DisguisedMediaDetector.detectPayload(probeBytes, probeBytes.size, upstreamType)
                 if (detected != null && detected.syncOffset > 0) {
                     cacheDisguisedPrefix(prefixKey, detected)
-                    detected
-                } else {
-                    null
+                    return detected
                 }
+                return null
             }
+        }
+        return runCatching {
+            executeProbe(useRange = true) ?: executeProbe(useRange = false)
         }.getOrNull()
     }
 
@@ -2195,9 +2227,11 @@ class LocalProxyHttpServer(
     ): Boolean {
         val skip = detected.syncOffset.toLong()
         val headers = mergeRequestHeaders(session.activeHeaders, refererOverride).toMutableMap()
+        var parsedRange: RangeSpec? = null
         if (!rangeHeader.isNullOrBlank()) {
             when (val parsed = RangeHeaderParser.parse(rangeHeader, null)) {
                 is RangeParseResult.SingleRange -> {
+                    parsedRange = parsed.spec
                     val upStart = parsed.spec.start + skip
                     val upEnd = parsed.spec.endInclusive?.let { it + skip }
                     headers["Range"] = if (upEnd != null) "bytes=$upStart-$upEnd" else "bytes=$upStart-"
@@ -2216,6 +2250,48 @@ class LocalProxyHttpServer(
             }
             val outHeaders = LinkedHashMap<String, String>()
             outHeaders["Accept-Ranges"] = resp.header("Accept-Ranges") ?: "bytes"
+            val upstreamLen = resp.header("Content-Length")?.toLongOrNull()
+
+            // If client requested a Range but upstream ignored it and returned full 200 OK from byte 0,
+            // slice accurately after stripping the disguised prefix so seeking never delivers misaligned bytes.
+            val rangeSpec = parsedRange
+            if (rangeSpec != null && resp.code == 200) {
+                val decodedTotal = upstreamLen?.let { (it - skip).coerceAtLeast(0L) }
+                val reqStart = rangeSpec.start.coerceAtLeast(0L)
+                if (decodedTotal != null && reqStart >= decodedTotal) {
+                    val errHeaders = LinkedHashMap<String, String>()
+                    errHeaders["Content-Range"] = "bytes */$decodedTotal"
+                    errHeaders["Content-Length"] = "0"
+                    writeResponseHeader(output, 416, statusReason(416), "text/plain; charset=utf-8", errHeaders, keepAlive = false)
+                    return false
+                }
+                val effEnd = when {
+                    rangeSpec.endInclusive != null && decodedTotal != null ->
+                        minOf(rangeSpec.endInclusive, decodedTotal - 1L)
+                    rangeSpec.endInclusive != null -> rangeSpec.endInclusive
+                    decodedTotal != null -> decodedTotal - 1L
+                    else -> null
+                }
+                val sliceLen = effEnd?.let { (it - reqStart + 1L).coerceAtLeast(0L) }
+                if (effEnd != null) {
+                    outHeaders["Content-Range"] = "bytes $reqStart-$effEnd/${decodedTotal ?: "*"}"
+                }
+                if (sliceLen != null) {
+                    outHeaders["Content-Length"] = sliceLen.toString()
+                }
+                val outCode = if (effEnd != null) 206 else 200
+                writeResponseHeader(output, outCode, statusReason(outCode), detected.contentType, outHeaders, keepAlive = false)
+                if (isHead) return false
+                val stream = resp.body?.byteStream() ?: return false
+                skipFully(stream, skip + reqStart)
+                if (sliceLen != null) {
+                    copyUpToWithCancelCheck(stream, output, resp, sliceLen)
+                } else {
+                    copyStreamWithCancelCheck(stream, output, resp)
+                }
+                return false
+            }
+
             val upstreamCr = resp.header("Content-Range")
             if (upstreamCr != null) {
                 val parsedCr = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE).matchEntire(upstreamCr.trim())
@@ -2228,15 +2304,14 @@ class LocalProxyHttpServer(
                     outHeaders["Content-Range"] = upstreamCr
                 }
             }
-            val upstreamLen = resp.header("Content-Length")?.toLongOrNull()
             if (upstreamLen != null) {
-                val adjLen = if (rangeHeader.isNullOrBlank()) (upstreamLen - skip).coerceAtLeast(0L) else upstreamLen
+                val adjLen = if (resp.code == 200) (upstreamLen - skip).coerceAtLeast(0L) else upstreamLen
                 outHeaders["Content-Length"] = adjLen.toString()
             }
             writeResponseHeader(output, resp.code, statusReason(resp.code), detected.contentType, outHeaders, keepAlive = false)
             if (isHead) return false
             val stream = resp.body?.byteStream() ?: return false
-            if (rangeHeader.isNullOrBlank() || resp.code == 200) {
+            if (resp.code == 200) {
                 skipFully(stream, skip)
             }
             copyStreamWithCancelCheck(stream, output, resp)
