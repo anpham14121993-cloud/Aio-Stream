@@ -138,6 +138,88 @@ internal object Hdr10ToDv81RpuGenerator {
     }
 
     /**
+     * SMPTE ST 2084 (PQ) EOTF converting a 12-bit Dolby Vision PQ code value
+     * (`0..4095`) back into absolute luminance in nits (cd/m²).
+     */
+    fun pq12ToNits(pq12: Int): Double = DoviBridge.pq12ToNits(pq12)
+
+    /**
+     * Content-adaptive CM v2.9 Level 2 VS10 trim computation ("1:1 wherever it fits"):
+     *
+     * 1. **Bright headroom-safe relief**: When a scene/film already fits comfortably
+     *    inside [Vs10TrimParams.targetPeakNits] AND has high average picture level
+     *    (`sceneAvgNits`), eases slope/offset/power/chroma/saturation back toward
+     *    CM v2.9 neutral (`2048`) so bright shots aren't double-boosted or washed out.
+     * 2. **Highlight saturation guard**: When high-luminance content compresses into
+     *    a bright average frame, gently reigns in chroma/saturation boost to prevent
+     *    clipped neon, fire, or orange skin tones.
+     * 3. **Dark black-floor protection**: When a scene is very dark (`sceneAvgNits < 14`),
+     *    tames `trimOffset` closer to `2048` to avoid grey raised blacks / fogged
+     *    letterbox bars, while keeping `trimPower`/`trimSlope` shadow separation intact.
+     */
+    fun computeAdaptiveTrimParams(
+        baseTrim: Vs10TrimParams,
+        scenePeakNits: Double,
+        sceneAvgNits: Double
+    ): Vs10TrimParams {
+        val ceiling = baseTrim.targetPeakNits.coerceIn(100, 10000).toDouble()
+        val safePeak = scenePeakNits.coerceIn(20.0, 10000.0)
+        val safeAvg = sceneAvgNits.coerceIn(0.5, safePeak)
+
+        // 1. How well the scene peak already fits inside the display/projector ceiling.
+        val peakFit = when {
+            safePeak <= ceiling * 0.90 -> 1.0
+            safePeak >= ceiling * 1.65 -> 0.0
+            else -> 1.0 - (safePeak - ceiling * 0.90) / (ceiling * 0.75)
+        }.coerceIn(0.0, 1.0)
+
+        // Bright average scenes don't need aggressive shadow/midtone boost; dark scenes (<25 nits) keep 0 relief.
+        val brightAvgThreshold = maxOf(75.0, ceiling * 0.28)
+        val avgBright = ((safeAvg - 25.0) / (brightAvgThreshold - 25.0).coerceAtLeast(10.0))
+            .coerceIn(0.0, 1.0)
+        val relief = (peakFit * avgBright * 0.85).coerceIn(0.0, 0.85)
+
+        // 2. Highlight saturation guard on bright-average scenes exceeding display headroom.
+        val satClipGuard = if (safePeak > ceiling * 0.85 && safeAvg > 45.0) {
+            val peakExcess = ((safePeak - ceiling * 0.85) / (ceiling * 0.65)).coerceIn(0.0, 1.0)
+            val avgHigh = ((safeAvg - 45.0) / 110.0).coerceIn(0.0, 1.0)
+            (peakExcess * avgHigh * 0.35).coerceIn(0.0, 0.35)
+        } else {
+            0.0
+        }
+
+        // 3. Dark-scene black-floor guard: damp additive trimOffset while retaining S-curve power/slope.
+        val darknessFactor = ((14.0 - safeAvg) / 11.0).coerceIn(0.0, 1.0)
+
+        val adaptedSlope = lerpInt(baseTrim.trimSlope, 2048, relief * 0.85)
+        val relievedOffset = lerpInt(baseTrim.trimOffset, 2048, relief * 0.95)
+        val darkOffsetCap = 2048 + ((relievedOffset - 2048) * 0.45).roundToInt()
+        val adaptedOffset = lerpInt(relievedOffset, darkOffsetCap, darknessFactor)
+        val adaptedPower = lerpInt(baseTrim.trimPower, 2048, relief * 0.78)
+
+        val colorRelief = maxOf(relief * 0.72, satClipGuard).coerceIn(0.0, 0.85)
+        val adaptedChroma = lerpInt(baseTrim.trimChromaWeight, 2048, colorRelief)
+        val adaptedSat = lerpInt(baseTrim.trimSaturationGain, 2048, colorRelief)
+        val adaptedMsWeight = if (baseTrim.msWeight >= 0) {
+            lerpInt(baseTrim.msWeight, 2048, relief * 0.70)
+        } else {
+            -1
+        }
+
+        return baseTrim.copy(
+            trimSlope = adaptedSlope.coerceIn(0, 4095),
+            trimOffset = adaptedOffset.coerceIn(0, 4095),
+            trimPower = adaptedPower.coerceIn(0, 4095),
+            trimChromaWeight = adaptedChroma.coerceIn(0, 4095),
+            trimSaturationGain = adaptedSat.coerceIn(0, 4095),
+            msWeight = adaptedMsWeight.coerceIn(-1, 4095)
+        )
+    }
+
+    private fun lerpInt(a: Int, b: Int, t: Double): Int =
+        (a + (b - a) * t.coerceIn(0.0, 1.0)).roundToInt()
+
+    /**
      * Builds a Profile 8.1 UNSPEC62 RPU NAL (including `0x7C 0x01` HEVC header
      * and RBSP emulation prevention) with Level 1 (static or dynamic HDR10+),
      * dual Level 2 VS10 projector trims (100 nits & 600 nits), and Level 6.
@@ -163,12 +245,20 @@ internal object Hdr10ToDv81RpuGenerator {
         val sourceMeta = parseHdrStaticInfo(hdrStaticInfo)
         val ceilingNits = trim.targetPeakNits.coerceIn(100, 10000)
 
-        val effectivePeakNits = if (dynamicPeakNits != null && dynamicPeakNits > 10.0) {
-            // Preserve per-scene HDR10+ dynamic range below the projector ceiling
-            dynamicPeakNits.coerceIn(50.0, ceilingNits.toDouble())
-        } else {
-            ceilingNits.toDouble()
+        val staticSourcePeak = when {
+            sourceMeta != null && sourceMeta.maxCll in 80..10000 -> sourceMeta.maxCll.toDouble()
+            sourceMeta != null && sourceMeta.maxMasteringNits in 100..10000 ->
+                sourceMeta.maxMasteringNits.coerceAtMost(4000).toDouble()
+            else -> ceilingNits.toDouble()
         }
+
+        val rawScenePeak = if (dynamicPeakNits != null && dynamicPeakNits > 10.0) {
+            dynamicPeakNits.coerceIn(50.0, 10000.0)
+        } else {
+            staticSourcePeak
+        }
+
+        val effectivePeakNits = rawScenePeak.coerceIn(50.0, ceilingNits.toDouble())
 
         val minMaster0001 = when {
             sourceMeta != null && sourceMeta.minMastering0001Nits in 1..500 -> sourceMeta.minMastering0001Nits
@@ -179,16 +269,29 @@ internal object Hdr10ToDv81RpuGenerator {
 
         val l1MinPq = sourceMinPq
         val l1MaxPq = nitsToPq12(effectivePeakNits).coerceIn(l1MinPq + 1, 4095)
-        val l1AvgNits = if (dynamicAvgNits != null && dynamicAvgNits > 0.5) {
-            dynamicAvgNits.coerceIn(5.0, effectivePeakNits)
-        } else {
-            (effectivePeakNits * 0.08).coerceIn(10.0, 100.0)
+        val rawSceneAvg = when {
+            dynamicAvgNits != null && dynamicAvgNits > 0.5 -> dynamicAvgNits.coerceIn(1.0, rawScenePeak)
+            sourceMeta != null && sourceMeta.maxFall in 1..2000 ->
+                sourceMeta.maxFall.toDouble().coerceIn(4.0, (rawScenePeak * 0.65).coerceAtLeast(8.0))
+            else -> (effectivePeakNits * 0.08).coerceIn(10.0, 100.0)
         }
+        val maxSafeL1Avg = (effectivePeakNits * 0.65).coerceAtLeast(3.0)
+        val l1AvgNits = rawSceneAvg.coerceIn(3.0, maxSafeL1Avg)
         val l1AvgPq = nitsToPq12(l1AvgNits).coerceIn(l1MinPq, l1MaxPq)
 
-        val l6MaxMaster = ceilingNits.coerceIn(100, 10000)
+        val adaptiveTrim = computeAdaptiveTrimParams(
+            baseTrim = trim,
+            scenePeakNits = rawScenePeak,
+            sceneAvgNits = rawSceneAvg
+        )
+
+        val l6MaxMaster = if (sourceMeta != null && sourceMeta.maxMasteringNits in 100..10000) {
+            minOf(sourceMeta.maxMasteringNits, ceilingNits).coerceIn(100, 10000)
+        } else {
+            ceilingNits.coerceIn(100, 10000)
+        }
         val l6MaxCll = effectivePeakNits.roundToInt().coerceIn(50, 10000)
-        val l6MaxFall = l1AvgNits.roundToInt().coerceIn(5, l6MaxCll)
+        val l6MaxFall = l1AvgNits.roundToInt().coerceIn(3, l6MaxCll)
 
         val bw = BitWriter()
         // 1. RPU prefix byte (0x19 = 25)
@@ -273,9 +376,9 @@ internal object Hdr10ToDv81RpuGenerator {
         bw.writeBits(l1AvgPq, 12)
         bw.writeBits(0, 4)
 
-        // Block 2 & 3: Level 2 VS10 trims at 100 nits and 600 nits (11 bytes each)
-        writeLevel2Block(bw, L2_TARGET_100_NITS_PQ12, trim)
-        writeLevel2Block(bw, L2_TARGET_600_NITS_PQ12, trim)
+        // Block 2 & 3: Level 2 adaptive VS10 trims at 100 nits and 600 nits (11 bytes each)
+        writeLevel2Block(bw, L2_TARGET_100_NITS_PQ12, adaptiveTrim)
+        writeLevel2Block(bw, L2_TARGET_600_NITS_PQ12, adaptiveTrim)
 
         // Block 4: Level 6 (mastering luminance + MaxCLL + MaxFALL -> 8 bytes)
         bw.writeUe(8)
@@ -465,6 +568,8 @@ internal object Hdr10ToDv81RpuGenerator {
         val targetMaxPq = nitsToPq12(trim.targetPeakNits.coerceIn(100, 10000).toDouble())
         val keptBlocks = ArrayList<Pair<Int, ByteArray>>(origBlockCount + 2)
         var sawLevel1 = false
+        var origScenePeakNits: Double? = null
+        var origSceneAvgNits: Double? = null
 
         for (i in 0 until origBlockCount) {
             val blockLen = r.ue().toInt()
@@ -485,6 +590,8 @@ internal object Hdr10ToDv81RpuGenerator {
                     val minPq = ((payload[0].toInt() and 0xFF) shl 4) or ((payload[1].toInt() and 0xF0) ushr 4)
                     val maxPq = ((payload[1].toInt() and 0x0F) shl 8) or (payload[2].toInt() and 0xFF)
                     val avgPq = ((payload[3].toInt() and 0xFF) shl 4) or ((payload[4].toInt() and 0xF0) ushr 4)
+                    origScenePeakNits = pq12ToNits(maxPq)
+                    origSceneAvgNits = pq12ToNits(avgPq)
                     val newMaxPq = minOf(maxPq, targetMaxPq).coerceAtLeast(minPq + 1)
                     val newAvgPq = minOf(avgPq, newMaxPq).coerceIn(minPq, newMaxPq)
                     val patched = ByteArray(5)
@@ -503,10 +610,12 @@ internal object Hdr10ToDv81RpuGenerator {
         // Reassemble output bitstream:
         // 1. Copy every bit from bit 0 up to extStartBit verbatim, clamping ONLY source_max_pq if present
         val bw = BitWriter()
+        var origSourceMaxNitsFallback: Double? = null
         if (hasFixedDmBlock) {
             val sourceMaxBitPos = dmFixedStartBit + SOURCE_MAX_PQ_BIT_OFFSET
             bw.copyBitsFrom(buf, 0, sourceMaxBitPos)
             val origSourceMaxPq = readBitsAt(buf, sourceMaxBitPos, 12)
+            origSourceMaxNitsFallback = pq12ToNits(origSourceMaxPq)
             val clampedSourceMaxPq = minOf(origSourceMaxPq, targetMaxPq).coerceIn(200, 4095)
             bw.writeBits(clampedSourceMaxPq, 12)
             bw.copyBitsFrom(buf, sourceMaxBitPos + 12, extStartBit - (sourceMaxBitPos + 12))
@@ -536,8 +645,13 @@ internal object Hdr10ToDv81RpuGenerator {
                 bw.writeBits(b.toInt() and 0xFF, 8)
             }
         }
-        writeLevel2Block(bw, L2_TARGET_100_NITS_PQ12, trim)
-        writeLevel2Block(bw, L2_TARGET_600_NITS_PQ12, trim)
+        val scenePeakForTrim = (origScenePeakNits ?: origSourceMaxNitsFallback ?: trim.targetPeakNits.toDouble())
+            .coerceAtLeast(50.0)
+        val sceneAvgForTrim = (origSceneAvgNits ?: (scenePeakForTrim * 0.08).coerceIn(10.0, 100.0))
+            .coerceAtLeast(1.0)
+        val adaptiveTrim = computeAdaptiveTrimParams(trim, scenePeakForTrim, sceneAvgForTrim)
+        writeLevel2Block(bw, L2_TARGET_100_NITS_PQ12, adaptiveTrim)
+        writeLevel2Block(bw, L2_TARGET_600_NITS_PQ12, adaptiveTrim)
 
         val rewritten = finalizeUnSpec62Nal(bw)
         val verifiedProfile = verifyRpuProfile(rewritten)
@@ -579,20 +693,49 @@ internal object Hdr10ToDv81RpuGenerator {
         return nal
     }
 
+    data class RpuL2Snapshot(
+        val targetMaxPq: Int,
+        val trimSlope: Int,
+        val trimOffset: Int,
+        val trimPower: Int,
+        val trimChromaWeight: Int,
+        val trimSaturationGain: Int,
+        val msWeight: Int
+    )
+
+    data class RpuL6Snapshot(
+        val maxMasteringNits: Int,
+        val minMastering0001Nits: Int,
+        val maxCll: Int,
+        val maxFall: Int
+    )
+
+    data class RpuDmInspection(
+        val profile: Int,
+        val l1MinPq: Int?,
+        val l1MaxPq: Int?,
+        val l1AvgPq: Int?,
+        val l2Blocks: List<RpuL2Snapshot>,
+        val l6: RpuL6Snapshot?
+    )
+
     /**
      * Pure-Kotlin mirror of `app/src/main/cpp/dovi_rpu_guard.h::check(..., escaped=true)`
      * for unit tests and pre-flight verification. Returns the parsed Dolby Vision
      * profile (`5`, `7`, `8`, ...) or `-1` on any error.
      */
-    internal fun verifyRpuProfile(nal: ByteArray): Int {
-        if (nal.size < 25) return -1
+    internal fun verifyRpuProfile(nal: ByteArray): Int =
+        verifyAndInspectRpu(nal)?.profile ?: -1
+
+    internal fun verifyAndInspectRpu(nal: ByteArray): RpuDmInspection? {
+        if (nal.size < 25) return null
         if ((nal[0].toInt() and 0xFF) != NAL_HEADER_BYTE0 ||
             (nal[1].toInt() and 0xFF) != NAL_HEADER_BYTE1 ||
             (nal[2].toInt() and 0xFF) != RPU_NAL_PREFIX ||
             (nal[3].toInt() and 0xFF) != 8 ||
             (nal[4].toInt() and 0xFF) != 9
         ) {
-            return -1
+            return null
         }
         val buf = ByteArray(nal.size - 2)
         var n = 0
@@ -610,17 +753,17 @@ internal object Hdr10ToDv81RpuGenerator {
         }
         var end = n
         while (end > 0 && buf[end - 1].toInt() == 0) end--
-        if (end < 10 || (buf[end - 1].toInt() and 0xFF) != 0x80) return -1
+        if (end < 10 || (buf[end - 1].toInt() and 0xFF) != 0x80) return null
 
         val storedCrc =
             ((buf[end - 5].toInt() and 0xFF) shl 24) or
                 ((buf[end - 4].toInt() and 0xFF) shl 16) or
                 ((buf[end - 3].toInt() and 0xFF) shl 8) or
                 (buf[end - 2].toInt() and 0xFF)
-        if (crc32Mpeg2(buf, 1, end - 6) != storedCrc) return -1
+        if (crc32Mpeg2(buf, 1, end - 6) != storedCrc) return null
 
         val r = BitReader(buf, end - 5)
-        if (r.bits(8) != 25L) return -1
+        if (r.bits(8) != 25L) return null
         val rpuType = r.bits(6)
         val rpuFormat = r.bits(11)
         val vdrRpuProfile = r.bits(4)
@@ -650,16 +793,16 @@ internal object Hdr10ToDv81RpuGenerator {
                 elSpatial = r.bit()
                 disableResidual = r.bit()
             }
-            if (r.failed || coefDataType > 1L) return -1
+            if (r.failed || coefDataType > 1L) return null
         }
         val dmPresent = r.bit()
         val usePrev = r.bit()
         if (usePrev) r.ue()
-        if (r.failed) return -1
+        if (r.failed) return null
         if (rpuType != 2L || vdrRpuLevel != 0L || blBdM8 != 2L || elBdM8 != 2L ||
             vdrBdM8 > 6L || log2Denom > 23L
         ) {
-            return -1
+            return null
         }
 
         val profile = when (vdrRpuProfile) {
@@ -678,25 +821,25 @@ internal object Hdr10ToDv81RpuGenerator {
             val pieces = LongArray(3)
             for (i in 0 until 3) {
                 val pivotsM2 = r.ue()
-                if (r.failed || pivotsM2 > 7L) return -1
+                if (r.failed || pivotsM2 > 7L) return null
                 pieces[i] = pivotsM2 + 1L
                 r.skip(((pivotsM2 + 2L) * blBits).toInt())
             }
             val nlq = (rpuFormat and 0x700L) == 0L && !disableResidual
             if (nlq) {
-                if (r.bits(3) != 0L) return -1
+                if (r.bits(3) != 0L) return null
                 r.skip(2 * blBits)
             }
             r.ue(); r.ue()
             for (count in pieces) {
                 for (p in 0 until count) {
                     val mappingIdc = r.ue()
-                    if (r.failed) return -1
+                    if (r.failed) return null
                     when (mappingIdc) {
                         0L -> {
                             val orderM1 = r.ue()
-                            if (r.failed || orderM1 > 1L) return -1
-                            if (orderM1 == 0L && r.bit()) return -1
+                            if (r.failed || orderM1 > 1L) return null
+                            if (orderM1 == 0L && r.bit()) return null
                             for (k in 0 until orderM1 + 2L) {
                                 if (cdt0) r.ue()
                                 r.skip(coefBits)
@@ -704,7 +847,7 @@ internal object Hdr10ToDv81RpuGenerator {
                         }
                         1L -> {
                             val orderM1 = r.bits(2)
-                            if (r.failed || orderM1 > 2L) return -1
+                            if (r.failed || orderM1 > 2L) return null
                             if (cdt0) r.ue()
                             r.skip(coefBits)
                             for (k in 0 until (orderM1 + 1L) * 7L) {
@@ -712,7 +855,7 @@ internal object Hdr10ToDv81RpuGenerator {
                                 r.skip(coefBits)
                             }
                         }
-                        else -> return -1
+                        else -> return null
                     }
                 }
             }
@@ -725,28 +868,72 @@ internal object Hdr10ToDv81RpuGenerator {
                     }
                 }
             }
-            if (r.failed) return -1
+            if (r.failed) return null
         }
+
+        var l1MinPq: Int? = null
+        var l1MaxPq: Int? = null
+        var l1AvgPq: Int? = null
+        val l2Blocks = ArrayList<RpuL2Snapshot>(2)
+        var l6Block: RpuL6Snapshot? = null
 
         if (dmPresent) {
             r.ue(); r.ue(); r.ue()
             if (reserved3 != 1L) {
                 r.skip(VDR_DM_FIXED_BITS)
             }
-            if (r.failed) return -1
+            if (r.failed) return null
             val blockCount = r.ue()
-            if (r.failed || blockCount > 255L) return -1
+            if (r.failed || blockCount > 255L) return null
             r.align()
             for (i in 0 until blockCount) {
                 val length = r.ue()
-                r.bits(8)
-                if (r.failed || length > (r.remaining() / 8).toLong()) return -1
-                r.skip((length * 8L).toInt())
+                val level = r.bits(8).toInt()
+                if (r.failed || length > (r.remaining() / 8).toLong()) return null
+                when {
+                    level == 1 && length == 5L -> {
+                        l1MinPq = r.bits(12).toInt()
+                        l1MaxPq = r.bits(12).toInt()
+                        l1AvgPq = r.bits(12).toInt()
+                        r.skip(4)
+                    }
+                    level == 2 && length == 11L -> {
+                        val targetMaxPq = r.bits(12).toInt()
+                        val trimSlope = r.bits(12).toInt()
+                        val trimOffset = r.bits(12).toInt()
+                        val trimPower = r.bits(12).toInt()
+                        val trimChromaWeight = r.bits(12).toInt()
+                        val trimSaturationGain = r.bits(12).toInt()
+                        val rawMs = r.bits(13).toInt()
+                        val msWeight = if ((rawMs and 0x1000) != 0) rawMs or -0x2000 else rawMs
+                        r.skip(3)
+                        l2Blocks.add(
+                            RpuL2Snapshot(
+                                targetMaxPq = targetMaxPq,
+                                trimSlope = trimSlope,
+                                trimOffset = trimOffset,
+                                trimPower = trimPower,
+                                trimChromaWeight = trimChromaWeight,
+                                trimSaturationGain = trimSaturationGain,
+                                msWeight = msWeight
+                            )
+                        )
+                    }
+                    level == 6 && length == 8L -> {
+                        l6Block = RpuL6Snapshot(
+                            maxMasteringNits = r.bits(16).toInt(),
+                            minMastering0001Nits = r.bits(16).toInt(),
+                            maxCll = r.bits(16).toInt(),
+                            maxFall = r.bits(16).toInt()
+                        )
+                    }
+                    else -> r.skip((length * 8L).toInt())
+                }
             }
             // Ensure no stray CM v4.0 block is accidentally triggered
-            if (r.remaining() + 40 >= 56) return -1
+            if (r.remaining() + 40 >= 56) return null
         }
-        return if (r.failed) -1 else profile
+        return if (r.failed) null else RpuDmInspection(profile, l1MinPq, l1MaxPq, l1AvgPq, l2Blocks, l6Block)
     }
 
     /** Returns true if a length-delimited HEVC sample already carries an UNSPEC62 RPU NAL. */

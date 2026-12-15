@@ -42,10 +42,7 @@ internal class DolbyVisionMatroskaTransformer(
 
     private var lastTransformedLength = 0
     private var hdr10ToDv81RpuNal: ByteArray? = null
-    private var hdr10StaticInfoForTrack: ByteArray? = null
-    private var lastDynamicPeakPq = -1
-    private var lastDynamicAvgPq = -1
-    private var cachedDynamicRpuNal: ByteArray? = null
+    private val hdr10PlusSmoother = Hdr10PlusVs10RpuSmoother(preset = vs10Preset)
     private var loggedDynamicHdr10Plus = false
     private val vs10RewriteScratch = ExposedByteArrayOutputStream(64 * 1024)
 
@@ -251,15 +248,13 @@ internal class DolbyVisionMatroskaTransformer(
 
     override fun configureHdr10ToDv81Track(hdrStaticInfo: ByteArray?): String? {
         if (!vs10HdrActive) return null
-        hdr10StaticInfoForTrack = hdrStaticInfo?.copyOf()
+        val staticInfoCopy = hdrStaticInfo?.copyOf()
         val nal = Hdr10ToDv81RpuGenerator.buildAndValidateProfile81Nal(
-            hdrStaticInfo = hdr10StaticInfoForTrack,
+            hdrStaticInfo = staticInfoCopy,
             preset = vs10Preset
         ) ?: return null
         hdr10ToDv81RpuNal = nal
-        lastDynamicPeakPq = -1
-        lastDynamicAvgPq = -1
-        cachedDynamicRpuNal = null
+        hdr10PlusSmoother.reset(staticInfoCopy)
         loggedDynamicHdr10Plus = false
         android.util.Log.i(
             TAG,
@@ -362,7 +357,7 @@ internal class DolbyVisionMatroskaTransformer(
                             "AIO_VS10: MKV dynamic HDR10+ -> DV8.1 L1 active (first frame peak=${dynLum.peakNits} avg=${dynLum.avgNits})"
                         )
                     }
-                    resolveDynamicProfile81Rpu(dynLum, syntheticRpu)
+                    hdr10PlusSmoother.resolve(dynLum, sampleTimeUs, syntheticRpu)
                 } else {
                     syntheticRpu
                 }
@@ -464,33 +459,6 @@ internal class DolbyVisionMatroskaTransformer(
         }
         val dvResult = finishScratch()
         return stripHdr10PlusIfEnabled(dvResult, lastTransformedLength, nalUnitLengthFieldLength) ?: dvResult
-    }
-
-    private fun resolveDynamicProfile81Rpu(
-        lum: Hdr10PlusSeiParser.FrameLuminance,
-        fallbackStaticRpu: ByteArray
-    ): ByteArray {
-        val clampedPeak = lum.peakNits.coerceIn(50.0, vs10Preset.targetPeakNits.toDouble())
-        val clampedAvg = lum.avgNits.coerceIn(5.0, clampedPeak)
-        val peakPq = Hdr10ToDv81RpuGenerator.nitsToPq12(clampedPeak)
-        val avgPq = Hdr10ToDv81RpuGenerator.nitsToPq12(clampedAvg)
-        val cached = cachedDynamicRpuNal
-        if (cached != null && peakPq == lastDynamicPeakPq && avgPq == lastDynamicAvgPq) {
-            return cached
-        }
-        val built = Hdr10ToDv81RpuGenerator.buildProfile81UnSpec62Nal(
-            hdrStaticInfo = hdr10StaticInfoForTrack,
-            preset = vs10Preset,
-            dynamicPeakNits = clampedPeak,
-            dynamicAvgNits = clampedAvg
-        )
-        if (Hdr10ToDv81RpuGenerator.verifyRpuProfile(built) != 8) {
-            return fallbackStaticRpu
-        }
-        lastDynamicPeakPq = peakPq
-        lastDynamicAvgPq = avgPq
-        cachedDynamicRpuNal = built
-        return built
     }
 
     private fun finishScratch(): ByteArray {

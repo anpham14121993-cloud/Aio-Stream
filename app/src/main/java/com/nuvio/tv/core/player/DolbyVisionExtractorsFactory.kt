@@ -527,10 +527,7 @@ private class NativeOptimizedVideoTrackOutput(
     private var injectingHdr10ToDv81 = false
     private var rewritingNativeDvVs10 = false
     private var hdr10ToDv81RpuNal: ByteArray? = null
-    private var hdr10StaticInfoForTrack: ByteArray? = null
-    private var lastDynamicPeakPq = -1
-    private var lastDynamicAvgPq = -1
-    private var cachedDynamicRpuNal: ByteArray? = null
+    private val hdr10PlusSmoother = Hdr10PlusVs10RpuSmoother(preset = vs10Preset)
     private var loggedDynamicHdr10Plus = false
     private var profile: Int? = null
     private var codecs: String? = null
@@ -574,10 +571,8 @@ private class NativeOptimizedVideoTrackOutput(
         injectingHdr10ToDv81 = false
         rewritingNativeDvVs10 = false
         hdr10ToDv81RpuNal = null
-        hdr10StaticInfoForTrack = format.colorInfo?.hdrStaticInfo?.copyOf()
-        lastDynamicPeakPq = -1
-        lastDynamicAvgPq = -1
-        cachedDynamicRpuNal = null
+        val staticInfoCopy = format.colorInfo?.hdrStaticInfo?.copyOf()
+        hdr10PlusSmoother.reset(staticInfoCopy)
         loggedDynamicHdr10Plus = false
         nalLengthFieldLength = parseNalLengthFieldLength(format)
         // The SOURCE profile for the HUD / diagnostics (the codecs rewrite below says 8 for converted P7;
@@ -617,7 +612,7 @@ private class NativeOptimizedVideoTrackOutput(
             format.colorInfo?.colorTransfer == C.COLOR_TRANSFER_ST2084
         ) {
             val nal = Hdr10ToDv81RpuGenerator.buildAndValidateProfile81Nal(
-                hdrStaticInfo = hdr10StaticInfoForTrack,
+                hdrStaticInfo = staticInfoCopy,
                 preset = vs10Preset
             )
             if (nal != null) {
@@ -800,7 +795,7 @@ private class NativeOptimizedVideoTrackOutput(
                         "AIO_VS10: $nalFormat dynamic HDR10+ -> DV8.1 L1 active (peak=${dynLum.peakNits} avg=${dynLum.avgNits})"
                     )
                 }
-                resolveDynamicProfile81Rpu(dynLum, syntheticRpu)
+                hdr10PlusSmoother.resolve(dynLum, timeUs, syntheticRpu)
             } else {
                 syntheticRpu
             }
@@ -904,33 +899,6 @@ private class NativeOptimizedVideoTrackOutput(
             System.arraycopy(pendingBuf, sampleEnd, pendingBuf, 0, carrySize)
         }
         pendingLen = carrySize
-    }
-
-    private fun resolveDynamicProfile81Rpu(
-        lum: Hdr10PlusSeiParser.FrameLuminance,
-        fallbackStaticRpu: ByteArray
-    ): ByteArray {
-        val clampedPeak = lum.peakNits.coerceIn(50.0, vs10Preset.targetPeakNits.toDouble())
-        val clampedAvg = lum.avgNits.coerceIn(5.0, clampedPeak)
-        val peakPq = Hdr10ToDv81RpuGenerator.nitsToPq12(clampedPeak)
-        val avgPq = Hdr10ToDv81RpuGenerator.nitsToPq12(clampedAvg)
-        val cached = cachedDynamicRpuNal
-        if (cached != null && peakPq == lastDynamicPeakPq && avgPq == lastDynamicAvgPq) {
-            return cached
-        }
-        val built = Hdr10ToDv81RpuGenerator.buildProfile81UnSpec62Nal(
-            hdrStaticInfo = hdr10StaticInfoForTrack,
-            preset = vs10Preset,
-            dynamicPeakNits = clampedPeak,
-            dynamicAvgNits = clampedAvg
-        )
-        if (Hdr10ToDv81RpuGenerator.verifyRpuProfile(built) != 8) {
-            return fallbackStaticRpu
-        }
-        lastDynamicPeakPq = peakPq
-        lastDynamicAvgPq = avgPq
-        cachedDynamicRpuNal = built
-        return built
     }
 
     private companion object {
