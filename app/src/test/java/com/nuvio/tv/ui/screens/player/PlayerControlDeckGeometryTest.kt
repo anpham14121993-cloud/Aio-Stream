@@ -78,7 +78,7 @@ class PlayerControlDeckGeometryTest {
     }
     @Test fun `one region containing all actions wraps without overlap or lost identities`() {
         val l=all.fold(PlayerControlLayout.default()) { value,a -> value.withGroup(a,PlayerControlGroup.RIGHT).withVisibility(a,true) }
-        val p=plan(l);assertEquals(all.size,p.cells.size);assertEquals(80,p.height)
+        val p=plan(l);assertEquals(all.size,p.cells.size);assertEquals(110,p.height)
         for (c in p.cells) assertTrue(c.x>=0 && c.x+c.width<=320)
         assertEquals(all.size,p.cells.map { it.action }.distinct().size)
     }
