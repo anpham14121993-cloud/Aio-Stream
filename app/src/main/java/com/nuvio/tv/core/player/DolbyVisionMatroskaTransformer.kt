@@ -54,6 +54,10 @@ internal class DolbyVisionMatroskaTransformer(
     private val vs10HdrActive: Boolean
         get() = !stripRpuOnly && activeVs10Config.current.hdr10OrPlusActive
 
+    private var trackDeclaredCodecs: String? = null
+    private var trackDeclaredProfile: Int? = null
+    private var trackIsDeclaredDv: Boolean = false
+
     private val vs10NativeDvActive: Boolean
         get() = !stripRpuOnly && activeVs10Config.current.nativeDvActive
 
@@ -158,9 +162,9 @@ internal class DolbyVisionMatroskaTransformer(
         pendingRpuPreConverted = false
         if (blockAdditionalData == null) return null
         if (stripRpuOnly) return ByteArray(0)
-        val profile = resolveProfile(null, dolbyVisionConfigBytes)
+        val profile = resolveEffectiveProfile(dolbyVisionConfigBytes)
         if (!config.shouldConvert(profile)) {
-            if (vs10NativeDvActive && profile != null) {
+            if (vs10NativeDvActive && (profile != null || trackIsDeclaredDv)) {
                 val rewritten = Hdr10ToDv81RpuGenerator.rewriteExistingRpuWithVs10(
                     data = blockAdditionalData,
                     offset = 0,
@@ -230,6 +234,7 @@ internal class DolbyVisionMatroskaTransformer(
     }
 
     override fun shouldTransform(codecs: String?, dolbyVisionConfigBytes: ByteArray?): Boolean {
+        rememberDeclaredDvIdentity(codecs, dolbyVisionConfigBytes)
         if (hdr10ToDv81RpuNal != null && dolbyVisionConfigBytes == null) return true
         if (stripHdr10PlusSei) return true
         val isDv = codecs?.startsWith("dv", ignoreCase = true) == true ||
@@ -284,6 +289,7 @@ internal class DolbyVisionMatroskaTransformer(
         val relabelled = UnlabelledDolbyVision.relabel(
             format, sampleLengthDelimitedData, sampleLength, nalUnitLengthFieldLength
         ) ?: return null
+        rememberDeclaredDvIdentity(relabelled.codecs, null)
         config.stats.recordSourceProfile(5)
         android.util.Log.i(TAG, "Unlabelled Dolby Vision Profile 5 track, playing as ${relabelled.codecs}")
         return relabelled
@@ -326,7 +332,7 @@ internal class DolbyVisionMatroskaTransformer(
         dolbyVisionConfigBytes: ByteArray?
     ): ByteArray? {
         val sample = sampleLengthDelimitedData ?: return null
-        val profile = resolveProfile(null, dolbyVisionConfigBytes)
+        val profile = resolveEffectiveProfile(dolbyVisionConfigBytes)
 
         lastTransformedLength = sampleLength
 
@@ -389,45 +395,25 @@ internal class DolbyVisionMatroskaTransformer(
                 lastTransformedLength = baseLen
                 return baseBuf
             }
-            if (vs10NativeDvActive && profile != null) {
-                val rewrittenInBand = Hdr10ToDv81RpuGenerator.rewriteInBandRpuLengthDelimited(
+            if (vs10NativeDvActive && (profile != null || trackIsDeclaredDv)) {
+                return rewriteNativeDvInBandSample(
                     sample = sample,
-                    sampleLen = sampleLength,
-                    nalLengthFieldLength = nalUnitLengthFieldLength,
-                    trim = activeVs10Config.current.trim,
-                    out = vs10RewriteScratch
+                    sampleLength = sampleLength,
+                    nalUnitLengthFieldLength = nalUnitLengthFieldLength,
+                    blockAdditionalData = blockAdditionalData
                 )
-                val curBuf = if (rewrittenInBand) vs10RewriteScratch.backingArray() else sample
-                val curLen = if (rewrittenInBand) vs10RewriteScratch.size() else sampleLength
-                if (blockAdditionalData != null && pendingRpuPreConverted) {
-                    scratch.reset()
-                    scratch.write(curBuf, 0, curLen)
-                    if (appendLengthDelimitedNalToScratch(blockAdditionalData, nalUnitLengthFieldLength)) {
-                        val withRpu = finishScratch()
-                        return stripHdr10PlusIfEnabled(withRpu, lastTransformedLength, nalUnitLengthFieldLength) ?: withRpu
-                    }
-                }
-                lastTransformedLength = curLen
-                return stripHdr10PlusIfEnabled(curBuf, curLen, nalUnitLengthFieldLength) ?: curBuf
             }
             return stripHdr10PlusIfEnabled(sample, sampleLength, nalUnitLengthFieldLength) ?: sample
         }
 
         if (profile == 5 && !config.convertDv5Rpu) {
             if (vs10NativeDvActive) {
-                val rewrittenInBand = Hdr10ToDv81RpuGenerator.rewriteInBandRpuLengthDelimited(
+                return rewriteNativeDvInBandSample(
                     sample = sample,
-                    sampleLen = sampleLength,
-                    nalLengthFieldLength = nalUnitLengthFieldLength,
-                    trim = activeVs10Config.current.trim,
-                    out = vs10RewriteScratch
+                    sampleLength = sampleLength,
+                    nalUnitLengthFieldLength = nalUnitLengthFieldLength,
+                    blockAdditionalData = null
                 )
-                if (rewrittenInBand) {
-                    val curLen = vs10RewriteScratch.size()
-                    val curBuf = vs10RewriteScratch.backingArray()
-                    lastTransformedLength = curLen
-                    return stripHdr10PlusIfEnabled(curBuf, curLen, nalUnitLengthFieldLength) ?: curBuf
-                }
             }
             return stripHdr10PlusIfEnabled(sample, sampleLength, nalUnitLengthFieldLength) ?: sample
         }
@@ -490,6 +476,7 @@ internal class DolbyVisionMatroskaTransformer(
         codecs: String?,
         dolbyVisionConfigBytes: ByteArray?
     ): String? {
+        rememberDeclaredDvIdentity(codecs, dolbyVisionConfigBytes)
         if (stripRpuOnly) {
             return null
         }
@@ -631,7 +618,7 @@ internal class DolbyVisionMatroskaTransformer(
                         consecutiveRpuFailures = 0
                         val vs10Rpu = if (vs10NativeDvActive) {
                             Hdr10ToDv81RpuGenerator.rewriteExistingRpuWithVs10(
-                                DoviBridge.rpuOutBuffer, 0, outLen, vs10Preset
+                                DoviBridge.rpuOutBuffer, 0, outLen, activeVs10Config.current.trim
                             )
                         } else null
                         if (vs10Rpu != null) {
@@ -702,6 +689,50 @@ internal class DolbyVisionMatroskaTransformer(
             "dvh1" -> { parts[0] = "hev1"; parts.joinToString(".") }
             else -> null
         }
+    }
+
+    private fun rememberDeclaredDvIdentity(codecs: String?, dolbyVisionConfigBytes: ByteArray?) {
+        val hasDvCodec = codecs?.startsWith("dv", ignoreCase = true) == true
+        val hasDvConfig = dolbyVisionConfigBytes != null && dolbyVisionConfigBytes.isNotEmpty()
+        if (hasDvCodec || hasDvConfig) {
+            trackIsDeclaredDv = true
+        }
+        if (hasDvCodec && trackDeclaredCodecs == null) {
+            trackDeclaredCodecs = codecs
+        }
+        resolveProfile(codecs, dolbyVisionConfigBytes)?.let { parsed ->
+            trackDeclaredProfile = parsed
+        }
+    }
+
+    private fun resolveEffectiveProfile(dolbyVisionConfigBytes: ByteArray?): Int? =
+        resolveProfile(trackDeclaredCodecs, dolbyVisionConfigBytes) ?: trackDeclaredProfile
+
+    private fun rewriteNativeDvInBandSample(
+        sample: ByteArray,
+        sampleLength: Int,
+        nalUnitLengthFieldLength: Int,
+        blockAdditionalData: ByteArray?
+    ): ByteArray {
+        val rewrittenInBand = Hdr10ToDv81RpuGenerator.rewriteInBandRpuLengthDelimited(
+            sample = sample,
+            sampleLen = sampleLength,
+            nalLengthFieldLength = nalUnitLengthFieldLength,
+            trim = activeVs10Config.current.trim,
+            out = vs10RewriteScratch
+        )
+        val curBuf = if (rewrittenInBand) vs10RewriteScratch.backingArray() else sample
+        val curLen = if (rewrittenInBand) vs10RewriteScratch.size() else sampleLength
+        if (blockAdditionalData != null && pendingRpuPreConverted) {
+            scratch.reset()
+            scratch.write(curBuf, 0, curLen)
+            if (appendLengthDelimitedNalToScratch(blockAdditionalData, nalUnitLengthFieldLength)) {
+                val withRpu = finishScratch()
+                return stripHdr10PlusIfEnabled(withRpu, lastTransformedLength, nalUnitLengthFieldLength) ?: withRpu
+            }
+        }
+        lastTransformedLength = curLen
+        return stripHdr10PlusIfEnabled(curBuf, curLen, nalUnitLengthFieldLength) ?: curBuf
     }
 
     private fun resolveProfile(codecs: String?, configBytes: ByteArray?): Int? {

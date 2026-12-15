@@ -337,4 +337,45 @@ class Hdr10PlusVs10AdaptiveTest {
         assertEquals(2048, d4Info.l2Blocks[0].trimPower)
         assertEquals(2048, d4Info.l2Blocks[0].trimOffset)
     }
+
+    @Test
+    fun `custom preset bypasses adaptive attenuation across bright and dark scenes`() {
+        val custom = Hdr10ToDv81RpuGenerator.Vs10TrimParams.fromCustom(
+            peakNits = 450,
+            shadowLift = 8,
+            contrast = 6,
+            saturation = 5
+        )
+        assertTrue(custom.bypassAdaptive)
+
+        val brightAdapted = Hdr10ToDv81RpuGenerator.computeAdaptiveTrimParams(custom, 300.0, 95.0)
+        assertEquals(custom, brightAdapted)
+
+        val darkAdapted = Hdr10ToDv81RpuGenerator.computeAdaptiveTrimParams(custom, 150.0, 4.0)
+        assertEquals(custom, darkAdapted)
+
+        // Built RPU carries exact manual Custom trims even with bright mastering static metadata
+        val brightStatic = buildCta861StaticInfo(
+            maxMasteringNits = 1000,
+            minMastering0001Nits = 1,
+            maxCll = 400,
+            maxFall = 110
+        )
+        val rpu = Hdr10ToDv81RpuGenerator.buildProfile81UnSpec62Nal(
+            hdrStaticInfo = brightStatic,
+            trim = custom
+        )
+        val info = Hdr10ToDv81RpuGenerator.verifyAndInspectRpu(rpu)
+        assertNotNull(info)
+        val l2 = info!!.l2Blocks.first()
+        assertEquals(custom.trimSlope, l2.trimSlope)
+        assertEquals(custom.trimOffset, l2.trimOffset)
+        assertEquals(custom.trimPower, l2.trimPower)
+
+        // Non-custom presets still apply adaptive bright-scene relief
+        val punch = Hdr10ToDv81RpuGenerator.Vs10TrimParams.fromPreset(Vs10Preset.VS10_PUNCH)
+        assertTrue(!punch.bypassAdaptive)
+        val adaptedPunch = Hdr10ToDv81RpuGenerator.computeAdaptiveTrimParams(punch, 300.0, 95.0)
+        assertTrue(adaptedPunch.trimSlope < punch.trimSlope)
+    }
 }

@@ -1,13 +1,18 @@
 package com.nuvio.tv.ui.screens.player
 
 import android.util.Log
+import androidx.media3.common.Player
 import com.nuvio.tv.core.player.Vs10RuntimeSnapshot
 import com.nuvio.tv.data.local.PlayerSettings
 import com.nuvio.tv.data.local.Vs10CustomValues
 import com.nuvio.tv.data.local.Vs10Mode
 import com.nuvio.tv.data.local.Vs10Preset
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+private const val VS10_LIVE_FLUSH_DEBOUNCE_MS = 350L
 
 internal fun PlayerRuntimeController.syncVs10UiStateFromSettings(settings: PlayerSettings) {
     _uiState.update { state ->
@@ -167,6 +172,13 @@ private fun PlayerRuntimeController.commitVs10OsdUpdate(
             snapshot.nativeDvActive != vs10PipelineEffectiveNativeDv
         )
 
+    if (needsReload) {
+        vs10FlushSeekJob?.cancel()
+        vs10FlushSeekJob = null
+    } else if (pipelineActiveOnHdr) {
+        scheduleVs10SampleQueueFlush()
+    }
+
     scope.launch {
         runCatching { persist() }
         if (needsReload) {
@@ -181,6 +193,26 @@ private fun PlayerRuntimeController.commitVs10OsdUpdate(
                 "AIO_VS10: live trim update applied immediately (preset=${next.preset}, peak=${snapshot.trim.targetPeakNits}nits)"
             )
         }
+    }
+}
+
+internal fun PlayerRuntimeController.scheduleVs10SampleQueueFlush() {
+    vs10FlushSeekJob?.cancel()
+    vs10FlushSeekJob = scope.launch(Dispatchers.Main.immediate) {
+        delay(VS10_LIVE_FLUSH_DEBOUNCE_MS)
+        val player = _exoPlayer ?: return@launch
+        if (isUsingMpvEngine()) return@launch
+        if (!player.isCurrentMediaItemSeekable) return@launch
+        val state = player.playbackState
+        if (state != Player.STATE_READY && state != Player.STATE_BUFFERING) {
+            return@launch
+        }
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        Log.d(
+            PlayerRuntimeController.TAG,
+            "AIO_VS10: flushing SampleQueue in-place at ${pos}ms for live trim update"
+        )
+        player.seekTo(pos)
     }
 }
 

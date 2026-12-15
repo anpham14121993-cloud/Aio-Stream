@@ -19,6 +19,7 @@ import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import com.nuvio.tv.core.player.dvmkv.MatroskaExtractor as DvMatroskaExtractor
 import com.nuvio.tv.data.local.Vs10Mode
 import com.nuvio.tv.data.local.Vs10Preset
+import com.nuvio.tv.ui.screens.player.PlaybackVideoColorTransfer
 import java.io.EOFException
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
@@ -361,10 +362,11 @@ internal data class DolbyVisionConversionConfig(
 // colorInfo, not the in-band SPS - leaving the display in SDR (PQ shown as SDR
 // reads as a purple tint) until this is set.
 @UnstableApi
-private fun hdr10ColorInfo(): ColorInfo = ColorInfo.Builder()
+private fun hdr10ColorInfo(hdrStaticInfo: ByteArray? = null): ColorInfo = ColorInfo.Builder()
     .setColorSpace(C.COLOR_SPACE_BT2020)
     .setColorRange(C.COLOR_RANGE_LIMITED)
     .setColorTransfer(C.COLOR_TRANSFER_ST2084)
+    .apply { if (hdrStaticInfo != null) setHdrStaticInfo(hdrStaticInfo) }
     .build()
 
 /** DV profile from a codec string (dvhe/dvav/dvh1/dva1.NN.*), or null. */
@@ -608,11 +610,16 @@ private class NativeOptimizedVideoTrackOutput(
         val shouldStripDovi = stripDvRpu && strippedCodecs != null && strippedCodecs != format.codecs
 
         val vs10Snap = vs10LiveConfig.current
+        val effectiveColorTransfer = if (format.sampleMimeType == MimeTypes.VIDEO_H265) {
+            PlaybackVideoColorTransfer.of(format)
+        } else {
+            format.colorInfo?.colorTransfer ?: Format.NO_VALUE
+        }
         if (vs10Snap.hdr10OrPlusActive &&
             !stripDvRpu &&
             profile == null &&
             format.sampleMimeType == MimeTypes.VIDEO_H265 &&
-            format.colorInfo?.colorTransfer == C.COLOR_TRANSFER_ST2084
+            effectiveColorTransfer == C.COLOR_TRANSFER_ST2084
         ) {
             val initialTrim = if (vs10Snap.applyHdr10) {
                 vs10Snap.trim
@@ -628,10 +635,13 @@ private class NativeOptimizedVideoTrackOutput(
                 hdr10ToDv81RpuNal = nal
                 hdr10StaticRpuCache.reset(staticInfoCopy, nal)
                 injectingHdr10ToDv81 = true
-                outFormat = outFormat.buildUpon()
+                val outBuilder = outFormat.buildUpon()
                     .setSampleMimeType(MimeTypes.VIDEO_DOLBY_VISION)
                     .setCodecs(Hdr10ToDv81RpuGenerator.DV81_CODEC_STRING)
-                    .build()
+                if (outFormat.colorInfo?.colorTransfer != C.COLOR_TRANSFER_ST2084) {
+                    outBuilder.setColorInfo(hdr10ColorInfo(staticInfoCopy))
+                }
+                outFormat = outBuilder.build()
                 android.util.Log.i(
                     "AioVs10Rpu",
                     "AIO_VS10: $nalFormat HDR10->DV8.1 active (rpu=${nal.size}B, preset=${vs10Snap.preset.name}, peak=${vs10Snap.trim.targetPeakNits}nits)"

@@ -21,6 +21,8 @@ internal fun PlayerRuntimeController.releasePlayer(
         playbackRecoveryJob = null
         playbackRecoveryGate.cancel(resetIdentity = flushPlaybackState)
     }
+    vs10FlushSeekJob?.cancel()
+    vs10FlushSeekJob = null
     logScrobbleDiagnostic("release_player", "flushPlaybackState=$flushPlaybackState")
 
     // Preserve current subtitle selection across any rebuild. When the user explicitly

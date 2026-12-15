@@ -79,7 +79,8 @@ internal object Hdr10ToDv81RpuGenerator {
         val trimPower: Int,
         val trimChromaWeight: Int,
         val trimSaturationGain: Int,
-        val msWeight: Int
+        val msWeight: Int,
+        val bypassAdaptive: Boolean = false
     ) {
         companion object {
             val NEUTRAL_1_TO_1 = Vs10TrimParams(
@@ -89,7 +90,8 @@ internal object Hdr10ToDv81RpuGenerator {
                 trimPower = 2048,
                 trimChromaWeight = 2048,
                 trimSaturationGain = 2048,
-                msWeight = 2048
+                msWeight = 2048,
+                bypassAdaptive = true
             )
 
             fun fromPreset(preset: Vs10Preset): Vs10TrimParams = Vs10TrimParams(
@@ -119,7 +121,8 @@ internal object Hdr10ToDv81RpuGenerator {
                     trimPower = (2048 - safeShadow * 55).coerceIn(1450, 2400),
                     trimChromaWeight = (2048 + safeSat * 45).coerceIn(1750, 2550),
                     trimSaturationGain = (2048 + safeSat * 55).coerceIn(1700, 2650),
-                    msWeight = (2048 + safeContrast * 45).coerceIn(1800, 2550)
+                    msWeight = (2048 + safeContrast * 45).coerceIn(1800, 2550),
+                    bypassAdaptive = true
                 )
             }
 
@@ -203,6 +206,9 @@ internal object Hdr10ToDv81RpuGenerator {
         scenePeakNits: Double,
         sceneAvgNits: Double
     ): Vs10TrimParams {
+        // Explicit user Custom sliders and Neutral 1:1 bypass adaptive scene attenuation
+        // so manual adjustments keep 100% of their effect across bright and dark scenes.
+        if (baseTrim.bypassAdaptive) return baseTrim
         val ceiling = baseTrim.targetPeakNits.coerceIn(100, 10000).toDouble()
         val safePeak = scenePeakNits.coerceIn(20.0, 10000.0)
         val safeAvg = sceneAvgNits.coerceIn(0.5, safePeak)

@@ -1,7 +1,18 @@
 package com.nuvio.tv.core.player
 
 import androidx.media3.common.C
+import androidx.media3.common.DataReader
+import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.ParsableByteArray
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorInput
+import androidx.media3.extractor.ExtractorOutput
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.PositionHolder
+import androidx.media3.extractor.SeekMap
+import androidx.media3.extractor.TrackOutput
+import com.nuvio.tv.data.local.Vs10CustomValues
 import com.nuvio.tv.data.local.Vs10Mode
 import com.nuvio.tv.data.local.Vs10Preset
 import org.junit.Assert.assertEquals
@@ -159,6 +170,131 @@ class Hdr10ToDv81RpuGeneratorTest {
         )
         assertFalse("HDR_ONLY must not transform native DV8.1", transformer.shouldTransform("dvhe.08.06", null))
         assertFalse("HDR_ONLY must not transform native DV5", transformer.shouldTransform("dvhe.05.06", null))
+    }
+
+    @Test
+    fun `mkv transformer rewrites native DV8 and DV5 RPUs when dolbyVisionConfigBytes is null and tracks live trims`() {
+        val initialTrim = Vs10CustomValues(peakNits = 400, shadowLift = 8, contrast = 7, saturation = 6)
+        val updatedTrim = Vs10CustomValues(peakNits = 300, shadowLift = -2, contrast = 3, saturation = -1)
+        val vclWrapped = wrapLengthDelimitedNal(byteArrayOf(0x26, 0x01, 0xAA.toByte(), 0xBB.toByte()))
+        val neutralRpu = Hdr10ToDv81RpuGenerator.buildProfile81UnSpec62Nal(
+            trim = Hdr10ToDv81RpuGenerator.Vs10TrimParams.NEUTRAL_1_TO_1
+        )
+        val inputSample = vclWrapped + wrapLengthDelimitedNal(neutralRpu)
+
+        for (codec in listOf("dvhe.08.06", "dvhe.05.06")) {
+            val liveConfig = Vs10LiveConfig(
+                Vs10RuntimeSnapshot.from(
+                    mode = Vs10Mode.HDR_AND_DV,
+                    preset = Vs10Preset.CUSTOM,
+                    custom = initialTrim
+                )
+            )
+            val transformer = DolbyVisionMatroskaTransformer(
+                config = DolbyVisionConversionConfig(active = false),
+                vs10Mode = Vs10Mode.HDR_AND_DV,
+                vs10Preset = Vs10Preset.CUSTOM,
+                vs10LiveConfig = liveConfig
+            )
+            assertTrue("Expected transform enabled for $codec without dvvC", transformer.shouldTransform(codec, null))
+
+            val out1 = transformer.transformHevcSample(inputSample.copyOf(), inputSample.size, 4, null, null)!!
+            val out1Len = transformer.lastTransformedSampleLength()
+            val rpu1 = out1.copyOfRange(vclWrapped.size + 4, out1Len)
+            val info1 = Hdr10ToDv81RpuGenerator.verifyAndInspectRpu(rpu1)!!
+            val expected1 = Hdr10ToDv81RpuGenerator.Vs10TrimParams.fromCustom(400, 8, 7, 6)
+            assertEquals("$codec L2 slope", expected1.trimSlope, info1.l2Blocks[0].trimSlope)
+            assertEquals("$codec L2 offset", expected1.trimOffset, info1.l2Blocks[0].trimOffset)
+            assertEquals("$codec L2 power", expected1.trimPower, info1.l2Blocks[0].trimPower)
+            assertEquals("$codec L2 sat", expected1.trimSaturationGain, info1.l2Blocks[0].trimSaturationGain)
+
+            liveConfig.update(
+                Vs10RuntimeSnapshot.from(
+                    mode = Vs10Mode.HDR_AND_DV,
+                    preset = Vs10Preset.CUSTOM,
+                    custom = updatedTrim
+                )
+            )
+            val out2 = transformer.transformHevcSample(inputSample.copyOf(), inputSample.size, 4, null, null)!!
+            val out2Len = transformer.lastTransformedSampleLength()
+            val rpu2 = out2.copyOfRange(vclWrapped.size + 4, out2Len)
+            val info2 = Hdr10ToDv81RpuGenerator.verifyAndInspectRpu(rpu2)!!
+            val expected2 = Hdr10ToDv81RpuGenerator.Vs10TrimParams.fromCustom(300, -2, 3, -1)
+            assertEquals("$codec updated slope", expected2.trimSlope, info2.l2Blocks[0].trimSlope)
+            assertEquals("$codec updated power", expected2.trimPower, info2.l2Blocks[0].trimPower)
+        }
+    }
+
+    @Test
+    fun `mp4 factory promotes plain HEVC HDR10 without colr atom via SPS ST2084 fallback`() {
+        val hdr10Sps = "00000001420101022000000300900000030000030099a001e020021c4d9657924c226a12201201"
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
+        class TestMp4Extractor : Extractor {
+            lateinit var track: TrackOutput
+            override fun init(output: ExtractorOutput) { track = output.track(0, C.TRACK_TYPE_VIDEO) }
+            override fun sniff(input: ExtractorInput) = true
+            override fun read(input: ExtractorInput, seekPosition: PositionHolder) = C.RESULT_END_OF_INPUT
+            override fun seek(position: Long, timeUs: Long) {}
+            override fun release() {}
+        }
+
+        val downstreamBytes = java.io.ByteArrayOutputStream()
+        var capturedFormat: Format? = null
+        val downstreamTrack = object : TrackOutput {
+            override fun format(format: Format) { capturedFormat = format }
+            override fun sampleData(input: DataReader, length: Int, allowEndOfInput: Boolean, sampleDataPart: Int) = length
+            override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) {
+                val buf = ByteArray(length)
+                data.readBytes(buf, 0, length)
+                downstreamBytes.write(buf)
+            }
+            override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {}
+        }
+        val downstreamOutput = object : ExtractorOutput {
+            override fun track(id: Int, type: Int) = downstreamTrack
+            override fun endTracks() {}
+            override fun seekMap(seekMap: SeekMap) {}
+        }
+
+        val custom = Vs10CustomValues(peakNits = 420, shadowLift = 5, contrast = 4, saturation = 3)
+        val liveConfig = Vs10LiveConfig(
+            Vs10RuntimeSnapshot.from(mode = Vs10Mode.HDR_ONLY, preset = Vs10Preset.CUSTOM, custom = custom)
+        )
+        val source = TestMp4Extractor()
+        val factory = DolbyVisionExtractorsFactory(
+            delegate = ExtractorsFactory { arrayOf(source) },
+            config = DolbyVisionConversionConfig(active = false),
+            vs10Mode = Vs10Mode.HDR_ONLY,
+            vs10Preset = Vs10Preset.CUSTOM,
+            vs10LiveConfig = liveConfig
+        )
+        factory.createExtractors().single().init(downstreamOutput)
+
+        val noColrHevc = Format.Builder()
+            .setSampleMimeType(MimeTypes.VIDEO_H265)
+            .setCodecs("hvc1.2.4.L150.B0")
+            .setInitializationData(listOf(hdr10Sps))
+            .build()
+        source.track.format(noColrHevc)
+
+        assertNotNull(capturedFormat)
+        assertEquals(MimeTypes.VIDEO_DOLBY_VISION, capturedFormat!!.sampleMimeType)
+        assertEquals(Hdr10ToDv81RpuGenerator.DV81_CODEC_STRING, capturedFormat!!.codecs)
+        assertEquals(C.COLOR_TRANSFER_ST2084, capturedFormat!!.colorInfo?.colorTransfer)
+
+        val vclWrapped = wrapLengthDelimitedNal(byteArrayOf(0x26, 0x01, 0x11, 0x22, 0x33))
+        source.track.sampleData(ParsableByteArray(vclWrapped), vclWrapped.size, TrackOutput.SAMPLE_DATA_PART_MAIN)
+        source.track.sampleMetadata(0L, C.BUFFER_FLAG_KEY_FRAME, vclWrapped.size, 0, null)
+
+        val emitted = downstreamBytes.toByteArray()
+        assertTrue(emitted.size > vclWrapped.size)
+        val injectedRpu = emitted.copyOfRange(vclWrapped.size + 4, emitted.size)
+        val inspected = Hdr10ToDv81RpuGenerator.verifyAndInspectRpu(injectedRpu)!!
+        val expected = Hdr10ToDv81RpuGenerator.Vs10TrimParams.fromCustom(420, 5, 4, 3)
+        assertEquals(expected.trimSlope, inspected.l2Blocks[0].trimSlope)
+        assertEquals(expected.trimPower, inspected.l2Blocks[0].trimPower)
+        assertEquals(expected.trimOffset, inspected.l2Blocks[0].trimOffset)
     }
 
     private fun assertValidUnSpec62Rpu(nal: ByteArray, expectedProfile: Int, label: String) {

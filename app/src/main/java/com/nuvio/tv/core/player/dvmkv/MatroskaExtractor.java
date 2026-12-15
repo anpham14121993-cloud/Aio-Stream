@@ -2661,6 +2661,11 @@ public class MatroskaExtractor implements Extractor {
           if (relabelled != null) {
             track.format = relabelled;
             track.output.format(relabelled);
+            if (!track.requiresDolbyVisionTransform
+                && dolbyVisionSampleTransformer.shouldTransform(
+                    relabelled.codecs, track.dolbyVisionConfigBytes)) {
+              track.requiresDolbyVisionTransform = true;
+            }
           }
         } catch (RuntimeException e) {
           Log.w(TAG, "DolbyVisionSampleTransformer.relabelFromFirstSample failed: " + e.getMessage());
