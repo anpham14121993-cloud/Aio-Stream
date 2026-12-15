@@ -234,8 +234,8 @@ internal class DolbyVisionMatroskaTransformer(
     }
 
     override fun shouldTransform(codecs: String?, dolbyVisionConfigBytes: ByteArray?): Boolean {
-        rememberDeclaredDvIdentity(codecs, dolbyVisionConfigBytes)
         if (hdr10ToDv81RpuNal != null && dolbyVisionConfigBytes == null) return true
+        rememberDeclaredDvIdentity(codecs, dolbyVisionConfigBytes)
         if (stripHdr10PlusSei) return true
         val isDv = codecs?.startsWith("dv", ignoreCase = true) == true ||
                 (dolbyVisionConfigBytes != null && dolbyVisionConfigBytes.isNotEmpty())
@@ -267,6 +267,9 @@ internal class DolbyVisionMatroskaTransformer(
             label = "${snap.preset.name}, peak=${snap.trim.targetPeakNits}nits"
         ) ?: return null
         hdr10ToDv81RpuNal = nal
+        trackDeclaredCodecs = null
+        trackDeclaredProfile = null
+        trackIsDeclaredDv = false
         hdr10StaticRpuCache.reset(staticInfoCopy, nal)
         hdr10PlusSmoother.reset(staticInfoCopy)
         loggedDynamicHdr10Plus = false
@@ -696,12 +699,12 @@ internal class DolbyVisionMatroskaTransformer(
         val hasDvConfig = dolbyVisionConfigBytes != null && dolbyVisionConfigBytes.isNotEmpty()
         if (hasDvCodec || hasDvConfig) {
             trackIsDeclaredDv = true
-        }
-        if (hasDvCodec && trackDeclaredCodecs == null) {
-            trackDeclaredCodecs = codecs
-        }
-        resolveProfile(codecs, dolbyVisionConfigBytes)?.let { parsed ->
-            trackDeclaredProfile = parsed
+            trackDeclaredCodecs = if (hasDvCodec) codecs else null
+            trackDeclaredProfile = resolveProfile(codecs, dolbyVisionConfigBytes)
+        } else if (codecs != null && (codecs.startsWith("hvc1", ignoreCase = true) || codecs.startsWith("hev1", ignoreCase = true))) {
+            trackIsDeclaredDv = false
+            trackDeclaredCodecs = null
+            trackDeclaredProfile = null
         }
     }
 

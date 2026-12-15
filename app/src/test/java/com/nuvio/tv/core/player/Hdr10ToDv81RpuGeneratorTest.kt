@@ -130,6 +130,7 @@ class Hdr10ToDv81RpuGeneratorTest {
         assertTrue(transformer.shouldInjectHdr10ToDv81(MimeTypes.VIDEO_H265, "hvc1.2.4.L150.B0", C.COLOR_TRANSFER_ST2084, null))
         val dvCodecs = transformer.configureHdr10ToDv81Track(null)
         assertEquals(Hdr10ToDv81RpuGenerator.DV81_CODEC_STRING, dvCodecs)
+        assertTrue(transformer.shouldTransform(dvCodecs, null))
 
         // Build a synthetic 4-byte length-delimited HEVC IDR VCL NAL (type 19 -> 0x26 0x01)
         val vclPayload = byteArrayOf(0x26, 0x01, 0xAA.toByte(), 0xBB.toByte(), 0xCC.toByte(), 0xDD.toByte())
