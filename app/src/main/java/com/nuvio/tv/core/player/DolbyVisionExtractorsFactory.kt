@@ -54,8 +54,13 @@ internal class DolbyVisionExtractorsFactory(
     private val injectHdr10Sei: Boolean = false,
     autoSyncObservesText: Boolean = false,
     private val vs10Mode: Vs10Mode = Vs10Mode.OFF,
-    private val vs10Preset: Vs10Preset = Vs10Preset.VS10_PUNCH
+    private val vs10Preset: Vs10Preset = Vs10Preset.VS10_PUNCH,
+    vs10LiveConfig: Vs10LiveConfig? = null
 ) : ExtractorsFactory {
+
+    private val activeVs10Config = vs10LiveConfig ?: Vs10LiveConfig(
+        Vs10RuntimeSnapshot.from(vs10Mode, vs10Preset)
+    )
 
     private val subtitleParsers =
         RenderTimeSubtitles.extractionParsers(DefaultSubtitleParserFactory(), autoSyncObservesText)
@@ -99,6 +104,7 @@ internal class DolbyVisionExtractorsFactory(
                     injectHdr10Sei = injectHdr10Sei,
                     vs10Mode = vs10Mode,
                     vs10Preset = vs10Preset,
+                    vs10LiveConfig = activeVs10Config
                 )
             )
             // On the MKV strip path the base layer is HDR10 but its Format
@@ -107,7 +113,8 @@ internal class DolbyVisionExtractorsFactory(
             // outputs DV, whose own decoder path signals HDR).
             return if (stripDvRpu && !config.active) HdrColorSignalingExtractor(mkv) else mkv
         }
-        if (!config.active && !stripDvRpu && !stripHdr10PlusSei && vs10Mode == Vs10Mode.OFF) return extractor
+        val vs10Active = activeVs10Config.current.let { it.hdr10OrPlusActive || it.nativeDvActive }
+        if (!config.active && !stripDvRpu && !stripHdr10PlusSei && !vs10Active) return extractor
         val nalFormat = nalFormatFor(extractor) ?: return extractor
         return DolbyVisionExtractor(
             delegate = extractor,
@@ -115,8 +122,7 @@ internal class DolbyVisionExtractorsFactory(
             nalFormat = nalFormat,
             stripDvRpu = stripDvRpu,
             stripHdr10PlusSei = stripHdr10PlusSei,
-            vs10Mode = vs10Mode,
-            vs10Preset = vs10Preset
+            vs10LiveConfig = activeVs10Config
         )
     }
 
@@ -437,8 +443,7 @@ private class DolbyVisionExtractor(
     private val nalFormat: NalFormat,
     private val stripDvRpu: Boolean = false,
     private val stripHdr10PlusSei: Boolean = false,
-    private val vs10Mode: Vs10Mode = Vs10Mode.OFF,
-    private val vs10Preset: Vs10Preset = Vs10Preset.VS10_PUNCH
+    private val vs10LiveConfig: Vs10LiveConfig
 ) : Extractor {
 
     override fun init(output: ExtractorOutput) {
@@ -449,8 +454,7 @@ private class DolbyVisionExtractor(
                 nalFormat = nalFormat,
                 stripDvRpu = stripDvRpu,
                 stripHdr10PlusSei = stripHdr10PlusSei,
-                vs10Mode = vs10Mode,
-                vs10Preset = vs10Preset
+                vs10LiveConfig = vs10LiveConfig
             )
         )
     }
@@ -477,8 +481,7 @@ private class DolbyVisionExtractorOutput(
     private val nalFormat: NalFormat,
     private val stripDvRpu: Boolean = false,
     private val stripHdr10PlusSei: Boolean = false,
-    private val vs10Mode: Vs10Mode = Vs10Mode.OFF,
-    private val vs10Preset: Vs10Preset = Vs10Preset.VS10_PUNCH
+    private val vs10LiveConfig: Vs10LiveConfig
 ) : ExtractorOutput {
 
     override fun track(id: Int, type: Int): TrackOutput {
@@ -490,8 +493,7 @@ private class DolbyVisionExtractorOutput(
                 nalFormat = nalFormat,
                 stripDvRpu = stripDvRpu,
                 stripHdr10PlusSei = stripHdr10PlusSei,
-                vs10Mode = vs10Mode,
-                vs10Preset = vs10Preset
+                vs10LiveConfig = vs10LiveConfig
             )
         } else {
             track
@@ -510,8 +512,7 @@ private class NativeOptimizedVideoTrackOutput(
     private val nalFormat: NalFormat,
     private val stripDvRpu: Boolean = false,
     private val stripHdr10PlusSei: Boolean = false,
-    private val vs10Mode: Vs10Mode = Vs10Mode.OFF,
-    private val vs10Preset: Vs10Preset = Vs10Preset.VS10_PUNCH
+    private val vs10LiveConfig: Vs10LiveConfig
 ) : TrackOutput {
 
     private var pendingBuf = ByteArray(0)
@@ -527,7 +528,8 @@ private class NativeOptimizedVideoTrackOutput(
     private var injectingHdr10ToDv81 = false
     private var rewritingNativeDvVs10 = false
     private var hdr10ToDv81RpuNal: ByteArray? = null
-    private val hdr10PlusSmoother = Hdr10PlusVs10RpuSmoother(preset = vs10Preset)
+    private val hdr10StaticRpuCache = Hdr10StaticVs10RpuCache(vs10LiveConfig)
+    private val hdr10PlusSmoother = Hdr10PlusVs10RpuSmoother(liveConfig = vs10LiveConfig)
     private var loggedDynamicHdr10Plus = false
     private var profile: Int? = null
     private var codecs: String? = null
@@ -605,18 +607,26 @@ private class NativeOptimizedVideoTrackOutput(
         val rewriteSamples = converting && !(profile == 5 && !config.convertDv5Rpu)
         val shouldStripDovi = stripDvRpu && strippedCodecs != null && strippedCodecs != format.codecs
 
-        if (vs10Mode != Vs10Mode.OFF &&
+        val vs10Snap = vs10LiveConfig.current
+        if (vs10Snap.hdr10OrPlusActive &&
             !stripDvRpu &&
             profile == null &&
             format.sampleMimeType == MimeTypes.VIDEO_H265 &&
             format.colorInfo?.colorTransfer == C.COLOR_TRANSFER_ST2084
         ) {
+            val initialTrim = if (vs10Snap.applyHdr10) {
+                vs10Snap.trim
+            } else {
+                Hdr10ToDv81RpuGenerator.Vs10TrimParams.NEUTRAL_1_TO_1
+            }
             val nal = Hdr10ToDv81RpuGenerator.buildAndValidateProfile81Nal(
                 hdrStaticInfo = staticInfoCopy,
-                preset = vs10Preset
+                trim = initialTrim,
+                label = "${vs10Snap.preset.name}, peak=${vs10Snap.trim.targetPeakNits}nits"
             )
             if (nal != null) {
                 hdr10ToDv81RpuNal = nal
+                hdr10StaticRpuCache.reset(staticInfoCopy, nal)
                 injectingHdr10ToDv81 = true
                 outFormat = outFormat.buildUpon()
                     .setSampleMimeType(MimeTypes.VIDEO_DOLBY_VISION)
@@ -624,10 +634,10 @@ private class NativeOptimizedVideoTrackOutput(
                     .build()
                 android.util.Log.i(
                     "AioVs10Rpu",
-                    "AIO_VS10: $nalFormat HDR10->DV8.1 active (rpu=${nal.size}B, preset=${vs10Preset.name}, peak=${vs10Preset.targetPeakNits}nits)"
+                    "AIO_VS10: $nalFormat HDR10->DV8.1 active (rpu=${nal.size}B, preset=${vs10Snap.preset.name}, peak=${vs10Snap.trim.targetPeakNits}nits)"
                 )
             }
-        } else if (vs10Mode == Vs10Mode.HDR_AND_DV &&
+        } else if (vs10Snap.nativeDvActive &&
             !stripDvRpu &&
             profile != null &&
             carriesHevc(format)
@@ -635,7 +645,7 @@ private class NativeOptimizedVideoTrackOutput(
             rewritingNativeDvVs10 = true
             android.util.Log.i(
                 "AioVs10Rpu",
-                "AIO_VS10: $nalFormat native DV P$profile L2 trim active (preset=${vs10Preset.name}, peak=${vs10Preset.targetPeakNits}nits)"
+                "AIO_VS10: $nalFormat native DV P$profile L2 trim active (preset=${vs10Snap.preset.name}, peak=${vs10Snap.trim.targetPeakNits}nits)"
             )
         }
 
@@ -797,7 +807,7 @@ private class NativeOptimizedVideoTrackOutput(
                 }
                 hdr10PlusSmoother.resolve(dynLum, timeUs, syntheticRpu)
             } else {
-                syntheticRpu
+                hdr10StaticRpuCache.resolve(syntheticRpu)
             }
 
             // Strip conflicting HDR10+ SEI when dynamic HDR10+ is converted or stripHdr10PlusSei is enabled
@@ -871,11 +881,12 @@ private class NativeOptimizedVideoTrackOutput(
             val midLen = if (useRewritten) written else sampleEnd
 
             if (rewritingNativeDvVs10) {
+                val liveTrim = vs10LiveConfig.current.trim
                 val vs10Rewritten = if (isAnnexB) {
-                    Hdr10ToDv81RpuGenerator.rewriteInBandRpuAnnexB(midData, midLen, vs10Preset, vs10RewriteScratch)
+                    Hdr10ToDv81RpuGenerator.rewriteInBandRpuAnnexB(midData, midLen, liveTrim, vs10RewriteScratch)
                 } else {
                     Hdr10ToDv81RpuGenerator.rewriteInBandRpuLengthDelimited(
-                        midData, midLen, nalLengthFieldLength, vs10Preset, vs10RewriteScratch
+                        midData, midLen, nalLengthFieldLength, liveTrim, vs10RewriteScratch
                     )
                 }
                 if (vs10Rewritten) {

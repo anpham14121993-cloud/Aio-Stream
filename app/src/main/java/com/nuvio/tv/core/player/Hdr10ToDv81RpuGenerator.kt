@@ -1,6 +1,7 @@
 package com.nuvio.tv.core.player
 
 import android.util.Log
+import com.nuvio.tv.data.local.Vs10CustomValues
 import com.nuvio.tv.data.local.Vs10Preset
 import java.io.ByteArrayOutputStream
 import kotlin.math.pow
@@ -81,6 +82,16 @@ internal object Hdr10ToDv81RpuGenerator {
         val msWeight: Int
     ) {
         companion object {
+            val NEUTRAL_1_TO_1 = Vs10TrimParams(
+                targetPeakNits = 1000,
+                trimSlope = 2048,
+                trimOffset = 2048,
+                trimPower = 2048,
+                trimChromaWeight = 2048,
+                trimSaturationGain = 2048,
+                msWeight = 2048
+            )
+
             fun fromPreset(preset: Vs10Preset): Vs10TrimParams = Vs10TrimParams(
                 targetPeakNits = preset.targetPeakNits,
                 trimSlope = preset.trimSlope,
@@ -90,6 +101,36 @@ internal object Hdr10ToDv81RpuGenerator {
                 trimSaturationGain = preset.trimSaturationGain,
                 msWeight = preset.msWeight
             )
+
+            fun fromCustom(
+                peakNits: Int,
+                shadowLift: Int,
+                contrast: Int,
+                saturation: Int
+            ): Vs10TrimParams {
+                val safePeak = peakNits.coerceIn(100, 1000)
+                val safeShadow = shadowLift.coerceIn(-5, 10)
+                val safeContrast = contrast.coerceIn(-5, 10)
+                val safeSat = saturation.coerceIn(-5, 10)
+                return Vs10TrimParams(
+                    targetPeakNits = safePeak,
+                    trimSlope = (2048 + safeContrast * 55).coerceIn(1700, 2650),
+                    trimOffset = (2048 + (safeShadow * 8).coerceAtLeast(-24)).coerceIn(2016, 2120),
+                    trimPower = (2048 - safeShadow * 55).coerceIn(1450, 2400),
+                    trimChromaWeight = (2048 + safeSat * 45).coerceIn(1750, 2550),
+                    trimSaturationGain = (2048 + safeSat * 55).coerceIn(1700, 2650),
+                    msWeight = (2048 + safeContrast * 45).coerceIn(1800, 2550)
+                )
+            }
+
+            fun resolve(
+                preset: Vs10Preset,
+                custom: Vs10CustomValues = Vs10CustomValues()
+            ): Vs10TrimParams = if (preset == Vs10Preset.CUSTOM) {
+                fromCustom(custom.peakNits, custom.shadowLift, custom.contrast, custom.saturation)
+            } else {
+                fromPreset(preset)
+            }
         }
     }
 
@@ -670,8 +711,18 @@ internal object Hdr10ToDv81RpuGenerator {
     fun buildAndValidateProfile81Nal(
         hdrStaticInfo: ByteArray? = null,
         preset: Vs10Preset = Vs10Preset.VS10_PUNCH
+    ): ByteArray? = buildAndValidateProfile81Nal(
+        hdrStaticInfo = hdrStaticInfo,
+        trim = Vs10TrimParams.fromPreset(preset),
+        label = "${preset.name}, peak=${preset.targetPeakNits}nits"
+    )
+
+    fun buildAndValidateProfile81Nal(
+        hdrStaticInfo: ByteArray? = null,
+        trim: Vs10TrimParams,
+        label: String = "peak=${trim.targetPeakNits}nits"
     ): ByteArray? {
-        val nal = buildProfile81UnSpec62Nal(hdrStaticInfo = hdrStaticInfo, preset = preset)
+        val nal = buildProfile81UnSpec62Nal(hdrStaticInfo = hdrStaticInfo, trim = trim)
         val localProfile = verifyRpuProfile(nal)
         if (localProfile != 8) {
             Log.e(TAG, "Local RPU guard rejected generated Profile 8.1 NAL (profile=$localProfile)")
@@ -685,8 +736,8 @@ internal object Hdr10ToDv81RpuGenerator {
             }
             Log.i(
                 TAG,
-                "Generated & verified VS10 Profile 8.1 RPU (${nal.size}B, preset=${preset.name}, " +
-                    "peak=${preset.targetPeakNits}nits, cm=v${dm.cmVersion}, levels=${dm.levelsLabel()}, " +
+                "Generated & verified VS10 Profile 8.1 RPU (${nal.size}B, $label, " +
+                    "cm=v${dm.cmVersion}, levels=${dm.levelsLabel()}, " +
                     "L1=${dm.l1MinPq}/${dm.l1AvgPq}/${dm.l1MaxPq})"
             )
         }
@@ -987,6 +1038,20 @@ internal object Hdr10ToDv81RpuGenerator {
         nalLengthFieldLength: Int,
         preset: Vs10Preset,
         out: ExposedByteArrayOutputStream
+    ): Boolean = rewriteInBandRpuLengthDelimited(
+        sample = sample,
+        sampleLen = sampleLen,
+        nalLengthFieldLength = nalLengthFieldLength,
+        trim = Vs10TrimParams.fromPreset(preset),
+        out = out
+    )
+
+    fun rewriteInBandRpuLengthDelimited(
+        sample: ByteArray,
+        sampleLen: Int,
+        nalLengthFieldLength: Int,
+        trim: Vs10TrimParams,
+        out: ExposedByteArrayOutputStream
     ): Boolean {
         if (nalLengthFieldLength !in 1..4) return false
         var offset = 0
@@ -1000,7 +1065,7 @@ internal object Hdr10ToDv81RpuGenerator {
             if (nalSize < 0 || nalStart + nalSize > sampleLen) return false
             val nalType = if (nalSize >= 2) ((sample[nalStart].toInt() ushr 1) and 0x3F) else -1
             if (nalType == 62) {
-                val rewritten = rewriteExistingRpuWithVs10(sample, nalStart, nalSize, preset)
+                val rewritten = rewriteExistingRpuWithVs10(sample, nalStart, nalSize, trim)
                 if (rewritten != null) {
                     if (!changed) {
                         changed = true
@@ -1030,6 +1095,18 @@ internal object Hdr10ToDv81RpuGenerator {
         sampleLen: Int,
         preset: Vs10Preset,
         out: ExposedByteArrayOutputStream
+    ): Boolean = rewriteInBandRpuAnnexB(
+        sample = sample,
+        sampleLen = sampleLen,
+        trim = Vs10TrimParams.fromPreset(preset),
+        out = out
+    )
+
+    fun rewriteInBandRpuAnnexB(
+        sample: ByteArray,
+        sampleLen: Int,
+        trim: Vs10TrimParams,
+        out: ExposedByteArrayOutputStream
     ): Boolean {
         var scan = 0
         var changed = false
@@ -1046,7 +1123,7 @@ internal object Hdr10ToDv81RpuGenerator {
             val nalSize = nalEnd - nalStart
             val nalType = if (nalSize >= 2) ((sample[nalStart].toInt() ushr 1) and 0x3F) else -1
             if (nalType == 62) {
-                val rewritten = rewriteExistingRpuWithVs10(sample, nalStart, nalSize, preset)
+                val rewritten = rewriteExistingRpuWithVs10(sample, nalStart, nalSize, trim)
                 if (rewritten != null) {
                     if (!changed) {
                         changed = true

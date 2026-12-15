@@ -30,6 +30,7 @@ enum class RemoteButtonJob(val id: String) {
     RESTART("restart"),
     SPEED("speed"),
     ASPECT("aspect"),
+    VS10("vs10"),
     WATCH_PARTY("watch_party"),
     EXTERNAL("external"),
     REPORT_MARK("report_mark"),

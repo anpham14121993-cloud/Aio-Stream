@@ -306,6 +306,30 @@ class PlaybackSettingsViewModel @Inject constructor(
         playerSettingsDataStore.setVs10Preset(preset)
     }
 
+    suspend fun setVs10ApplyHdr10(enabled: Boolean) {
+        playerSettingsDataStore.setVs10ApplyHdr10(enabled)
+    }
+
+    suspend fun setVs10ApplyHdr10Plus(enabled: Boolean) {
+        playerSettingsDataStore.setVs10ApplyHdr10Plus(enabled)
+    }
+
+    suspend fun setVs10CustomParams(
+        peakNits: Int,
+        shadowLift: Int,
+        contrast: Int,
+        saturation: Int,
+        selectCustomPreset: Boolean = true
+    ) {
+        playerSettingsDataStore.setVs10CustomParams(
+            peakNits = peakNits,
+            shadowLift = shadowLift,
+            contrast = contrast,
+            saturation = saturation,
+            selectCustomPreset = selectCustomPreset
+        )
+    }
+
     suspend fun setPauseOverlayEnabled(enabled: Boolean) {
         playerSettingsDataStore.setPauseOverlayEnabled(enabled)
     }

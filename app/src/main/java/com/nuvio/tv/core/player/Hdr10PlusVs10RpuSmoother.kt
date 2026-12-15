@@ -22,15 +22,26 @@ import kotlin.math.ln
  *   reusing the last Profile 8.1 NAL while luminance stays within [HYSTERESIS_PQ12_DELTA].
  */
 internal class Hdr10PlusVs10RpuSmoother(
-    private val preset: Vs10Preset,
-    hdrStaticInfo: ByteArray? = null
+    private val preset: Vs10Preset = Vs10Preset.VS10_PUNCH,
+    hdrStaticInfo: ByteArray? = null,
+    private val liveConfig: Vs10LiveConfig? = null
 ) {
+    constructor(
+        liveConfig: Vs10LiveConfig,
+        hdrStaticInfo: ByteArray? = null
+    ) : this(
+        preset = liveConfig.current.preset,
+        hdrStaticInfo = hdrStaticInfo,
+        liveConfig = liveConfig
+    )
+
     private var staticInfo: ByteArray? = hdrStaticInfo?.copyOf()
     private var smoothPeakNits: Double = Double.NaN
     private var smoothAvgNits: Double = Double.NaN
     private var lastTimeUs: Long = TIME_UNSET
     private var lastBuiltPeakPq: Int = -1
     private var lastBuiltAvgPq: Int = -1
+    private var lastBuiltTrim: Hdr10ToDv81RpuGenerator.Vs10TrimParams? = null
     private var cachedRpuNal: ByteArray? = null
 
     fun reset(hdrStaticInfo: ByteArray? = this.staticInfo) {
@@ -40,6 +51,7 @@ internal class Hdr10PlusVs10RpuSmoother(
         lastTimeUs = TIME_UNSET
         lastBuiltPeakPq = -1
         lastBuiltAvgPq = -1
+        lastBuiltTrim = null
         cachedRpuNal = null
     }
 
@@ -92,10 +104,18 @@ internal class Hdr10PlusVs10RpuSmoother(
             lastTimeUs = timeUs
         }
 
+        val snapshot = liveConfig?.current
+        val effectiveTrim = when {
+            snapshot == null -> Hdr10ToDv81RpuGenerator.Vs10TrimParams.fromPreset(preset)
+            !snapshot.applyHdr10Plus -> Hdr10ToDv81RpuGenerator.Vs10TrimParams.NEUTRAL_1_TO_1
+            else -> snapshot.trim
+        }
+
         val unclampedPeakPq = Hdr10ToDv81RpuGenerator.nitsToPq12(smoothPeakNits)
         val unclampedAvgPq = Hdr10ToDv81RpuGenerator.nitsToPq12(smoothAvgNits)
         val cached = cachedRpuNal
         if (cached != null &&
+            effectiveTrim == lastBuiltTrim &&
             abs(unclampedPeakPq - lastBuiltPeakPq) < HYSTERESIS_PQ12_DELTA &&
             abs(unclampedAvgPq - lastBuiltAvgPq) < HYSTERESIS_PQ12_DELTA
         ) {
@@ -104,7 +124,7 @@ internal class Hdr10PlusVs10RpuSmoother(
 
         val built = Hdr10ToDv81RpuGenerator.buildProfile81UnSpec62Nal(
             hdrStaticInfo = staticInfo,
-            preset = preset,
+            trim = effectiveTrim,
             dynamicPeakNits = smoothPeakNits,
             dynamicAvgNits = smoothAvgNits
         )
@@ -113,6 +133,7 @@ internal class Hdr10PlusVs10RpuSmoother(
         }
         lastBuiltPeakPq = unclampedPeakPq
         lastBuiltAvgPq = unclampedAvgPq
+        lastBuiltTrim = effectiveTrim
         cachedRpuNal = built
         return built
     }

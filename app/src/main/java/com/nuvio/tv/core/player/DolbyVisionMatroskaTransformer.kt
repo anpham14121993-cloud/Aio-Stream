@@ -38,19 +38,24 @@ internal class DolbyVisionMatroskaTransformer(
     private val injectHdr10Sei: Boolean = false,
     private val vs10Mode: Vs10Mode = Vs10Mode.OFF,
     private val vs10Preset: Vs10Preset = Vs10Preset.VS10_PUNCH,
+    vs10LiveConfig: Vs10LiveConfig? = null
 ) : MatroskaExtractor.DolbyVisionSampleTransformer {
 
+    private val activeVs10Config = vs10LiveConfig ?: Vs10LiveConfig(
+        Vs10RuntimeSnapshot.from(vs10Mode, vs10Preset)
+    )
     private var lastTransformedLength = 0
     private var hdr10ToDv81RpuNal: ByteArray? = null
-    private val hdr10PlusSmoother = Hdr10PlusVs10RpuSmoother(preset = vs10Preset)
+    private val hdr10StaticRpuCache = Hdr10StaticVs10RpuCache(activeVs10Config)
+    private val hdr10PlusSmoother = Hdr10PlusVs10RpuSmoother(liveConfig = activeVs10Config)
     private var loggedDynamicHdr10Plus = false
     private val vs10RewriteScratch = ExposedByteArrayOutputStream(64 * 1024)
 
     private val vs10HdrActive: Boolean
-        get() = vs10Mode != Vs10Mode.OFF && !stripRpuOnly
+        get() = !stripRpuOnly && activeVs10Config.current.hdr10OrPlusActive
 
     private val vs10NativeDvActive: Boolean
-        get() = vs10Mode == Vs10Mode.HDR_AND_DV && !stripRpuOnly
+        get() = !stripRpuOnly && activeVs10Config.current.nativeDvActive
 
     // HDR10 SEI NALs (MDCV/CLLI) built once per stream from the RPU
     // static metadata, injected on the strip path so non-DV HDR10 sinks tone-map
@@ -160,7 +165,7 @@ internal class DolbyVisionMatroskaTransformer(
                     data = blockAdditionalData,
                     offset = 0,
                     len = blockAdditionalData.size,
-                    preset = vs10Preset
+                    trim = activeVs10Config.current.trim
                 )
                 if (rewritten != null) {
                     pendingRpuPreConverted = true
@@ -180,8 +185,9 @@ internal class DolbyVisionMatroskaTransformer(
         val converted = convertRpuNal(blockAdditionalData, config.conversionMode(profile))
         if (converted != null) {
             val finalRpu = if (vs10NativeDvActive) {
-                Hdr10ToDv81RpuGenerator.rewriteExistingRpuWithVs10(converted, 0, converted.size, vs10Preset)
-                    ?: converted
+                Hdr10ToDv81RpuGenerator.rewriteExistingRpuWithVs10(
+                    converted, 0, converted.size, activeVs10Config.current.trim
+                ) ?: converted
             } else {
                 converted
             }
@@ -248,17 +254,20 @@ internal class DolbyVisionMatroskaTransformer(
 
     override fun configureHdr10ToDv81Track(hdrStaticInfo: ByteArray?): String? {
         if (!vs10HdrActive) return null
+        val snap = activeVs10Config.current
         val staticInfoCopy = hdrStaticInfo?.copyOf()
         val nal = Hdr10ToDv81RpuGenerator.buildAndValidateProfile81Nal(
             hdrStaticInfo = staticInfoCopy,
-            preset = vs10Preset
+            trim = if (snap.applyHdr10) snap.trim else Hdr10ToDv81RpuGenerator.Vs10TrimParams.NEUTRAL_1_TO_1,
+            label = "${snap.preset.name}, peak=${snap.trim.targetPeakNits}nits"
         ) ?: return null
         hdr10ToDv81RpuNal = nal
+        hdr10StaticRpuCache.reset(staticInfoCopy, nal)
         hdr10PlusSmoother.reset(staticInfoCopy)
         loggedDynamicHdr10Plus = false
         android.util.Log.i(
             TAG,
-            "AIO_VS10: MKV HDR10->DV8.1 active (rpu=${nal.size}B, preset=${vs10Preset.name}, peak=${vs10Preset.targetPeakNits}nits)"
+            "AIO_VS10: MKV HDR10->DV8.1 active (rpu=${nal.size}B, preset=${snap.preset.name}, peak=${snap.trim.targetPeakNits}nits)"
         )
         return Hdr10ToDv81RpuGenerator.DV81_CODEC_STRING
     }
@@ -359,7 +368,7 @@ internal class DolbyVisionMatroskaTransformer(
                     }
                     hdr10PlusSmoother.resolve(dynLum, sampleTimeUs, syntheticRpu)
                 } else {
-                    syntheticRpu
+                    hdr10StaticRpuCache.resolve(syntheticRpu)
                 }
                 // Strip conflicting HDR10+ SEI whenever dynamic HDR10+ is converted or user requested strip
                 val stripped = if (dynLum != null || stripHdr10PlusSei) {
@@ -385,7 +394,7 @@ internal class DolbyVisionMatroskaTransformer(
                     sample = sample,
                     sampleLen = sampleLength,
                     nalLengthFieldLength = nalUnitLengthFieldLength,
-                    preset = vs10Preset,
+                    trim = activeVs10Config.current.trim,
                     out = vs10RewriteScratch
                 )
                 val curBuf = if (rewrittenInBand) vs10RewriteScratch.backingArray() else sample
@@ -410,7 +419,7 @@ internal class DolbyVisionMatroskaTransformer(
                     sample = sample,
                     sampleLen = sampleLength,
                     nalLengthFieldLength = nalUnitLengthFieldLength,
-                    preset = vs10Preset,
+                    trim = activeVs10Config.current.trim,
                     out = vs10RewriteScratch
                 )
                 if (rewrittenInBand) {

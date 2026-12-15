@@ -107,6 +107,8 @@ internal fun PlayerRuntimeController.switchToInternalPlayerEngine(
             showControls = false,
             showAudioOverlay = false,
             showSubtitleOverlay = false,
+            showTtsOverlay = false,
+            showVs10Overlay = false,
             showSubtitleStylePanel = false,
             showSubtitleDelayOverlay = false,
             showSpeedDialog = false,
@@ -172,7 +174,7 @@ internal fun PlayerRuntimeController.clearPendingEngineSwitchTrackPreference() {
     pendingEngineSwitchTrackPreference = null
 }
 
-private fun PlayerRuntimeController.rememberCurrentTrackPreferenceForEngineSwitch() {
+internal fun PlayerRuntimeController.rememberCurrentTrackPreferenceForEngineSwitch() {
     val state = _uiState.value
     val sourceEngine = currentInternalPlayerEngine
     logSwitchTrace(

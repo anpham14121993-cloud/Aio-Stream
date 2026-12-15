@@ -1621,21 +1621,41 @@ internal fun PlayerRuntimeController.initializePlayer(
 
             val displayCapabilitiesForHdr = com.nuvio.tv.core.player.DolbyVisionBaseLayerPolicy
                 .resolve(context, bridgeReady = false)
+            val vs10Blocked = stripDvRpuEnabled || nativeFelActive
             val effectiveVs10Mode = if (
                 playerSettings.vs10Mode != com.nuvio.tv.data.local.Vs10Mode.OFF &&
-                !stripDvRpuEnabled &&
-                !nativeFelActive &&
+                !vs10Blocked &&
                 displayCapabilitiesForHdr.displayDv
             ) {
                 playerSettings.vs10Mode
             } else {
                 com.nuvio.tv.data.local.Vs10Mode.OFF
             }
+            val vs10RuntimeSnapshot = com.nuvio.tv.core.player.Vs10RuntimeSnapshot.from(
+                mode = effectiveVs10Mode,
+                preset = playerSettings.vs10Preset,
+                applyHdr10 = playerSettings.vs10ApplyHdr10,
+                applyHdr10Plus = playerSettings.vs10ApplyHdr10Plus,
+                custom = com.nuvio.tv.data.local.Vs10CustomValues(
+                    peakNits = playerSettings.vs10CustomPeakNits,
+                    shadowLift = playerSettings.vs10CustomShadowLift,
+                    contrast = playerSettings.vs10CustomContrast,
+                    saturation = playerSettings.vs10CustomSaturation
+                )
+            )
+            val liveVs10Config = com.nuvio.tv.core.player.Vs10LiveConfig(vs10RuntimeSnapshot)
+            vs10LiveConfig = liveVs10Config
+            vs10PipelineEffectiveHdrActive = vs10RuntimeSnapshot.hdr10OrPlusActive
+            vs10PipelineEffectiveNativeDv = vs10RuntimeSnapshot.nativeDvActive
+            vs10DisplayDvSupported = displayCapabilitiesForHdr.displayDv
+            vs10BlockedByDvStripOrFel = vs10Blocked
+            syncVs10UiStateFromSettings(playerSettings)
             if (effectiveVs10Mode != com.nuvio.tv.data.local.Vs10Mode.OFF) {
                 Log.i(
                     PlayerRuntimeController.TAG,
                     "AIO_VS10: active mode=$effectiveVs10Mode preset=${playerSettings.vs10Preset.name} " +
-                        "peak=${playerSettings.vs10Preset.targetPeakNits}nits (0% GPU)"
+                        "hdr10=${playerSettings.vs10ApplyHdr10} hdr10+=${playerSettings.vs10ApplyHdr10Plus} " +
+                        "peak=${vs10RuntimeSnapshot.trim.targetPeakNits}nits (0% GPU)"
                 )
             } else if (playerSettings.vs10Mode != com.nuvio.tv.data.local.Vs10Mode.OFF && !displayCapabilitiesForHdr.displayDv) {
                 Log.i(
@@ -1669,7 +1689,8 @@ internal fun PlayerRuntimeController.initializePlayer(
                         injectHdr10Sei = playerSettings.injectHdr10MetadataOnStrip,
                         autoSyncObservesText = autoSyncObservesText,
                         vs10Mode = effectiveVs10Mode,
-                        vs10Preset = playerSettings.vs10Preset
+                        vs10Preset = playerSettings.vs10Preset,
+                        vs10LiveConfig = liveVs10Config
                     ).let { MkvFrameTimingExtractorsFactory(it, startMkvFrameTiming()) }
                         .let { TsFieldPairsExtractorsFactory(it) }
             // The thumbnail tap wraps the outermost factory. The libass path takes the unwrapped one and wraps
@@ -1749,7 +1770,11 @@ internal fun PlayerRuntimeController.initializePlayer(
                 // prefer-app decoder): construction uses it, so reuse must too.
                 tunnelingEnabled = tunnelingActive,
                 nativeFelActive = nativeFelActive,
-                vs10Mode = effectiveVs10Mode
+                vs10Mode = if (vs10RuntimeSnapshot.hdr10OrPlusActive || vs10RuntimeSnapshot.nativeDvActive) {
+                    effectiveVs10Mode
+                } else {
+                    com.nuvio.tv.data.local.Vs10Mode.OFF
+                }
             )
             val reuseCandidatePlayer = _exoPlayer
             // Native renderers bind stats and decoder ownership to one playback session.

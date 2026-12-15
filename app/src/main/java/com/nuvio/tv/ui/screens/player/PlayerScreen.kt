@@ -112,6 +112,7 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material.icons.filled.Speaker
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -459,7 +460,7 @@ fun PlayerScreen(
             // V2 Speed is Activity-local, so the root key dispatcher sees Back.
             // Original's separate Dialog window continues handling its own Back.
             viewModel.onEvent(PlayerEvent.OnDismissTransientOverlay)
-        } else if (uiState.showAudioOverlay || uiState.showSubtitleOverlay || uiState.showTtsOverlay) {
+        } else if (uiState.showAudioOverlay || uiState.showSubtitleOverlay || uiState.showTtsOverlay || uiState.showVs10Overlay) {
             viewModel.onEvent(PlayerEvent.OnDismissTransientOverlay)
         } else if (uiState.showStreamInfoOverlay) {
             dismissStreamInfoOverlay()
@@ -766,6 +767,7 @@ fun PlayerScreen(
         uiState.showAudioOverlay,
         uiState.showSubtitleOverlay,
         uiState.showTtsOverlay,
+        uiState.showVs10Overlay,
         uiState.showSpeedDialog,
         (isV2 || uiState.controlLayout != null) && uiState.showStreamInfoOverlay,
         uiState.controlLayout == null,
@@ -781,12 +783,14 @@ fun PlayerScreen(
         seenPauseFocus = pauseRequest
         if (!uiState.showControls) customFocus.controlsHidden(panelOpen = uiState.showEpisodesPanel || uiState.showChaptersPanel ||
             uiState.showSourcesPanel || uiState.showAudioOverlay || uiState.showSubtitleOverlay || uiState.showTtsOverlay ||
+            uiState.showVs10Overlay ||
             uiState.showSubtitleStylePanel || uiState.showSubtitleDelayOverlay || uiState.showSubtitleTimingDialog ||
             uiState.showSpeedDialog || uiState.showStreamInfoOverlay || uiState.showPartyPanel)
         if (shouldConfirmNextEpisodeOnEnd || postPlayRecommendationState.isVisible) return@LaunchedEffect
         if (uiState.error != null) return@LaunchedEffect
         if (uiState.showControls && !uiState.showEpisodesPanel && !uiState.showChaptersPanel && !uiState.showSourcesPanel &&
             !uiState.showAudioOverlay && !uiState.showSubtitleOverlay && !uiState.showTtsOverlay &&
+            !uiState.showVs10Overlay &&
             !uiState.showSubtitleStylePanel && !uiState.showSubtitleDelayOverlay &&
             !uiState.showSubtitleTimingDialog &&
             !uiState.showSpeedDialog && !((isV2 || uiState.controlLayout != null) && uiState.showStreamInfoOverlay)
@@ -913,6 +917,7 @@ fun PlayerScreen(
     val remoteButtonsReady = uiState.error == null &&
         !uiState.showEpisodesPanel && !uiState.showChaptersPanel && !uiState.showSourcesPanel &&
         !uiState.showAudioOverlay && !uiState.showSubtitleOverlay && !uiState.showTtsOverlay &&
+        !uiState.showVs10Overlay &&
         !uiState.showSubtitleStylePanel && !uiState.showSpeedDialog &&
         !uiState.showSubtitleDelayOverlay && !uiState.showSubtitleTimingDialog &&
         !uiState.showMoreDialog && !uiState.showStreamInfoOverlay && !uiState.showPartyPanel &&
@@ -1048,6 +1053,7 @@ fun PlayerScreen(
             RemoteButtonJob.AUDIO -> whenAvailable(PlayerControlAction.AUDIO, PlayerEvent.OnShowAudioOverlay)
             RemoteButtonJob.SUBTITLES -> whenAvailable(PlayerControlAction.SUBTITLES, PlayerEvent.OnShowSubtitleOverlay)
             RemoteButtonJob.ASPECT -> whenAvailable(PlayerControlAction.ASPECT, PlayerEvent.OnToggleAspectRatio)
+            RemoteButtonJob.VS10 -> whenAvailable(PlayerControlAction.VS10, PlayerEvent.OnShowVs10Overlay)
             RemoteButtonJob.NEXT_EPISODE -> whenAvailable(PlayerControlAction.NEXT_EPISODE, PlayerEvent.OnPlayNextEpisode)
             RemoteButtonJob.RESTART -> whenAvailable(PlayerControlAction.RESTART, PlayerEvent.OnSeekTo(0L))
             RemoteButtonJob.EXTERNAL -> {
@@ -1314,6 +1320,8 @@ fun PlayerScreen(
                     !uiState.showSourcesPanel &&
                     !uiState.showAudioOverlay &&
                     !uiState.showSubtitleOverlay &&
+                    !uiState.showTtsOverlay &&
+                    !uiState.showVs10Overlay &&
                     !uiState.showSubtitleStylePanel &&
                     !uiState.showSubtitleTimingDialog &&
                     !uiState.showSpeedDialog
@@ -1436,6 +1444,7 @@ fun PlayerScreen(
                 // When a side panel or dialog is open, let it handle all keys
                 val panelOrDialogOpen = uiState.showEpisodesPanel || uiState.showChaptersPanel || uiState.showSourcesPanel ||
                         uiState.showAudioOverlay || uiState.showSubtitleOverlay || uiState.showTtsOverlay ||
+                        uiState.showVs10Overlay ||
                         uiState.showSubtitleStylePanel || uiState.showSpeedDialog ||
                         uiState.showSubtitleDelayOverlay || uiState.showSubtitleTimingDialog ||
                         uiState.showMoreDialog ||
@@ -1649,6 +1658,7 @@ fun PlayerScreen(
                 !uiState.showAudioOverlay &&
                 !uiState.showSubtitleOverlay &&
                 !uiState.showTtsOverlay &&
+                !uiState.showVs10Overlay &&
                 !uiState.showSubtitleStylePanel &&
                 !uiState.showSubtitleDelayOverlay &&
                 !uiState.showSubtitleTimingDialog &&
@@ -1671,6 +1681,7 @@ fun PlayerScreen(
             !uiState.showAudioOverlay &&
             !uiState.showSubtitleOverlay &&
             !uiState.showTtsOverlay &&
+            !uiState.showVs10Overlay &&
             !uiState.showSpeedDialog &&
             !postPlayRecommendationState.isVisible &&
             uiState.postPlayMode !is PostPlayMode.StillWatching
@@ -2052,7 +2063,8 @@ fun PlayerScreen(
 
             // Keep the selected HUD mode, but give utility sheets exclusive visual space.
             val v2UtilityVisible = isV2 && (
-                uiState.showAudioOverlay || uiState.showSubtitleOverlay || uiState.showSubtitleStylePanel ||
+                uiState.showAudioOverlay || uiState.showSubtitleOverlay || uiState.showTtsOverlay || uiState.showVs10Overlay ||
+                    uiState.showSubtitleStylePanel ||
                     uiState.showSourcesPanel || uiState.showEpisodesPanel || uiState.showChaptersPanel || uiState.showSpeedDialog ||
                     uiState.showStreamInfoOverlay || uiState.showSubtitleDelayOverlay || uiState.showSubtitleTimingDialog
                 )
@@ -2189,7 +2201,8 @@ fun PlayerScreen(
                 !uiState.showSubtitleTimingDialog &&
                 !uiState.showEpisodesPanel && !uiState.showChaptersPanel &&
                 !uiState.showSourcesPanel && !uiState.showAudioOverlay &&
-                !uiState.showSubtitleOverlay && !uiState.showSpeedDialog &&
+                !uiState.showSubtitleOverlay && !uiState.showTtsOverlay && !uiState.showVs10Overlay &&
+                !uiState.showSpeedDialog &&
                 !postPlayRecommendationState.isVisible &&
                 uiState.postPlayMode !is PostPlayMode.StillWatching
             PlayerTouchGesturesOverlay(
@@ -2208,7 +2221,7 @@ fun PlayerScreen(
 
             // Skip Intro button (bottom-left, lifted when controls are visible)
             val skipIntroCanFocus = isSkipIntroCanFocus(
-                subtitleOverlayVisible = uiState.showSubtitleOverlay || uiState.showTtsOverlay,
+                subtitleOverlayVisible = uiState.showSubtitleOverlay || uiState.showTtsOverlay || uiState.showVs10Overlay,
             )
             SkipIntroButton(
                 interval = if (uiState.showPauseOverlay || uiState.showLoadingOverlay || postPlayRecommendationState.isVisible) {
@@ -2316,6 +2329,7 @@ fun PlayerScreen(
                 !uiState.showAudioOverlay &&
                 !uiState.showSubtitleOverlay &&
                 !uiState.showTtsOverlay &&
+                !uiState.showVs10Overlay &&
                 !uiState.showSubtitleStylePanel &&
                 !uiState.showSpeedDialog &&
                 !uiState.showMoreDialog &&
@@ -2399,6 +2413,7 @@ fun PlayerScreen(
                         onShowAudioDialog = { viewModel.onEvent(PlayerEvent.OnShowAudioOverlay) },
                         onShowSubtitleDialog = { viewModel.onEvent(PlayerEvent.OnShowSubtitleOverlay) },
                         onShowTtsDialog = { viewModel.onEvent(PlayerEvent.OnShowTtsOverlay) },
+                        onShowVs10Dialog = { viewModel.onEvent(PlayerEvent.OnShowVs10Overlay) },
                         onShowSpeedDialog = { viewModel.onEvent(PlayerEvent.OnShowSpeedDialog) },
                         onToggleAspectRatio = {
                             Log.d("PlayerScreen", "onToggleAspectRatio called - dispatching event")
@@ -2502,6 +2517,7 @@ fun PlayerScreen(
                     !uiState.showAudioOverlay &&
                     !uiState.showSubtitleOverlay &&
                     !uiState.showTtsOverlay &&
+                    !uiState.showVs10Overlay &&
                     !uiState.showSubtitleTimingDialog &&
                     !uiState.showSpeedDialog,
                 enter = fadeIn(animationSpec = tween(120)),
@@ -2863,6 +2879,21 @@ fun PlayerScreen(
                     .zIndex(2.6f)
             )
 
+            Vs10PlayerOverlay(
+                visible = uiState.showVs10Overlay,
+                vs10State = uiState.vs10State,
+                isHdrVideo = uiState.isHdrVideo,
+                onEvent = { viewModel.onEvent(it) },
+                onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissVs10Overlay) },
+                onBackgroundDismiss = {
+                    viewModel.onEvent(PlayerEvent.OnDismissVs10Overlay)
+                    viewModel.hideControls()
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(2.6f)
+            )
+
             PlayerOverlayScaffold(
                 visible = uiState.showSubtitleTimingDialog &&
                     uiState.error == null &&
@@ -2873,6 +2904,7 @@ fun PlayerScreen(
                     !uiState.showAudioOverlay &&
                     !uiState.showSubtitleOverlay &&
                     !uiState.showTtsOverlay &&
+                    !uiState.showVs10Overlay &&
                     !uiState.showSubtitleStylePanel &&
                     !uiState.showSubtitleDelayOverlay &&
                     !uiState.showSpeedDialog &&
@@ -3701,6 +3733,7 @@ private fun PlayerControlsOverlay(
     onShowAudioDialog: () -> Unit,
     onShowSubtitleDialog: () -> Unit,
     onShowTtsDialog: () -> Unit = {},
+    onShowVs10Dialog: () -> Unit = {},
     onShowSpeedDialog: () -> Unit,
     onToggleAspectRatio: () -> Unit,
     onSwitchPlayerEngine: () -> Unit,
@@ -3758,7 +3791,7 @@ private fun PlayerControlsOverlay(
                     viewModel.onEvent(PlayerEvent.OnSeekTo(0L, exact = true))
                     if (!customIsV2 && !uiState.isPlaying) onPlayPause()
                 }, episodes = onShowEpisodesPanel, chapters = onShowChaptersPanel, sources = onShowSourcesPanel,
-                audio = onShowAudioDialog, subtitles = onShowSubtitleDialog, tts = onShowTtsDialog, speed = onShowSpeedDialog,
+                audio = onShowAudioDialog, subtitles = onShowSubtitleDialog, tts = onShowTtsDialog, vs10 = onShowVs10Dialog, speed = onShowSpeedDialog,
                 aspect = onToggleAspectRatio, engine = requestEngineSwitch, report = onReportPlaybackIssue,
                 more = onToggleMoreActions, external = onOpenInExternalPlayer, info = onShowStreamInfo,
                 stats = onTogglePlaybackStats, interaction = onResetHideTimer, hide = onHideControls,
@@ -3777,7 +3810,7 @@ private fun PlayerControlsOverlay(
                     viewModel.onEvent(PlayerEvent.OnSeekTo(0L, exact = true))
                 },
                 episodes = onShowEpisodesPanel, chapters = onShowChaptersPanel, sources = onShowSourcesPanel,
-                audio = onShowAudioDialog, subtitles = onShowSubtitleDialog, tts = onShowTtsDialog, speed = onShowSpeedDialog,
+                audio = onShowAudioDialog, subtitles = onShowSubtitleDialog, tts = onShowTtsDialog, vs10 = onShowVs10Dialog, speed = onShowSpeedDialog,
                 aspect = onToggleAspectRatio, engine = requestEngineSwitch, report = onReportPlaybackIssue,
                 more = onToggleMoreActions, external = onOpenInExternalPlayer, info = onShowStreamInfo,
                 stats = onTogglePlaybackStats, interaction = onResetHideTimer, hide = onHideControls,
@@ -4000,6 +4033,14 @@ private fun PlayerControlsOverlay(
                             iconPainter = customAspectPainter,
                             contentDescription = stringResource(R.string.cd_aspect_ratio),
                             onClick = onToggleAspectRatio,
+                            downFocusRequester = progressBarFocusRequester,
+                            onUpKey = onHideControls,
+                            onFocused = onResetHideTimer
+                        )
+                        ControlButton(
+                            icon = Icons.Default.Tune,
+                            contentDescription = stringResource(R.string.cd_vs10_panel),
+                            onClick = onShowVs10Dialog,
                             downFocusRequester = progressBarFocusRequester,
                             onUpKey = onHideControls,
                             onFocused = onResetHideTimer

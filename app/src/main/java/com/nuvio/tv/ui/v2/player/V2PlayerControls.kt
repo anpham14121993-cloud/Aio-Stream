@@ -51,7 +51,7 @@ import com.nuvio.tv.ui.screens.player.*
 import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance
 import com.nuvio.tv.ui.v2.components.*
 
-enum class V2PlayerControl { INFO, STATS, AUDIO, SUBTITLES, TTS, SOURCES, EPISODES, CHAPTERS, RESTART, MORE, SPEED, ASPECT, EXTERNAL, ENGINE, REPORT }
+enum class V2PlayerControl { INFO, STATS, AUDIO, SUBTITLES, TTS, VS10, SOURCES, EPISODES, CHAPTERS, RESTART, MORE, SPEED, ASPECT, EXTERNAL, ENGINE, REPORT }
 
 /** Owned by PlayerScreen, so requesters survive a utility panel replacing the control deck. */
 @Stable
@@ -65,7 +65,7 @@ class V2PlayerFocusState {
 data class V2PlayerActions(
     val playPause: () -> Unit, val playNext: () -> Unit,
     val seekToStart: () -> Unit, val episodes: () -> Unit, val sources: () -> Unit,
-    val audio: () -> Unit, val subtitles: () -> Unit, val tts: () -> Unit = {}, val speed: () -> Unit,
+    val audio: () -> Unit, val subtitles: () -> Unit, val tts: () -> Unit = {}, val vs10: () -> Unit = {}, val speed: () -> Unit,
     val aspect: () -> Unit, val engine: () -> Unit, val report: () -> Unit,
     val more: () -> Unit, val external: () -> Unit, val info: () -> Unit,
     val stats: () -> Unit, val interaction: () -> Unit, val hide: () -> Unit,
@@ -112,6 +112,7 @@ fun V2PlayerControls(
     val more = buildList {
         add(Utility(V2PlayerControl.SPEED, Icons.Default.Speed, stringResource(R.string.cd_playback_speed), actions.speed, true))
         add(Utility(V2PlayerControl.ASPECT, Icons.Default.AspectRatio, stringResource(R.string.cd_aspect_ratio), actions.aspect))
+        add(Utility(V2PlayerControl.VS10, Icons.Default.Tune, stringResource(R.string.cd_vs10_panel), actions.vs10, true))
         if (!uiState.isServerStream) add(Utility(V2PlayerControl.EXTERNAL, Icons.AutoMirrored.Filled.OpenInNew, stringResource(R.string.cd_open_external_player), actions.external))
         add(Utility(V2PlayerControl.ENGINE, Icons.Default.SwapHoriz, stringResource(R.string.cd_switch_player_engine), actions.engine))
         if (uiState.playbackIssueReportsEnabled) add(Utility(V2PlayerControl.REPORT, Icons.Default.BugReport,

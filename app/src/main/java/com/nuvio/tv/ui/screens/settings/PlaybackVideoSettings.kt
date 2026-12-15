@@ -97,6 +97,102 @@ internal fun PlaybackVideoSection(
                 enabled = enabled,
                 onClick = { onOpenDialog(PlaybackDialog.VS10_PRESET) }
             )
+            SettingsToggleRow(
+                title = stringResource(R.string.playback_vs10_apply_hdr10),
+                subtitle = stringResource(R.string.playback_vs10_apply_hdr10_sub),
+                checked = settings.vs10ApplyHdr10,
+                onToggle = { onUpdate { setVs10ApplyHdr10(!settings.vs10ApplyHdr10) } },
+                enabled = enabled
+            )
+            SettingsToggleRow(
+                title = stringResource(R.string.playback_vs10_apply_hdr10_plus),
+                subtitle = stringResource(R.string.playback_vs10_apply_hdr10_plus_sub),
+                checked = settings.vs10ApplyHdr10Plus,
+                onToggle = { onUpdate { setVs10ApplyHdr10Plus(!settings.vs10ApplyHdr10Plus) } },
+                enabled = enabled
+            )
+            if (settings.vs10Preset == Vs10Preset.CUSTOM) {
+                SliderSettingsItem(
+                    title = stringResource(R.string.playback_vs10_custom_peak),
+                    subtitle = stringResource(R.string.playback_vs10_custom_peak_sub),
+                    value = settings.vs10CustomPeakNits,
+                    valueText = "${settings.vs10CustomPeakNits} nits",
+                    minValue = 100,
+                    maxValue = 1000,
+                    step = 50,
+                    onValueChange = { nextPeak ->
+                        onUpdate {
+                            setVs10CustomParams(
+                                peakNits = nextPeak,
+                                shadowLift = settings.vs10CustomShadowLift,
+                                contrast = settings.vs10CustomContrast,
+                                saturation = settings.vs10CustomSaturation
+                            )
+                        }
+                    },
+                    enabled = enabled
+                )
+                SliderSettingsItem(
+                    title = stringResource(R.string.playback_vs10_custom_shadow),
+                    subtitle = stringResource(R.string.playback_vs10_custom_shadow_sub),
+                    value = settings.vs10CustomShadowLift,
+                    valueText = if (settings.vs10CustomShadowLift > 0) "+${settings.vs10CustomShadowLift}" else "${settings.vs10CustomShadowLift}",
+                    minValue = -5,
+                    maxValue = 10,
+                    step = 1,
+                    onValueChange = { nextShadow ->
+                        onUpdate {
+                            setVs10CustomParams(
+                                peakNits = settings.vs10CustomPeakNits,
+                                shadowLift = nextShadow,
+                                contrast = settings.vs10CustomContrast,
+                                saturation = settings.vs10CustomSaturation
+                            )
+                        }
+                    },
+                    enabled = enabled
+                )
+                SliderSettingsItem(
+                    title = stringResource(R.string.playback_vs10_custom_contrast),
+                    subtitle = stringResource(R.string.playback_vs10_custom_contrast_sub),
+                    value = settings.vs10CustomContrast,
+                    valueText = if (settings.vs10CustomContrast > 0) "+${settings.vs10CustomContrast}" else "${settings.vs10CustomContrast}",
+                    minValue = -5,
+                    maxValue = 10,
+                    step = 1,
+                    onValueChange = { nextContrast ->
+                        onUpdate {
+                            setVs10CustomParams(
+                                peakNits = settings.vs10CustomPeakNits,
+                                shadowLift = settings.vs10CustomShadowLift,
+                                contrast = nextContrast,
+                                saturation = settings.vs10CustomSaturation
+                            )
+                        }
+                    },
+                    enabled = enabled
+                )
+                SliderSettingsItem(
+                    title = stringResource(R.string.playback_vs10_custom_saturation),
+                    subtitle = stringResource(R.string.playback_vs10_custom_saturation_sub),
+                    value = settings.vs10CustomSaturation,
+                    valueText = if (settings.vs10CustomSaturation > 0) "+${settings.vs10CustomSaturation}" else "${settings.vs10CustomSaturation}",
+                    minValue = -5,
+                    maxValue = 10,
+                    step = 1,
+                    onValueChange = { nextSat ->
+                        onUpdate {
+                            setVs10CustomParams(
+                                peakNits = settings.vs10CustomPeakNits,
+                                shadowLift = settings.vs10CustomShadowLift,
+                                contrast = settings.vs10CustomContrast,
+                                saturation = nextSat
+                            )
+                        }
+                    },
+                    enabled = enabled
+                )
+            }
         }
     }
 
@@ -549,6 +645,7 @@ private fun vs10PresetLabel(preset: Vs10Preset): String = when (preset) {
     Vs10Preset.PROJECTOR_BALANCED -> stringResource(R.string.playback_vs10_preset_balanced)
     Vs10Preset.VS10_PUNCH -> stringResource(R.string.playback_vs10_preset_punch)
     Vs10Preset.VS10_BRIGHT -> stringResource(R.string.playback_vs10_preset_bright)
+    Vs10Preset.CUSTOM -> stringResource(R.string.playback_vs10_preset_custom)
 }
 
 @Composable
@@ -612,6 +709,11 @@ private fun Vs10PresetDialog(
             Vs10Preset.VS10_BRIGHT,
             stringResource(R.string.playback_vs10_preset_bright),
             stringResource(R.string.playback_vs10_preset_bright_desc)
+        ),
+        SettingsPickerOption(
+            Vs10Preset.CUSTOM,
+            stringResource(R.string.playback_vs10_preset_custom),
+            stringResource(R.string.playback_vs10_preset_custom_desc)
         )
     )
     SettingsSingleChoiceDialog(

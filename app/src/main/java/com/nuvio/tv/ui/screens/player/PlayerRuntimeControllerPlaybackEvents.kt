@@ -1736,7 +1736,8 @@ fun PlayerRuntimeController.scheduleHideControls() {
     hideControlsJob = scope.launch {
         delay(8000)
         if (_uiState.value.isPlaying && !_uiState.value.showAudioOverlay &&
-            !_uiState.value.showSubtitleOverlay && !_uiState.value.showSubtitleStylePanel &&
+            !_uiState.value.showSubtitleOverlay && !_uiState.value.showTtsOverlay && !_uiState.value.showVs10Overlay &&
+            !_uiState.value.showSubtitleStylePanel &&
             !_uiState.value.showSpeedDialog && !_uiState.value.showMoreDialog &&
             !_uiState.value.showSubtitleDelayOverlay &&
             !_uiState.value.showSubtitleTimingDialog &&
@@ -1851,7 +1852,7 @@ internal fun PlayerRuntimeController.schedulePauseOverlay() {
     pauseOverlayJob = scope.launch {
         delay(pauseOverlayDelayMs)
         val s = _uiState.value
-        val anyPanelOpen = s.showSubtitleOverlay || s.showTtsOverlay || s.showSubtitleStylePanel ||
+        val anyPanelOpen = s.showSubtitleOverlay || s.showTtsOverlay || s.showVs10Overlay || s.showSubtitleStylePanel ||
             s.showSpeedDialog || s.showMoreDialog || s.showEpisodesPanel || s.showChaptersPanel ||
             s.showSourcesPanel || s.showAudioOverlay || s.showStreamInfoOverlay ||
             s.showSubtitleTimingDialog || s.showSubtitleDelayOverlay || s.showPartyPanel
@@ -2405,6 +2406,7 @@ fun PlayerRuntimeController.onEvent(
                     showAudioOverlay = true,
                     showSubtitleOverlay = false,
                     showTtsOverlay = false,
+                    showVs10Overlay = false,
                     showSubtitleStylePanel = false,
                     showMoreDialog = false,
                     showSubtitleTimingDialog = false,
@@ -2419,6 +2421,7 @@ fun PlayerRuntimeController.onEvent(
                     showSubtitleOverlay = true,
                     showAudioOverlay = false,
                     showTtsOverlay = false,
+                    showVs10Overlay = false,
                     showSubtitleStylePanel = false,
                     showMoreDialog = false,
                     showSubtitleTimingDialog = false,
@@ -2452,6 +2455,18 @@ fun PlayerRuntimeController.onEvent(
             _uiState.update { it.copy(showTtsOverlay = false) }
             scheduleHideControls()
         }
+        PlayerEvent.OnShowVs10Overlay -> openVs10Overlay()
+        PlayerEvent.OnDismissVs10Overlay -> dismissVs10Overlay()
+        is PlayerEvent.OnSetVs10Mode -> applyVs10ModeFromOsd(event.mode)
+        is PlayerEvent.OnSetVs10Preset -> applyVs10PresetFromOsd(event.preset)
+        is PlayerEvent.OnSetVs10ApplyHdr10 -> applyVs10Hdr10FromOsd(event.enabled)
+        is PlayerEvent.OnSetVs10ApplyHdr10Plus -> applyVs10Hdr10PlusFromOsd(event.enabled)
+        is PlayerEvent.OnSetVs10CustomParams -> applyVs10CustomParamsFromOsd(
+            peakNits = event.peakNits,
+            shadowLift = event.shadowLift,
+            contrast = event.contrast,
+            saturation = event.saturation
+        )
         PlayerEvent.OnOpenSubtitleStylePanel -> {
             _uiState.update {
                 it.copy(
@@ -2509,6 +2524,7 @@ fun PlayerRuntimeController.onEvent(
                     showAudioOverlay = false,
                     showSubtitleOverlay = false,
                     showTtsOverlay = false,
+                    showVs10Overlay = false,
                     showSubtitleStylePanel = false,
                     showMoreDialog = false,
                     showSubtitleTimingDialog = false,
@@ -2524,6 +2540,7 @@ fun PlayerRuntimeController.onEvent(
                     showAudioOverlay = false,
                     showSubtitleOverlay = false,
                     showTtsOverlay = false,
+                    showVs10Overlay = false,
                     showSubtitleStylePanel = false,
                     showSubtitleTimingDialog = false,
                     showSubtitleDelayOverlay = false,
@@ -2601,6 +2618,7 @@ fun PlayerRuntimeController.onEvent(
                     showAudioOverlay = false,
                     showSubtitleOverlay = false,
                     showTtsOverlay = false,
+                    showVs10Overlay = false,
                     showSubtitleStylePanel = false,
                     showSubtitleTimingDialog = false,
                     showSpeedDialog = false,
@@ -2874,6 +2892,7 @@ fun PlayerRuntimeController.onEvent(
                     showAudioOverlay = false,
                     showSubtitleOverlay = false,
                     showTtsOverlay = false,
+                    showVs10Overlay = false,
                     showSubtitleStylePanel = false,
                     showSpeedDialog = false,
                     showMoreDialog = false,

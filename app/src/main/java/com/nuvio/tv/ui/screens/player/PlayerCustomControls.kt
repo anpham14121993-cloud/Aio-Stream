@@ -86,6 +86,7 @@ internal fun playerControlLabel(action: PlayerControlAction, playing: Boolean = 
     PlayerControlAction.MORE -> R.string.player_more_short
     PlayerControlAction.SPEED -> R.string.cd_playback_speed
     PlayerControlAction.ASPECT -> R.string.cd_aspect_ratio
+    PlayerControlAction.VS10 -> R.string.cd_vs10_panel
     PlayerControlAction.EXTERNAL -> R.string.cd_open_external_player
     PlayerControlAction.ENGINE -> R.string.cd_switch_player_engine
     PlayerControlAction.REPORT -> R.string.player_report_issue
@@ -107,6 +108,7 @@ internal fun playerControlIcon(action: PlayerControlAction, playing: Boolean): I
     PlayerControlAction.MORE -> Icons.Default.MoreHoriz
     PlayerControlAction.SPEED -> Icons.Default.Speed
     PlayerControlAction.ASPECT -> Icons.Default.AspectRatio
+    PlayerControlAction.VS10 -> Icons.Default.Tune
     PlayerControlAction.EXTERNAL -> Icons.AutoMirrored.Filled.OpenInNew
     PlayerControlAction.ENGINE -> Icons.Default.SwapHoriz
     PlayerControlAction.REPORT -> Icons.Default.BugReport
@@ -139,6 +141,7 @@ private fun actionCallback(action: PlayerControlAction, actions: V2PlayerActions
     PlayerControlAction.MORE -> actions.more
     PlayerControlAction.SPEED -> actions.speed
     PlayerControlAction.ASPECT -> actions.aspect
+    PlayerControlAction.VS10 -> actions.vs10
     PlayerControlAction.EXTERNAL -> actions.external
     PlayerControlAction.ENGINE -> actions.engine
     PlayerControlAction.REPORT -> actions.report
@@ -176,7 +179,7 @@ internal fun PlayerCustomControls(
     val recoveryFocus = if (hasSeekTimeline) progressFocus else containerFocus
     val panelVisible = state.showStreamInfoOverlay || state.showEpisodesPanel || state.showChaptersPanel ||
         state.showSourcesPanel || state.showAudioOverlay || state.showSubtitleOverlay || state.showTtsOverlay ||
-        state.showSubtitleStylePanel || state.showSubtitleTimingDialog || state.showSubtitleDelayOverlay ||
+        state.showVs10Overlay || state.showSubtitleStylePanel || state.showSubtitleTimingDialog || state.showSubtitleDelayOverlay ||
         state.showSpeedDialog || state.showPartyPanel || state.postPlayMode is PostPlayMode.StillWatching
     val tvFocusMode = com.nuvio.tv.ui.monolith.isTvFocusMode()
     var delayQuickControlFocused by remember { mutableStateOf(false) }

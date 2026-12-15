@@ -4767,4 +4767,32 @@
     <string name="playback_vs10_preset_punch_desc">Tối ưu cho Formovie T1: hết tối, hết bết bóng đen, màu sắc rực sâu và nổi khối 3D kiểu VS10 ở 400 nits.</string>
     <string name="playback_vs10_preset_bright">VS10 Rất sáng (Phòng sáng — 200 nits)</string>
     <string name="playback_vs10_preset_bright_desc">Nâng sáng mạnh nhất cho phim HDR/DV cực tối hoặc xem khi có ánh sáng môi trường.</string>
+    <string name="playback_vs10_preset_custom">Tùy chỉnh (Chỉnh tay Nits &amp; Màu)</string>
+    <string name="playback_vs10_preset_custom_desc">Tự chỉnh trần sáng (Target Peak Nits), độ mở bóng tối, tương phản và độ rực màu riêng cho màn hình/máy chiếu.</string>
+    <string name="playback_vs10_apply_hdr10">Áp dụng cho HDR10 tĩnh</string>
+    <string name="playback_vs10_apply_hdr10_sub">Chuyển phim HDR10 thông thường sang Dolby Vision 8.1 kèm đường cong VS10.</string>
+    <string name="playback_vs10_apply_hdr10_plus">Áp dụng cho HDR10+ động</string>
+    <string name="playback_vs10_apply_hdr10_plus_sub">Chuyển metadata động từng cảnh HDR10+ sang Dolby Vision 8.1 với bộ lọc mượt VS10.</string>
+    <string name="playback_vs10_custom_peak">Trần sáng mục tiêu (Target Nits)</string>
+    <string name="playback_vs10_custom_peak_sub">Giới hạn đỉnh sáng của máy chiếu/TV (Formovie T1 khuyến nghị 350–450 nits; giảm xuống sáng tổng thể hơn, tăng lên giữ chi tiết vùng chói).</string>
+    <string name="playback_vs10_custom_shadow">Mở vùng tối / Bóng đêm</string>
+    <string name="playback_vs10_custom_shadow_sub">Nâng sáng chi tiết trong cảnh tối (0 = nguyên bản; giữ nền đen letterbox sạch).</string>
+    <string name="playback_vs10_custom_contrast">Độ tương phản &amp; Nổi khối</string>
+    <string name="playback_vs10_custom_contrast_sub">Độ gắt vùng trung-sáng và chi tiết vi mô (0 = trung tính).</string>
+    <string name="playback_vs10_custom_saturation">Độ tươi &amp; Tách màu</string>
+    <string name="playback_vs10_custom_saturation_sub">Tăng độ sâu màu sắc chống nhạt màu khi nén HDR (0 = nguyên bản).</string>
+    <string name="cd_vs10_panel">Tinh chỉnh VS10</string>
+    <string name="vs10_osd_eyebrow">Aio-Stream VS10 (0% GPU)</string>
+    <string name="vs10_osd_active_hint">Đổi phong cách hoặc kéo chỉ số bên dưới để xem thay đổi trực tiếp trên phim.</string>
+    <string name="vs10_osd_mpv_warning">Đang phát bằng Libmpv — VS10 phần cứng chỉ chạy trên ExoPlayer.</string>
+    <string name="vs10_osd_no_dv_warning">Màn hình hiện tại không báo hỗ trợ Dolby Vision nên VS10 đang tạm tắt.</string>
+    <string name="vs10_osd_blocked_warning">Xử lý Dolby Vision đang loại bỏ RPU hoặc dùng FEL gốc nên VS10 tạm tắt.</string>
+    <string name="vs10_osd_sdr_notice">Phim đang phát là SDR — thay đổi sẽ lưu sẵn cho phim HDR10 / HDR10+ / DV.</string>
+    <string name="vs10_osd_mode_section">Chế độ áp dụng (đổi Bật/Tắt sẽ nạp lại tại đúng giây hiện tại)</string>
+    <string name="vs10_osd_presets_section">Phong cách nhanh (Đổi trực tiếp)</string>
+    <string name="vs10_osd_live_tuning_section">Tinh chỉnh trực tiếp (VSVDB / Level 2)</string>
+    <string name="vs10_osd_hdr10_chip">HDR10 tĩnh</string>
+    <string name="vs10_osd_hdr10_plus_chip">HDR10+ động</string>
+    <string name="vs10_osd_dv_chip">Dolby Vision gốc</string>
+    <string name="vs10_osd_reset_seed">Về mặc định phong cách</string>
 </resources>

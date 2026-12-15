@@ -72,6 +72,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -456,6 +457,12 @@ class PlayerRuntimeController(
                 .collect { isPlaying ->
                     com.nuvio.tv.core.recommendations.TvRecommendationManager.isPlaybackActive.value = isPlaying
                 }
+        }
+        scope.launch {
+            val initialSettings = runCatching { playerSettingsDataStore.playerSettings.first() }.getOrNull()
+            if (initialSettings != null) {
+                syncVs10UiStateFromSettings(initialSettings)
+            }
         }
     }
 
@@ -960,6 +967,11 @@ class PlayerRuntimeController(
     internal var mpvStartupAbsoluteTicks: Int = 0
     internal var mpvStartupCacheGrowthTicks: Int = 0
     internal val ttsEmbeddedCueBridge = TtsEmbeddedCueBridge(ttsCoordinator)
+    internal var vs10LiveConfig: com.nuvio.tv.core.player.Vs10LiveConfig? = null
+    internal var vs10PipelineEffectiveHdrActive: Boolean = false
+    internal var vs10PipelineEffectiveNativeDv: Boolean = false
+    internal var vs10DisplayDvSupported: Boolean = true
+    internal var vs10BlockedByDvStripOrFel: Boolean = false
     internal var mpvLastDemuxerCacheSec: Double = 0.0
     internal var mpvActivePlaylistEntryId: Long? = null
     internal var mpvLastFileError: String? = null

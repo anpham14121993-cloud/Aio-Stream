@@ -372,6 +372,12 @@ data class PlayerSettings(
     val hdrOverlayBrightnessPercent: Int = com.nuvio.tv.ui.screens.player.DEFAULT_HDR_OVERLAY_BRIGHTNESS_PERCENT,
     val vs10Mode: Vs10Mode = Vs10Mode.OFF,
     val vs10Preset: Vs10Preset = Vs10Preset.VS10_PUNCH,
+    val vs10ApplyHdr10: Boolean = true,
+    val vs10ApplyHdr10Plus: Boolean = true,
+    val vs10CustomPeakNits: Int = 400,
+    val vs10CustomShadowLift: Int = 4,
+    val vs10CustomContrast: Int = 3,
+    val vs10CustomSaturation: Int = 4,
     val osdClockEnabled: Boolean = true,
     val skipIntroEnabled: Boolean = true,
     val chaptersEnabled: Boolean = true,
@@ -810,8 +816,32 @@ enum class Vs10Preset(
         trimChromaWeight = 2320,
         trimSaturationGain = 2440,
         msWeight = 2480
-    )
+    ),
+    CUSTOM(
+        targetPeakNits = 400,
+        trimSlope = 2213,
+        trimOffset = 2080,
+        trimPower = 1828,
+        trimChromaWeight = 2228,
+        trimSaturationGain = 2268,
+        msWeight = 2183
+    );
+
+    fun customSeedValues(): Vs10CustomValues = when (this) {
+        CINEMA -> Vs10CustomValues(peakNits = 1000, shadowLift = 2, contrast = 1, saturation = 1)
+        PROJECTOR_BALANCED -> Vs10CustomValues(peakNits = 400, shadowLift = 4, contrast = 3, saturation = 3)
+        VS10_PUNCH -> Vs10CustomValues(peakNits = 400, shadowLift = 6, contrast = 5, saturation = 6)
+        VS10_BRIGHT -> Vs10CustomValues(peakNits = 200, shadowLift = 8, contrast = 7, saturation = 7)
+        CUSTOM -> Vs10CustomValues(peakNits = 400, shadowLift = 4, contrast = 3, saturation = 4)
+    }
 }
+
+data class Vs10CustomValues(
+    val peakNits: Int = 400,
+    val shadowLift: Int = 4,
+    val contrast: Int = 3,
+    val saturation: Int = 4
+)
 
 enum class SurroundFormatMode {
     AUTO,
@@ -983,6 +1013,12 @@ class PlayerSettingsDataStore @Inject constructor(
     private val hdrOverlayBrightnessPercentKey = intPreferencesKey("hdr_overlay_brightness_percent")
     private val vs10ModeKey = stringPreferencesKey("aio_vs10_mode")
     private val vs10PresetKey = stringPreferencesKey("aio_vs10_preset")
+    private val vs10ApplyHdr10Key = booleanPreferencesKey("aio_vs10_apply_hdr10")
+    private val vs10ApplyHdr10PlusKey = booleanPreferencesKey("aio_vs10_apply_hdr10_plus")
+    private val vs10CustomPeakNitsKey = intPreferencesKey("aio_vs10_custom_peak_nits")
+    private val vs10CustomShadowLiftKey = intPreferencesKey("aio_vs10_custom_shadow_lift")
+    private val vs10CustomContrastKey = intPreferencesKey("aio_vs10_custom_contrast")
+    private val vs10CustomSaturationKey = intPreferencesKey("aio_vs10_custom_saturation")
     // Legacy v1.0.45 keys read only for seamless migration into vs10Mode / vs10Preset.
     private val legacyHdr10ToDv81EnabledKey = booleanPreferencesKey("hdr10_to_dv81_enabled")
     private val legacyHdr10ToDv81PeakNitsKey = intPreferencesKey("hdr10_to_dv81_peak_nits")
@@ -1541,6 +1577,12 @@ class PlayerSettingsDataStore @Inject constructor(
                     600 -> Vs10Preset.PROJECTOR_BALANCED
                     else -> Vs10Preset.VS10_PUNCH
                 },
+                vs10ApplyHdr10 = prefs.typed(vs10ApplyHdr10Key) ?: true,
+                vs10ApplyHdr10Plus = prefs.typed(vs10ApplyHdr10PlusKey) ?: true,
+                vs10CustomPeakNits = (prefs.typed(vs10CustomPeakNitsKey) ?: 400).coerceIn(100, 1000),
+                vs10CustomShadowLift = (prefs.typed(vs10CustomShadowLiftKey) ?: 4).coerceIn(-5, 10),
+                vs10CustomContrast = (prefs.typed(vs10CustomContrastKey) ?: 3).coerceIn(-5, 10),
+                vs10CustomSaturation = (prefs.typed(vs10CustomSaturationKey) ?: 4).coerceIn(-5, 10),
                 osdClockEnabled = prefs.typed(osdClockEnabledKey) ?: true,
                 skipIntroEnabled = prefs.typed(skipIntroEnabledKey) ?: true,
                 chaptersEnabled = prefs.typed(chaptersEnabledKey) ?: true,
@@ -2163,6 +2205,36 @@ class PlayerSettingsDataStore @Inject constructor(
     suspend fun setVs10Preset(preset: Vs10Preset) {
         store().edit { prefs ->
             prefs[vs10PresetKey] = preset.name
+        }
+    }
+
+    suspend fun setVs10ApplyHdr10(enabled: Boolean) {
+        store().edit { prefs ->
+            prefs[vs10ApplyHdr10Key] = enabled
+        }
+    }
+
+    suspend fun setVs10ApplyHdr10Plus(enabled: Boolean) {
+        store().edit { prefs ->
+            prefs[vs10ApplyHdr10PlusKey] = enabled
+        }
+    }
+
+    suspend fun setVs10CustomParams(
+        peakNits: Int,
+        shadowLift: Int,
+        contrast: Int,
+        saturation: Int,
+        selectCustomPreset: Boolean = true
+    ) {
+        store().edit { prefs ->
+            if (selectCustomPreset) {
+                prefs[vs10PresetKey] = Vs10Preset.CUSTOM.name
+            }
+            prefs[vs10CustomPeakNitsKey] = peakNits.coerceIn(100, 1000)
+            prefs[vs10CustomShadowLiftKey] = shadowLift.coerceIn(-5, 10)
+            prefs[vs10CustomContrastKey] = contrast.coerceIn(-5, 10)
+            prefs[vs10CustomSaturationKey] = saturation.coerceIn(-5, 10)
         }
     }
 

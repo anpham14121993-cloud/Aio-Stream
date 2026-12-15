@@ -130,6 +130,7 @@ data class PlayerUiState(
     val showAudioOverlay: Boolean = false,
     val showSubtitleOverlay: Boolean = false,
     val showTtsOverlay: Boolean = false,
+    val showVs10Overlay: Boolean = false,
     val showSubtitleStylePanel: Boolean = false,
     val showSubtitleTimingDialog: Boolean = false,
     val showSubtitleDelayOverlay: Boolean = false,
@@ -288,7 +289,8 @@ data class PlayerUiState(
     val isLive: Boolean = false,
     val playerNotice: String? = null,
     val ttsSettings: TtsSettingsState = TtsSettingsState(),
-    val ttsSuppressedByVietnameseAudio: Boolean = false
+    val ttsSuppressedByVietnameseAudio: Boolean = false,
+    val vs10State: Vs10PlayerState = Vs10PlayerState()
 ) {
     /** True only when TTS is in automatic mode AND the movie has no Vietnamese audio track. */
     val isTtsEffectivelyActive: Boolean
@@ -329,6 +331,20 @@ internal fun PlayerUiState.finishEpisodeAutoPlaySearch(showStreamPicker: Boolean
             isLoadingEpisodeStreams
         }
     )
+
+data class Vs10PlayerState(
+    val mode: com.nuvio.tv.data.local.Vs10Mode = com.nuvio.tv.data.local.Vs10Mode.OFF,
+    val preset: com.nuvio.tv.data.local.Vs10Preset = com.nuvio.tv.data.local.Vs10Preset.VS10_PUNCH,
+    val applyHdr10: Boolean = true,
+    val applyHdr10Plus: Boolean = true,
+    val customPeakNits: Int = 400,
+    val customShadowLift: Int = 4,
+    val customContrast: Int = 3,
+    val customSaturation: Int = 4,
+    val displayDvSupported: Boolean = true,
+    val blockedByDvStripOrFel: Boolean = false,
+    val isMpvEngine: Boolean = false
+)
 
 data class PlaybackTimelineState(
     /** Display/seek-preview position used by the timers. */
@@ -419,6 +435,18 @@ sealed class PlayerEvent {
     data object OnShowSubtitleOverlay : PlayerEvent()
     data object OnOpenSubtitleStylePanel : PlayerEvent()
     data object OnDismissSubtitleStylePanel : PlayerEvent()
+    data object OnShowVs10Overlay : PlayerEvent()
+    data object OnDismissVs10Overlay : PlayerEvent()
+    data class OnSetVs10Mode(val mode: com.nuvio.tv.data.local.Vs10Mode) : PlayerEvent()
+    data class OnSetVs10Preset(val preset: com.nuvio.tv.data.local.Vs10Preset) : PlayerEvent()
+    data class OnSetVs10ApplyHdr10(val enabled: Boolean) : PlayerEvent()
+    data class OnSetVs10ApplyHdr10Plus(val enabled: Boolean) : PlayerEvent()
+    data class OnSetVs10CustomParams(
+        val peakNits: Int,
+        val shadowLift: Int,
+        val contrast: Int,
+        val saturation: Int
+    ) : PlayerEvent()
     data object OnShowSubtitleTimingDialog : PlayerEvent()
     data object OnDismissSubtitleTimingDialog : PlayerEvent()
     data object OnCaptureSubtitleAutoSyncTime : PlayerEvent()
