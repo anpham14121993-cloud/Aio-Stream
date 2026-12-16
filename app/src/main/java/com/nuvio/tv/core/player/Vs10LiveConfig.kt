@@ -67,7 +67,7 @@ internal class Hdr10StaticVs10RpuCache(
         staticInfo = hdrStaticInfo?.copyOf()
         val snap = liveConfig.current
         lastEffectiveTrim = if (snap.applyHdr10) snap.trim else Hdr10ToDv81RpuGenerator.Vs10TrimParams.NEUTRAL_1_TO_1
-        cachedRpuNal = if (snap.applyHdr10) initialVerifiedNal else null
+        cachedRpuNal = initialVerifiedNal
     }
 
     fun resolve(fallbackStaticRpu: ByteArray): ByteArray {

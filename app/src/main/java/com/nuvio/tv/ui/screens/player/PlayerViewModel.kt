@@ -548,6 +548,25 @@ class PlayerViewModel @Inject constructor(
             rows += StatsRow("DV", text)
         }
 
+        val vs10Ui = statsUi.vs10State
+        val vs10LiveStatus = DolbyVisionConversionStats.getVs10Status()
+        if (vs10Ui.mode != com.nuvio.tv.data.local.Vs10Mode.OFF || !vs10LiveStatus.isNullOrBlank()) {
+            val liveSnap = controller.vs10LiveConfig?.current
+            val peakText = liveSnap?.let { "${it.trim.targetPeakNits} nits" }
+            val (vs10Text, vs10Dot) = when {
+                vs10LiveStatus == "RPU rejected" -> "RPU rejected by libdovi" to StatsDot.BAD
+                !vs10LiveStatus.isNullOrBlank() ->
+                    listOfNotNull(vs10LiveStatus, peakText).joinToString(" · ") to StatsDot.GOOD
+                vs10Ui.isMpvEngine -> "Inactive (MPV engine)" to StatsDot.WARN
+                !vs10Ui.displayDvSupported -> "Inactive (display has no DV)" to StatsDot.WARN
+                vs10Ui.blockedByDvStripOrFel -> "Blocked (DV7 strip / FEL)" to StatsDot.WARN
+                liveSnap != null && !liveSnap.hdr10OrPlusActive && !liveSnap.nativeDvActive ->
+                    "Inactive (HDR10 & HDR10+ off)" to StatsDot.WARN
+                else -> "Standby (${vs10Ui.mode.name})" to StatsDot.NONE
+            }
+            rows += StatsRow("VS10", vs10Text, vs10Dot)
+        }
+
         // DV source mastering metadata (static per stream), read from the
         // RPU. Gated on its own value rather than the DV-conversion line above,
         // so it also appears on strip/HDR10 paths where no source-profile line is

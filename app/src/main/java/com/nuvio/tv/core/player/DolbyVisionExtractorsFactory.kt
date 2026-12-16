@@ -167,6 +167,7 @@ internal object DolbyVisionConversionStats {
     fun getLastRpuMetadata() = session.getLastRpuMetadata()
     fun getFirstDm() = session.getFirstDm()
     fun liveDmAt(positionUs: Long) = session.liveDmAt(positionUs)
+    fun getVs10Status() = session.getVs10Status()
 }
 
 internal class DolbyVisionStatsSession {
@@ -179,6 +180,8 @@ internal class DolbyVisionStatsSession {
     @Volatile private var lastElType: Int? = null
     // Static HDR metadata read from the current stream's first RPU.
     @Volatile private var lastRpuMetadata: DoviBridge.RpuStaticMetadata? = null
+    // Live VS10 RPU injection / rewrite status for HUD diagnostics.
+    @Volatile private var vs10Status: String? = null
 
     // HUD: RPU display-management summaries keyed by media time (us). The feeders (extractor hooks,
     // native FEL renderer) run seconds ahead of playback, so the HUD shows the entry at the playback position.
@@ -207,6 +210,7 @@ internal class DolbyVisionStatsSession {
         lastConversionMode = null
         lastElType = null
         lastRpuMetadata = null
+        vs10Status = null
         liveDmInserts.set(0)
         liveDm.clear()
         resetLiveDmThrottle()
@@ -288,6 +292,12 @@ internal class DolbyVisionStatsSession {
     @Synchronized fun recordCodecStringRewrite() {
         codecStringRewriteCount.incrementAndGet()
     }
+
+    fun recordVs10Status(status: String) {
+        vs10Status = status
+    }
+
+    fun getVs10Status(): String? = vs10Status
 
     @Synchronized fun getCodecStringRewriteCount(): Long = codecStringRewriteCount.get()
     @Synchronized fun getLastSourceProfile(): Int? = lastSourceProfile
@@ -610,10 +620,20 @@ private class NativeOptimizedVideoTrackOutput(
         val shouldStripDovi = stripDvRpu && strippedCodecs != null && strippedCodecs != format.codecs
 
         val vs10Snap = vs10LiveConfig.current
-        val effectiveColorTransfer = if (format.sampleMimeType == MimeTypes.VIDEO_H265) {
+        val detectedColorTransfer = if (format.sampleMimeType == MimeTypes.VIDEO_H265) {
             PlaybackVideoColorTransfer.of(format)
         } else {
             format.colorInfo?.colorTransfer ?: Format.NO_VALUE
+        }
+        val effectiveColorTransfer = if (
+            detectedColorTransfer == Format.NO_VALUE &&
+            staticInfoCopy != null &&
+            staticInfoCopy.size >= 25 &&
+            format.colorInfo?.colorSpace == C.COLOR_SPACE_BT2020
+        ) {
+            C.COLOR_TRANSFER_ST2084
+        } else {
+            detectedColorTransfer
         }
         if (vs10Snap.hdr10OrPlusActive &&
             !stripDvRpu &&
@@ -635,6 +655,7 @@ private class NativeOptimizedVideoTrackOutput(
                 hdr10ToDv81RpuNal = nal
                 hdr10StaticRpuCache.reset(staticInfoCopy, nal)
                 injectingHdr10ToDv81 = true
+                config.stats.recordVs10Status("HDR10 → DV 8.1")
                 val outBuilder = outFormat.buildUpon()
                     .setSampleMimeType(MimeTypes.VIDEO_DOLBY_VISION)
                     .setCodecs(Hdr10ToDv81RpuGenerator.DV81_CODEC_STRING)
@@ -646,6 +667,8 @@ private class NativeOptimizedVideoTrackOutput(
                     "AioVs10Rpu",
                     "AIO_VS10: $nalFormat HDR10->DV8.1 active (rpu=${nal.size}B, preset=${vs10Snap.preset.name}, peak=${vs10Snap.trim.targetPeakNits}nits)"
                 )
+            } else {
+                config.stats.recordVs10Status("RPU rejected")
             }
         } else if (vs10Snap.nativeDvActive &&
             !stripDvRpu &&
@@ -653,6 +676,7 @@ private class NativeOptimizedVideoTrackOutput(
             carriesHevc(format)
         ) {
             rewritingNativeDvVs10 = true
+            config.stats.recordVs10Status("Native DV P$profile L2")
             android.util.Log.i(
                 "AioVs10Rpu",
                 "AIO_VS10: $nalFormat native DV P$profile L2 trim active (preset=${vs10Snap.preset.name}, peak=${vs10Snap.trim.targetPeakNits}nits)"
@@ -810,6 +834,7 @@ private class NativeOptimizedVideoTrackOutput(
             val rpuToAppend = if (dynLum != null) {
                 if (!loggedDynamicHdr10Plus) {
                     loggedDynamicHdr10Plus = true
+                    config.stats.recordVs10Status("HDR10+ → DV 8.1")
                     android.util.Log.i(
                         "AioVs10Rpu",
                         "AIO_VS10: $nalFormat dynamic HDR10+ -> DV8.1 L1 active (peak=${dynLum.peakNits} avg=${dynLum.avgNits})"

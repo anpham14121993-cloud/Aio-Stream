@@ -265,7 +265,11 @@ internal class DolbyVisionMatroskaTransformer(
             hdrStaticInfo = staticInfoCopy,
             trim = if (snap.applyHdr10) snap.trim else Hdr10ToDv81RpuGenerator.Vs10TrimParams.NEUTRAL_1_TO_1,
             label = "${snap.preset.name}, peak=${snap.trim.targetPeakNits}nits"
-        ) ?: return null
+        )
+        if (nal == null) {
+            config.stats.recordVs10Status("RPU rejected")
+            return null
+        }
         hdr10ToDv81RpuNal = nal
         trackDeclaredCodecs = null
         trackDeclaredProfile = null
@@ -273,6 +277,7 @@ internal class DolbyVisionMatroskaTransformer(
         hdr10StaticRpuCache.reset(staticInfoCopy, nal)
         hdr10PlusSmoother.reset(staticInfoCopy)
         loggedDynamicHdr10Plus = false
+        config.stats.recordVs10Status("HDR10 → DV 8.1")
         android.util.Log.i(
             TAG,
             "AIO_VS10: MKV HDR10->DV8.1 active (rpu=${nal.size}B, preset=${snap.preset.name}, peak=${snap.trim.targetPeakNits}nits)"
@@ -370,6 +375,7 @@ internal class DolbyVisionMatroskaTransformer(
                 val rpuToAppend = if (dynLum != null) {
                     if (!loggedDynamicHdr10Plus) {
                         loggedDynamicHdr10Plus = true
+                        config.stats.recordVs10Status("HDR10+ → DV 8.1")
                         android.util.Log.i(
                             TAG,
                             "AIO_VS10: MKV dynamic HDR10+ -> DV8.1 L1 active (first frame peak=${dynLum.peakNits} avg=${dynLum.avgNits})"
@@ -726,6 +732,9 @@ internal class DolbyVisionMatroskaTransformer(
         )
         val curBuf = if (rewrittenInBand) vs10RewriteScratch.backingArray() else sample
         val curLen = if (rewrittenInBand) vs10RewriteScratch.size() else sampleLength
+        if (rewrittenInBand || (blockAdditionalData != null && pendingRpuPreConverted)) {
+            config.stats.recordVs10Status("Native DV L2")
+        }
         if (blockAdditionalData != null && pendingRpuPreConverted) {
             scratch.reset()
             scratch.write(curBuf, 0, curLen)

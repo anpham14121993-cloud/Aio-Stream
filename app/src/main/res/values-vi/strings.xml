@@ -4787,6 +4787,8 @@
     <string name="vs10_osd_mpv_warning">Đang phát bằng Libmpv — VS10 phần cứng chỉ chạy trên ExoPlayer.</string>
     <string name="vs10_osd_no_dv_warning">Màn hình hiện tại không báo hỗ trợ Dolby Vision nên VS10 đang tạm tắt.</string>
     <string name="vs10_osd_blocked_warning">Xử lý Dolby Vision đang loại bỏ RPU hoặc dùng FEL gốc nên VS10 tạm tắt.</string>
+    <string name="vs10_osd_off_notice">VS10 đang tắt — chọn HDR10 / HDR10+ hoặc Tất cả HDR + DV bên dưới để kích hoạt.</string>
+    <string name="vs10_osd_formats_disabled_warning">Cả HDR10 tĩnh và HDR10+ động đều đang tắt — hãy bật ít nhất một mục để chuyển sang Dolby Vision 8.1.</string>
     <string name="vs10_osd_sdr_notice">Phim đang phát là SDR — thay đổi sẽ lưu sẵn cho phim HDR10 / HDR10+ / DV.</string>
     <string name="vs10_osd_mode_section">Chế độ áp dụng (đổi Bật/Tắt sẽ nạp lại tại đúng giây hiện tại)</string>
     <string name="vs10_osd_presets_section">Phong cách nhanh (Đổi trực tiếp)</string>

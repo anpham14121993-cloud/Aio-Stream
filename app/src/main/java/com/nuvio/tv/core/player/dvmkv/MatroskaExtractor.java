@@ -4122,6 +4122,13 @@ public class MatroskaExtractor implements Extractor {
                   ? colorInfo.colorTransfer
                   : bitstreamColorTransfer;
           @Nullable byte[] staticInfo = colorInfo != null ? colorInfo.hdrStaticInfo : null;
+          if (effectiveTransfer == Format.NO_VALUE
+              && staticInfo != null
+              && staticInfo.length >= 25
+              && colorInfo != null
+              && colorInfo.colorSpace == C.COLOR_SPACE_BT2020) {
+            effectiveTransfer = C.COLOR_TRANSFER_ST2084;
+          }
           if (dolbyVisionSampleTransformer.shouldInjectHdr10ToDv81(
               mimeType, codecs, effectiveTransfer, staticInfo)) {
             @Nullable
@@ -4129,6 +4136,7 @@ public class MatroskaExtractor implements Extractor {
             if (dv81Codecs != null && !dv81Codecs.isEmpty()) {
               mimeType = MimeTypes.VIDEO_DOLBY_VISION;
               codecs = dv81Codecs;
+              colorInfo = DolbyVisionBaseLayerColor.colorInfoFor(colorInfo, C.COLOR_TRANSFER_ST2084);
               injectedHdr10ToDv81 = true;
             }
           }

@@ -1363,14 +1363,61 @@ internal fun PlayerRuntimeController.initializePlayer(
             }
             com.nuvio.tv.core.player.dvmkv.DolbyVisionCompatibility.setHdr10BaseLayerModeActive(isHdr10BaseLayerModeActive)
             isMapDv7ToHevcActiveForCurrentPlayback = mapDv7ToHevcEnabled
-            // Key this off the effective mode, not the AUTO policy
-            // result. dv7AutoResult is null in every manual mode, so gating on it
-            // would withhold findDvDecodersIgnoringProfile() from users who
-            // manually select Convert-to-DV8.1 - exactly the hidden-DV-decoder
-            // hardware that fallback selector is for. effectiveDv7Mode
-            // already collapses AUTO to DV81_LIBDOVI when the policy chose convert.
-            val convertToDv81Active = !mapDv7ToHevcEnabled &&
-                    effectiveDv7Mode == Dv7HandlingMode.DV81_LIBDOVI
+            // The app-level factory performs DV7 conversion for the in-band-RPU containers
+            // (MP4/fMP4/TS); MKV goes through the vendored extractor. Pass-through for non-DV.
+            val stripDvRpuEnabled = playerSettings.dv7HandlingMode == Dv7HandlingMode.STRIP_DV ||
+                    effectiveDv7Mode == Dv7HandlingMode.HDR10_BASE_LAYER
+            val displayCapabilitiesForHdr = com.nuvio.tv.core.player.DolbyVisionBaseLayerPolicy
+                .resolve(context, bridgeReady = false)
+            val vs10Blocked = stripDvRpuEnabled || nativeFelActive
+            val effectiveVs10Mode = if (
+                playerSettings.vs10Mode != com.nuvio.tv.data.local.Vs10Mode.OFF &&
+                !vs10Blocked &&
+                displayCapabilitiesForHdr.displayDv
+            ) {
+                playerSettings.vs10Mode
+            } else {
+                com.nuvio.tv.data.local.Vs10Mode.OFF
+            }
+            val vs10RuntimeSnapshot = com.nuvio.tv.core.player.Vs10RuntimeSnapshot.from(
+                mode = effectiveVs10Mode,
+                preset = playerSettings.vs10Preset,
+                applyHdr10 = playerSettings.vs10ApplyHdr10,
+                applyHdr10Plus = playerSettings.vs10ApplyHdr10Plus,
+                custom = com.nuvio.tv.data.local.Vs10CustomValues(
+                    peakNits = playerSettings.vs10CustomPeakNits,
+                    shadowLift = playerSettings.vs10CustomShadowLift,
+                    contrast = playerSettings.vs10CustomContrast,
+                    saturation = playerSettings.vs10CustomSaturation
+                )
+            )
+            val liveVs10Config = com.nuvio.tv.core.player.Vs10LiveConfig(vs10RuntimeSnapshot)
+            vs10LiveConfig = liveVs10Config
+            vs10PipelineEffectiveHdrActive = vs10RuntimeSnapshot.hdr10OrPlusActive
+            vs10PipelineEffectiveNativeDv = vs10RuntimeSnapshot.nativeDvActive
+            vs10DisplayDvSupported = displayCapabilitiesForHdr.displayDv
+            vs10BlockedByDvStripOrFel = vs10Blocked
+            syncVs10UiStateFromSettings(playerSettings)
+            if (effectiveVs10Mode != com.nuvio.tv.data.local.Vs10Mode.OFF) {
+                Log.i(
+                    PlayerRuntimeController.TAG,
+                    "AIO_VS10: active mode=$effectiveVs10Mode preset=${playerSettings.vs10Preset.name} " +
+                        "hdr10=${playerSettings.vs10ApplyHdr10} hdr10+=${playerSettings.vs10ApplyHdr10Plus} " +
+                        "peak=${vs10RuntimeSnapshot.trim.targetPeakNits}nits (0% GPU)"
+                )
+            } else if (playerSettings.vs10Mode != com.nuvio.tv.data.local.Vs10Mode.OFF && !displayCapabilitiesForHdr.displayDv) {
+                Log.i(
+                    PlayerRuntimeController.TAG,
+                    "AIO_VS10: skipped (display does not report Dolby Vision support)"
+                )
+            }
+            // Key this off the effective mode AND active VS10 HDR10->DV8.1 injection so
+            // hidden-Profile-8 hardware DV decoders (e.g. MediaTek/Amlogic TVs & projectors)
+            // are selected even when DV7 handling mode is OFF or NATIVE.
+            val convertToDv81Active = !mapDv7ToHevcEnabled && (
+                effectiveDv7Mode == Dv7HandlingMode.DV81_LIBDOVI ||
+                    vs10RuntimeSnapshot.hdr10OrPlusActive
+            )
             val codecSelector = createDolbyVisionFallbackCodecSelector(
                 convertToDv81Active = convertToDv81Active
             )
@@ -1597,10 +1644,6 @@ internal fun PlayerRuntimeController.initializePlayer(
                 .setMediaCodecSelector(codecSelector)
                 .applyMapDv7ToHevcIfSupported(mapDv7ToHevcEnabled)
 
-            // The app-level factory performs DV7 conversion for the in-band-RPU containers
-            // (MP4/fMP4/TS); MKV goes through the vendored extractor. Pass-through for non-DV.
-            val stripDvRpuEnabled = playerSettings.dv7HandlingMode == Dv7HandlingMode.STRIP_DV ||
-                    effectiveDv7Mode == Dv7HandlingMode.HDR10_BASE_LAYER
             if (stripDvRpuEnabled) {
                 Log.i(PlayerRuntimeController.TAG, "DV_RPU_STRIP: enabled — will remove DV RPU NALs")
             }
@@ -1617,51 +1660,6 @@ internal fun PlayerRuntimeController.initializePlayer(
             val stripHdr10PlusSei = playerSettings.stripHdr10PlusSei
             if (stripHdr10PlusSei) {
                 Log.i(PlayerRuntimeController.TAG, "HDR10PLUS_STRIP: enabled — will remove HDR10+ SEI NALs")
-            }
-
-            val displayCapabilitiesForHdr = com.nuvio.tv.core.player.DolbyVisionBaseLayerPolicy
-                .resolve(context, bridgeReady = false)
-            val vs10Blocked = stripDvRpuEnabled || nativeFelActive
-            val effectiveVs10Mode = if (
-                playerSettings.vs10Mode != com.nuvio.tv.data.local.Vs10Mode.OFF &&
-                !vs10Blocked &&
-                displayCapabilitiesForHdr.displayDv
-            ) {
-                playerSettings.vs10Mode
-            } else {
-                com.nuvio.tv.data.local.Vs10Mode.OFF
-            }
-            val vs10RuntimeSnapshot = com.nuvio.tv.core.player.Vs10RuntimeSnapshot.from(
-                mode = effectiveVs10Mode,
-                preset = playerSettings.vs10Preset,
-                applyHdr10 = playerSettings.vs10ApplyHdr10,
-                applyHdr10Plus = playerSettings.vs10ApplyHdr10Plus,
-                custom = com.nuvio.tv.data.local.Vs10CustomValues(
-                    peakNits = playerSettings.vs10CustomPeakNits,
-                    shadowLift = playerSettings.vs10CustomShadowLift,
-                    contrast = playerSettings.vs10CustomContrast,
-                    saturation = playerSettings.vs10CustomSaturation
-                )
-            )
-            val liveVs10Config = com.nuvio.tv.core.player.Vs10LiveConfig(vs10RuntimeSnapshot)
-            vs10LiveConfig = liveVs10Config
-            vs10PipelineEffectiveHdrActive = vs10RuntimeSnapshot.hdr10OrPlusActive
-            vs10PipelineEffectiveNativeDv = vs10RuntimeSnapshot.nativeDvActive
-            vs10DisplayDvSupported = displayCapabilitiesForHdr.displayDv
-            vs10BlockedByDvStripOrFel = vs10Blocked
-            syncVs10UiStateFromSettings(playerSettings)
-            if (effectiveVs10Mode != com.nuvio.tv.data.local.Vs10Mode.OFF) {
-                Log.i(
-                    PlayerRuntimeController.TAG,
-                    "AIO_VS10: active mode=$effectiveVs10Mode preset=${playerSettings.vs10Preset.name} " +
-                        "hdr10=${playerSettings.vs10ApplyHdr10} hdr10+=${playerSettings.vs10ApplyHdr10Plus} " +
-                        "peak=${vs10RuntimeSnapshot.trim.targetPeakNits}nits (0% GPU)"
-                )
-            } else if (playerSettings.vs10Mode != com.nuvio.tv.data.local.Vs10Mode.OFF && !displayCapabilitiesForHdr.displayDv) {
-                Log.i(
-                    PlayerRuntimeController.TAG,
-                    "AIO_VS10: skipped (display does not report Dolby Vision support)"
-                )
             }
 
             // The factory is always used. When no DV

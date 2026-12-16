@@ -84,7 +84,7 @@ private val STATS_GROUP_BY_LABEL: Map<String, StatsGroup> = buildMap {
     put("Position", StatsGroup.PLAYBACK)
     listOf("Add-on", "Provider", "Server", "Source host", "File", "Size", "File bitrate")
         .forEach { put(it, StatsGroup.SOURCE) }
-    listOf("Video", "HDR", "V bitrate", "DV", "DV HDR", "DV CM", "DV levels", "DV L1", "DV L5", "Format",
+    listOf("Video", "HDR", "V bitrate", "DV", "VS10", "DV HDR", "DV CM", "DV levels", "DV L1", "DV L5", "Format",
         "Decoder", "Dropped", "Frame lead", "Display", "Measured")
         .forEach { put(it, StatsGroup.VIDEO) }
     listOf("Audio", "A bitrate", "Underruns", "Route", "A jitter", "A filler", "A clock")
@@ -202,7 +202,7 @@ internal fun memoryRowText(heapUsedMb: Long, heapMaxMb: Long, nativeMb: Long): S
 /** Compact is a view of the same sample; full mode always retains every row. */
 internal fun visibleStatsSections(sections: List<StatsSection>, compact: Boolean): List<StatsSection> {
     if (!compact) return sections
-    val labels = setOf("Position", "Video", "HDR", "DV", "DV HDR", "Audio", "Route", "Speed", "Connections", "Buffer", "Dropped", "Underruns", "Display")
+    val labels = setOf("Position", "Video", "HDR", "DV", "VS10", "DV HDR", "Audio", "Route", "Speed", "Connections", "Buffer", "Dropped", "Underruns", "Display")
     return sections.mapNotNull { section ->
         section.rows.filter { it.label in labels }.takeIf { it.isNotEmpty() }
             ?.let { section.copy(rows = it) }

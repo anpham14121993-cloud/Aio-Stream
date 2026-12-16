@@ -119,13 +119,20 @@ internal fun Vs10PlayerOverlay(
                 vs10State.isMpvEngine -> stringResource(R.string.vs10_osd_mpv_warning)
                 !vs10State.displayDvSupported -> stringResource(R.string.vs10_osd_no_dv_warning)
                 vs10State.blockedByDvStripOrFel -> stringResource(R.string.vs10_osd_blocked_warning)
+                vs10State.mode == Vs10Mode.OFF -> stringResource(R.string.vs10_osd_off_notice)
+                !vs10State.applyHdr10 && !vs10State.applyHdr10Plus && vs10State.mode == Vs10Mode.HDR_ONLY ->
+                    stringResource(R.string.vs10_osd_formats_disabled_warning)
                 !isHdrVideo -> stringResource(R.string.vs10_osd_sdr_notice)
                 else -> stringResource(R.string.vs10_osd_active_hint)
             }
+            val isBannerWarning = vs10State.isMpvEngine ||
+                !vs10State.displayDvSupported ||
+                vs10State.blockedByDvStripOrFel ||
+                (vs10State.mode == Vs10Mode.HDR_ONLY && !vs10State.applyHdr10 && !vs10State.applyHdr10Plus)
             Text(
                 text = statusBanner,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (vs10State.isMpvEngine || !vs10State.displayDvSupported || vs10State.blockedByDvStripOrFel) {
+                color = if (isBannerWarning) {
                     Color(0xFFFFD166)
                 } else {
                     Color.White.copy(alpha = 0.72f)

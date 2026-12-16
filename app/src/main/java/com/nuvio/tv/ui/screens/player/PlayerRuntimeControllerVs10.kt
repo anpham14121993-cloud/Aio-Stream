@@ -1,6 +1,7 @@
 package com.nuvio.tv.ui.screens.player
 
 import android.util.Log
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import com.nuvio.tv.core.player.Vs10RuntimeSnapshot
 import com.nuvio.tv.data.local.PlayerSettings
@@ -131,6 +132,7 @@ internal fun PlayerRuntimeController.applyVs10CustomParamsFromOsd(
     }
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private fun PlayerRuntimeController.commitVs10OsdUpdate(
     next: Vs10PlayerState,
     persist: suspend () -> Unit
@@ -161,21 +163,31 @@ private fun PlayerRuntimeController.commitVs10OsdUpdate(
     )
     vs10LiveConfig?.update(snapshot)
 
-    val pipelineActiveOnHdr = _uiState.value.isHdrVideo &&
-        !isUsingMpvEngine() &&
+    val canUseVs10Pipeline = !isUsingMpvEngine() &&
         vs10DisplayDvSupported &&
         !vs10BlockedByDvStripOrFel &&
         currentStreamUrl.isNotBlank()
 
-    val needsReload = pipelineActiveOnHdr && (
-        snapshot.hdr10OrPlusActive != vs10PipelineEffectiveHdrActive ||
-            snapshot.nativeDvActive != vs10PipelineEffectiveNativeDv
-        )
+    val currentVideoFormat = _exoPlayer?.videoFormat
+    val streamMayCarryHdrOrDv = _uiState.value.isHdrVideo ||
+        currentVideoFormat == null ||
+        currentVideoFormat.sampleMimeType == MimeTypes.VIDEO_H265 ||
+        currentVideoFormat.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION ||
+        isHdrVideoFormat(currentVideoFormat)
+
+    val pipelineFormatChanged = snapshot.hdr10OrPlusActive != vs10PipelineEffectiveHdrActive ||
+        snapshot.nativeDvActive != vs10PipelineEffectiveNativeDv
+
+    val needsReload = canUseVs10Pipeline && streamMayCarryHdrOrDv && pipelineFormatChanged
 
     if (needsReload) {
         vs10FlushSeekJob?.cancel()
         vs10FlushSeekJob = null
-    } else if (pipelineActiveOnHdr) {
+    } else if (
+        canUseVs10Pipeline &&
+        streamMayCarryHdrOrDv &&
+        (vs10PipelineEffectiveHdrActive || vs10PipelineEffectiveNativeDv)
+    ) {
         scheduleVs10SampleQueueFlush()
     }
 

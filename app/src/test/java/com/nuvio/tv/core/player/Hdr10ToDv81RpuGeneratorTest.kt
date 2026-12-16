@@ -1,6 +1,7 @@
 package com.nuvio.tv.core.player
 
 import androidx.media3.common.C
+import androidx.media3.common.ColorInfo
 import androidx.media3.common.DataReader
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
@@ -296,6 +297,111 @@ class Hdr10ToDv81RpuGeneratorTest {
         assertEquals(expected.trimSlope, inspected.l2Blocks[0].trimSlope)
         assertEquals(expected.trimPower, inspected.l2Blocks[0].trimPower)
         assertEquals(expected.trimOffset, inspected.l2Blocks[0].trimOffset)
+    }
+
+    @Test
+    fun `mp4 factory infers ST2084 from BT2020 plus CTA-861 static info and records VS10 status`() {
+        class TestMp4Extractor : Extractor {
+            lateinit var track: TrackOutput
+            override fun init(output: ExtractorOutput) { track = output.track(0, C.TRACK_TYPE_VIDEO) }
+            override fun sniff(input: ExtractorInput) = true
+            override fun read(input: ExtractorInput, seekPosition: PositionHolder) = C.RESULT_END_OF_INPUT
+            override fun seek(position: Long, timeUs: Long) {}
+            override fun release() {}
+        }
+
+        val stats = DolbyVisionStatsSession()
+        var capturedFormat: Format? = null
+        val downstreamTrack = object : TrackOutput {
+            override fun format(format: Format) { capturedFormat = format }
+            override fun sampleData(input: DataReader, length: Int, allowEndOfInput: Boolean, sampleDataPart: Int) = length
+            override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) {
+                data.skipBytes(length)
+            }
+            override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {}
+        }
+        val downstreamOutput = object : ExtractorOutput {
+            override fun track(id: Int, type: Int) = downstreamTrack
+            override fun endTracks() {}
+            override fun seekMap(seekMap: SeekMap) {}
+        }
+
+        val liveConfig = Vs10LiveConfig(
+            Vs10RuntimeSnapshot.from(mode = Vs10Mode.HDR_ONLY, preset = Vs10Preset.VS10_PUNCH)
+        )
+        val source = TestMp4Extractor()
+        val factory = DolbyVisionExtractorsFactory(
+            delegate = ExtractorsFactory { arrayOf(source) },
+            config = DolbyVisionConversionConfig(active = false, stats = stats),
+            vs10Mode = Vs10Mode.HDR_ONLY,
+            vs10Preset = Vs10Preset.VS10_PUNCH,
+            vs10LiveConfig = liveConfig
+        )
+        factory.createExtractors().single().init(downstreamOutput)
+
+        val staticInfo = buildCta861HdrStaticInfo(1000, 50, 900, 120)
+        val unsetTransferHevc = Format.Builder()
+            .setSampleMimeType(MimeTypes.VIDEO_H265)
+            .setCodecs("hvc1.2.4.L150.B0")
+            .setColorInfo(
+                ColorInfo.Builder()
+                    .setColorSpace(C.COLOR_SPACE_BT2020)
+                    .setColorRange(C.COLOR_RANGE_LIMITED)
+                    .setColorTransfer(Format.NO_VALUE)
+                    .setHdrStaticInfo(staticInfo)
+                    .build()
+            )
+            .build()
+        source.track.format(unsetTransferHevc)
+
+        assertNotNull(capturedFormat)
+        assertEquals(MimeTypes.VIDEO_DOLBY_VISION, capturedFormat!!.sampleMimeType)
+        assertEquals(Hdr10ToDv81RpuGenerator.DV81_CODEC_STRING, capturedFormat!!.codecs)
+        assertEquals(C.COLOR_TRANSFER_ST2084, capturedFormat!!.colorInfo?.colorTransfer)
+        assertEquals("HDR10 → DV 8.1", stats.getVs10Status())
+    }
+
+    @Test
+    fun `mkv transformer records VS10 status and static cache retains neutral initial RPU`() {
+        val stats = DolbyVisionStatsSession()
+        val liveConfig = Vs10LiveConfig(
+            Vs10RuntimeSnapshot.from(
+                mode = Vs10Mode.HDR_ONLY,
+                preset = Vs10Preset.VS10_PUNCH,
+                applyHdr10 = false,
+                applyHdr10Plus = true
+            )
+        )
+        val staticInfo = buildCta861HdrStaticInfo(1000, 50, 800, 100)
+        val initialNal = Hdr10ToDv81RpuGenerator.buildProfile81UnSpec62Nal(
+            hdrStaticInfo = staticInfo,
+            trim = Hdr10ToDv81RpuGenerator.Vs10TrimParams.NEUTRAL_1_TO_1
+        )
+        val cache = Hdr10StaticVs10RpuCache(liveConfig)
+        cache.reset(staticInfo, initialNal)
+        assertTrue(cache.resolve(ByteArray(0)) === initialNal)
+
+        val transformer = DolbyVisionMatroskaTransformer(
+            config = DolbyVisionConversionConfig(active = false, stats = stats),
+            vs10Mode = Vs10Mode.HDR_ONLY,
+            vs10Preset = Vs10Preset.VS10_PUNCH,
+            vs10LiveConfig = liveConfig
+        )
+        assertNotNull(transformer.configureHdr10ToDv81Track(staticInfo))
+        assertEquals("HDR10 → DV 8.1", stats.getVs10Status())
+
+        val t35 = buildSyntheticHdr10PlusT35(maxScl01Nits = 6000, avgMaxRgb01Nits = 800, p99Val01Nits = 5500)
+        val seiPayload = ByteArray(2 + 2 + t35.size + 1)
+        seiPayload[0] = 0x4E; seiPayload[1] = 0x01 // PREFIX_SEI_NUT (39)
+        seiPayload[2] = 0x04 // user_data_registered_itu_t_t35
+        seiPayload[3] = t35.size.toByte()
+        System.arraycopy(t35, 0, seiPayload, 4, t35.size)
+        seiPayload[seiPayload.lastIndex] = 0x80.toByte()
+        val vcl = byteArrayOf(0x26, 0x01, 0x11, 0x22)
+        val sample = wrapLengthDelimitedNal(seiPayload) + wrapLengthDelimitedNal(vcl)
+        transformer.onSampleTimeUs(0L)
+        transformer.transformHevcSample(sample, sample.size, 4, null, null)
+        assertEquals("HDR10+ → DV 8.1", stats.getVs10Status())
     }
 
     private fun assertValidUnSpec62Rpu(nal: ByteArray, expectedProfile: Int, label: String) {
