@@ -84,6 +84,7 @@ import com.nuvio.tv.core.player.DrawingMemory
 import com.nuvio.tv.core.player.AviTrackFormatExtractorsFactory
 import com.nuvio.tv.core.player.RenderTimeSubtitles
 import com.nuvio.tv.core.player.DolbyVisionExtractorsFactory
+import com.nuvio.tv.core.player.DolbyVisionHlsExtractorFactory
 import com.nuvio.tv.core.player.DoviBridge
 import com.nuvio.tv.core.player.LastPlaybackDiagnostics
 import com.nuvio.tv.core.player.AudioPassthroughPolicy
@@ -1666,22 +1667,39 @@ internal fun PlayerRuntimeController.initializePlayer(
             // feature is active it wraps with an inactive config - only the
             // Matroska swap fires (for the DTS-HD sniff); MP4/TS extractors are
             // returned untouched via the early return in wrap().
+            val dvConversionConfig = DolbyVisionConversionConfig(
+                active = isExperimentalDv7ToDv81ActiveForCurrentPlayback || nativeFelActive,
+                nativeProfile7 = nativeFelActive,
+                forcedMode = when {
+                    libdoviModeOverrideActive -> libdoviModeOverride
+                    dv7Mode1Forced -> 1
+                    else -> -1
+                },
+                dv5Enabled = playerSettings.dv5ToDv81Enabled,
+                manualDv81 = manualDv81Selected && !dv7Mode1Forced,
+                autoMode2 = autoDv81Mode2 && !dv7Mode1Forced,
+                relabelUnlabelledP5 = DolbyVisionBaseLayerPolicy.decodesProfile5()
+            )
+            val hlsDolbyVisionHookActive = vs10RuntimeSnapshot.hdr10OrPlusActive ||
+                vs10RuntimeSnapshot.nativeDvActive ||
+                isExperimentalDv7ToDv81ActiveForCurrentPlayback ||
+                stripDvRpuEnabled ||
+                stripHdr10PlusSei
+            mediaSourceFactory.configureDolbyVisionHls(
+                hlsExtractorFactory = DolbyVisionHlsExtractorFactory(
+                    config = dvConversionConfig,
+                    stripDvRpu = stripDvRpuEnabled,
+                    stripHdr10PlusSei = stripHdr10PlusSei,
+                    vs10Mode = effectiveVs10Mode,
+                    vs10Preset = playerSettings.vs10Preset,
+                    vs10LiveConfig = liveVs10Config
+                ),
+                disableChunklessPreparation = hlsDolbyVisionHookActive
+            )
             val dolbyVisionExtractorsFactory: ExtractorsFactory =
                     DolbyVisionExtractorsFactory(
                         delegate = extractorsFactory,
-                        config = DolbyVisionConversionConfig(
-                            active = isExperimentalDv7ToDv81ActiveForCurrentPlayback || nativeFelActive,
-                            nativeProfile7 = nativeFelActive,
-                            forcedMode = when {
-                                libdoviModeOverrideActive -> libdoviModeOverride
-                                dv7Mode1Forced -> 1
-                                else -> -1
-                            },
-                            dv5Enabled = playerSettings.dv5ToDv81Enabled,
-                            manualDv81 = manualDv81Selected && !dv7Mode1Forced,
-                            autoMode2 = autoDv81Mode2 && !dv7Mode1Forced,
-                            relabelUnlabelledP5 = DolbyVisionBaseLayerPolicy.decodesProfile5()
-                        ),
+                        config = dvConversionConfig,
                         stripDvRpu = stripDvRpuEnabled,
                         stripHdr10PlusSei = stripHdr10PlusSei,
                         injectHdr10Sei = playerSettings.injectHdr10MetadataOnStrip,

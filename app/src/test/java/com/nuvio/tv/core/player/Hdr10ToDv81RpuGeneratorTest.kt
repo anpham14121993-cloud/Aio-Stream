@@ -1,11 +1,17 @@
 package com.nuvio.tv.core.player
 
+import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.ColorInfo
 import androidx.media3.common.DataReader
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.ParsableByteArray
+import androidx.media3.common.util.TimestampAdjuster
+import androidx.media3.exoplayer.analytics.PlayerId
+import androidx.media3.exoplayer.hls.BundledHlsMediaChunkExtractor
+import androidx.media3.exoplayer.hls.HlsExtractorFactory
+import androidx.media3.exoplayer.hls.HlsMediaChunkExtractor
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorInput
 import androidx.media3.extractor.ExtractorOutput
@@ -13,9 +19,13 @@ import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.extractor.PositionHolder
 import androidx.media3.extractor.SeekMap
 import androidx.media3.extractor.TrackOutput
+import androidx.media3.extractor.mp4.FragmentedMp4Extractor
+import androidx.media3.extractor.text.SubtitleParser
+import androidx.media3.extractor.ts.TsExtractor
 import com.nuvio.tv.data.local.Vs10CustomValues
 import com.nuvio.tv.data.local.Vs10Mode
 import com.nuvio.tv.data.local.Vs10Preset
+import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -402,6 +412,179 @@ class Hdr10ToDv81RpuGeneratorTest {
         transformer.onSampleTimeUs(0L)
         transformer.transformHevcSample(sample, sample.size, 4, null, null)
         assertEquals("HDR10+ → DV 8.1", stats.getVs10Status())
+    }
+
+    @Test
+    fun `hls factory injects Profile 8_1 RPU into HEVC HDR10 TS stream and preserves wrap across recreate`() {
+        class FakeTsChunkExtractor : HlsMediaChunkExtractor {
+            lateinit var track: TrackOutput
+            override fun init(extractorOutput: ExtractorOutput) {
+                track = extractorOutput.track(0, C.TRACK_TYPE_VIDEO)
+            }
+            override fun read(extractorInput: ExtractorInput) = false
+            override fun isPackedAudioExtractor() = false
+            override fun isReusable() = true
+            override fun recreate(): HlsMediaChunkExtractor = FakeTsChunkExtractor()
+            override fun onTruncatedSegmentParsed() {}
+        }
+
+        val createdDelegates = mutableListOf<FakeTsChunkExtractor>()
+        val delegateFactory = HlsExtractorFactory { _, _, _, _, _, _, _ ->
+            FakeTsChunkExtractor().also { createdDelegates += it }
+        }
+        val stats = DolbyVisionStatsSession()
+        val liveConfig = Vs10LiveConfig(
+            Vs10RuntimeSnapshot.from(mode = Vs10Mode.HDR_ONLY, preset = Vs10Preset.VS10_PUNCH)
+        )
+        val hlsFactory = DolbyVisionHlsExtractorFactory(
+            delegate = delegateFactory,
+            config = DolbyVisionConversionConfig(active = false, stats = stats),
+            vs10Mode = Vs10Mode.HDR_ONLY,
+            vs10Preset = Vs10Preset.VS10_PUNCH,
+            vs10LiveConfig = liveConfig,
+            nalFormatResolver = { NalFormat.ANNEX_B }
+        )
+
+        val dummyInput = object : ExtractorInput {
+            override fun read(buffer: ByteArray, offset: Int, length: Int) = C.RESULT_END_OF_INPUT
+            override fun readFully(target: ByteArray, offset: Int, length: Int, allowEndOfInput: Boolean) = false
+            override fun readFully(target: ByteArray, offset: Int, length: Int) {}
+            override fun skip(length: Int) = 0
+            override fun skipFully(length: Int, allowEndOfInput: Boolean) = false
+            override fun skipFully(length: Int) {}
+            override fun peek(target: ByteArray, offset: Int, length: Int) = 0
+            override fun peekFully(target: ByteArray, offset: Int, length: Int, allowEndOfInput: Boolean) = false
+            override fun peekFully(target: ByteArray, offset: Int, length: Int) {}
+            override fun advancePeekPosition(length: Int, allowEndOfInput: Boolean) = false
+            override fun advancePeekPosition(length: Int) {}
+            override fun resetPeekPosition() {}
+            override fun getPeekPosition() = 0L
+            override fun getPosition() = 0L
+            override fun getLength() = C.LENGTH_UNSET.toLong()
+            override fun <E : Throwable> setRetryPosition(position: Long, e: E) { throw e }
+        }
+
+        val dummyUri = mockk<Uri>(relaxed = true)
+        val chunkExtractor = hlsFactory.createExtractor(
+            dummyUri,
+            Format.Builder().setSampleMimeType(MimeTypes.VIDEO_H265).build(),
+            null,
+            TimestampAdjuster(0L),
+            emptyMap(),
+            dummyInput,
+            PlayerId.UNSET
+        )
+
+        val downstreamBytes = java.io.ByteArrayOutputStream()
+        var capturedFormat: Format? = null
+        val downstreamTrack = object : TrackOutput {
+            override fun format(format: Format) { capturedFormat = format }
+            override fun sampleData(input: DataReader, length: Int, allowEndOfInput: Boolean, sampleDataPart: Int) = length
+            override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) {
+                val buf = ByteArray(length)
+                data.readBytes(buf, 0, length)
+                downstreamBytes.write(buf)
+            }
+            override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {}
+        }
+        val downstreamOutput = object : ExtractorOutput {
+            override fun track(id: Int, type: Int) = downstreamTrack
+            override fun endTracks() {}
+            override fun seekMap(seekMap: SeekMap) {}
+        }
+
+        chunkExtractor.init(downstreamOutput)
+        val hdr10Format = Format.Builder()
+            .setSampleMimeType(MimeTypes.VIDEO_H265)
+            .setCodecs("hvc1.2.4.L150.B0")
+            .setColorInfo(
+                ColorInfo.Builder()
+                    .setColorSpace(C.COLOR_SPACE_BT2020)
+                    .setColorRange(C.COLOR_RANGE_LIMITED)
+                    .setColorTransfer(C.COLOR_TRANSFER_ST2084)
+                    .build()
+            )
+            .build()
+        createdDelegates.single().track.format(hdr10Format)
+
+        assertNotNull(capturedFormat)
+        assertEquals(MimeTypes.VIDEO_DOLBY_VISION, capturedFormat!!.sampleMimeType)
+        assertEquals(Hdr10ToDv81RpuGenerator.DV81_CODEC_STRING, capturedFormat!!.codecs)
+        assertEquals("HDR10 → DV 8.1", stats.getVs10Status())
+
+        val annexBFrame = byteArrayOf(0x00, 0x00, 0x00, 0x01, 0x26, 0x01, 0x11, 0x22, 0x33)
+        createdDelegates.single().track.sampleData(
+            ParsableByteArray(annexBFrame),
+            annexBFrame.size,
+            TrackOutput.SAMPLE_DATA_PART_MAIN
+        )
+        createdDelegates.single().track.sampleMetadata(0L, C.BUFFER_FLAG_KEY_FRAME, annexBFrame.size, 0, null)
+
+        val emitted = downstreamBytes.toByteArray()
+        assertTrue("HLS TS sample must have Annex-B RPU appended", emitted.size > annexBFrame.size + 4)
+        assertTrue(Hdr10ToDv81RpuGenerator.hasUnSpec62AnnexB(emitted, emitted.size))
+        val injectedRpu = emitted.copyOfRange(annexBFrame.size + 4, emitted.size)
+        assertEquals(8, Hdr10ToDv81RpuGenerator.verifyRpuProfile(injectedRpu))
+
+        // Verify recreate() preserves Dolby Vision wrapping on subsequent HLS chunks.
+        val recreated = chunkExtractor.recreate()
+        assertFalse(recreated is FakeTsChunkExtractor)
+    }
+
+    @Test
+    fun `hls factory detects real BundledHlsMediaChunkExtractor for TS and fMP4`() {
+        val tsBundled = BundledHlsMediaChunkExtractor(
+            TsExtractor(SubtitleParser.Factory.UNSUPPORTED),
+            Format.Builder().build(),
+            TimestampAdjuster(0L)
+        )
+        val fmp4Bundled = BundledHlsMediaChunkExtractor(
+            FragmentedMp4Extractor(SubtitleParser.Factory.UNSUPPORTED),
+            Format.Builder().build(),
+            TimestampAdjuster(0L)
+        )
+        val liveConfig = Vs10LiveConfig(
+            Vs10RuntimeSnapshot.from(mode = Vs10Mode.HDR_ONLY, preset = Vs10Preset.VS10_PUNCH)
+        )
+        val dummyInput = object : ExtractorInput {
+            override fun read(buffer: ByteArray, offset: Int, length: Int) = C.RESULT_END_OF_INPUT
+            override fun readFully(target: ByteArray, offset: Int, length: Int, allowEndOfInput: Boolean) = false
+            override fun readFully(target: ByteArray, offset: Int, length: Int) {}
+            override fun skip(length: Int) = 0
+            override fun skipFully(length: Int, allowEndOfInput: Boolean) = false
+            override fun skipFully(length: Int) {}
+            override fun peek(target: ByteArray, offset: Int, length: Int) = 0
+            override fun peekFully(target: ByteArray, offset: Int, length: Int, allowEndOfInput: Boolean) = false
+            override fun peekFully(target: ByteArray, offset: Int, length: Int) {}
+            override fun advancePeekPosition(length: Int, allowEndOfInput: Boolean) = false
+            override fun advancePeekPosition(length: Int) {}
+            override fun resetPeekPosition() {}
+            override fun getPeekPosition() = 0L
+            override fun getPosition() = 0L
+            override fun getLength() = C.LENGTH_UNSET.toLong()
+            override fun <E : Throwable> setRetryPosition(position: Long, e: E) { throw e }
+        }
+        val tsFactory = DolbyVisionHlsExtractorFactory(
+            delegate = HlsExtractorFactory { _, _, _, _, _, _, _ -> tsBundled },
+            config = DolbyVisionConversionConfig(active = false),
+            vs10Mode = Vs10Mode.HDR_ONLY,
+            vs10LiveConfig = liveConfig
+        )
+        val fmp4Factory = DolbyVisionHlsExtractorFactory(
+            delegate = HlsExtractorFactory { _, _, _, _, _, _, _ -> fmp4Bundled },
+            config = DolbyVisionConversionConfig(active = false),
+            vs10Mode = Vs10Mode.HDR_ONLY,
+            vs10LiveConfig = liveConfig
+        )
+        val dummyUri = mockk<Uri>(relaxed = true)
+        val wrappedTs = tsFactory.createExtractor(
+            dummyUri, Format.Builder().build(), null, TimestampAdjuster(0L), emptyMap(), dummyInput, PlayerId.UNSET
+        )
+        val wrappedFmp4 = fmp4Factory.createExtractor(
+            dummyUri, Format.Builder().build(), null, TimestampAdjuster(0L), emptyMap(), dummyInput, PlayerId.UNSET
+        )
+        assertTrue("Bundled TS HLS extractor must be wrapped", wrappedTs !== tsBundled)
+        assertTrue("Bundled fMP4 HLS extractor must be wrapped", wrappedFmp4 !== fmp4Bundled)
     }
 
     private fun assertValidUnSpec62Rpu(nal: ByteArray, expectedProfile: Int, label: String) {

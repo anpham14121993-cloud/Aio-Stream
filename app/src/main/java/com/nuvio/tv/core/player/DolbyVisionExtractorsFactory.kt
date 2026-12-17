@@ -7,7 +7,13 @@ import androidx.media3.common.DataReader
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.ParsableByteArray
+import androidx.media3.common.util.TimestampAdjuster
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.analytics.PlayerId
+import androidx.media3.exoplayer.hls.BundledHlsMediaChunkExtractor
+import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory
+import androidx.media3.exoplayer.hls.HlsExtractorFactory
+import androidx.media3.exoplayer.hls.HlsMediaChunkExtractor
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorInput
 import androidx.media3.extractor.ExtractorOutput
@@ -16,6 +22,7 @@ import androidx.media3.extractor.PositionHolder
 import androidx.media3.extractor.SeekMap
 import androidx.media3.extractor.TrackOutput
 import androidx.media3.extractor.text.DefaultSubtitleParserFactory
+import androidx.media3.extractor.text.SubtitleParser
 import com.nuvio.tv.core.player.dvmkv.MatroskaExtractor as DvMatroskaExtractor
 import com.nuvio.tv.data.local.Vs10Mode
 import com.nuvio.tv.data.local.Vs10Preset
@@ -141,6 +148,157 @@ internal class DolbyVisionExtractorsFactory(
     private companion object {
         const val STOCK_MATROSKA_EXTRACTOR = "androidx.media3.extractor.mkv.MatroskaExtractor"
     }
+}
+
+/**
+ * HLS ([HlsMediaSource]) counterpart of [DolbyVisionExtractorsFactory].
+ *
+ * Media3's [androidx.media3.exoplayer.source.DefaultMediaSourceFactory] ignores custom
+ * [ExtractorsFactory] instances for HLS (`.m3u8`) streams and always routes them through
+ * [DefaultHlsExtractorFactory]. Wrapping [HlsExtractorFactory] intercepts video tracks from
+ * both MPEG-TS (`.ts`, Annex-B) and fMP4 (`.m4s`/`.mp4`, length-delimited) HLS chunks through
+ * [DolbyVisionExtractorOutput] / [NativeOptimizedVideoTrackOutput], enabling VS10 HDR10/HDR10+
+ * to Dolby Vision 8.1 RPU injection and native DV L2 trim rewriting on HLS streams.
+ */
+@UnstableApi
+internal class DolbyVisionHlsExtractorFactory(
+    private val delegate: HlsExtractorFactory = DefaultHlsExtractorFactory(),
+    private val config: DolbyVisionConversionConfig,
+    private val stripDvRpu: Boolean = false,
+    private val stripHdr10PlusSei: Boolean = false,
+    private val vs10Mode: Vs10Mode = Vs10Mode.OFF,
+    private val vs10Preset: Vs10Preset = Vs10Preset.VS10_PUNCH,
+    vs10LiveConfig: Vs10LiveConfig? = null,
+    private val nalFormatResolver: (HlsMediaChunkExtractor) -> NalFormat? = ::resolveHlsChunkNalFormat
+) : HlsExtractorFactory {
+
+    private val activeVs10Config = vs10LiveConfig ?: Vs10LiveConfig(
+        Vs10RuntimeSnapshot.from(vs10Mode, vs10Preset)
+    )
+
+    @Throws(IOException::class)
+    override fun createExtractor(
+        uri: Uri,
+        format: Format,
+        muxedCaptionFormats: List<Format>?,
+        timestampAdjuster: TimestampAdjuster,
+        responseHeaders: Map<String, List<String>>,
+        sniffingExtractorInput: ExtractorInput,
+        playerId: PlayerId
+    ): HlsMediaChunkExtractor {
+        val chunkExtractor = delegate.createExtractor(
+            uri,
+            format,
+            muxedCaptionFormats,
+            timestampAdjuster,
+            responseHeaders,
+            sniffingExtractorInput,
+            playerId
+        )
+        val vs10Active = activeVs10Config.current.let { it.hdr10OrPlusActive || it.nativeDvActive }
+        if (!config.active && !stripDvRpu && !stripHdr10PlusSei && !vs10Active) return chunkExtractor
+        if (chunkExtractor.isPackedAudioExtractor) return chunkExtractor
+        val nalFormat = nalFormatResolver(chunkExtractor) ?: return chunkExtractor
+        return DolbyVisionHlsMediaChunkExtractor(
+            delegate = chunkExtractor,
+            config = config,
+            nalFormat = nalFormat,
+            stripDvRpu = stripDvRpu,
+            stripHdr10PlusSei = stripHdr10PlusSei,
+            vs10LiveConfig = activeVs10Config
+        )
+    }
+
+    override fun setSubtitleParserFactory(subtitleParserFactory: SubtitleParser.Factory): HlsExtractorFactory {
+        delegate.setSubtitleParserFactory(subtitleParserFactory)
+        return this
+    }
+
+    override fun experimentalParseSubtitlesDuringExtraction(
+        parseSubtitlesDuringExtraction: Boolean
+    ): HlsExtractorFactory {
+        delegate.experimentalParseSubtitlesDuringExtraction(parseSubtitlesDuringExtraction)
+        return this
+    }
+
+    override fun experimentalSetCodecsToParseWithinGopSampleDependencies(
+        codecsToParseWithinGopSampleDependencies: Int
+    ): HlsExtractorFactory {
+        delegate.experimentalSetCodecsToParseWithinGopSampleDependencies(codecsToParseWithinGopSampleDependencies)
+        return this
+    }
+
+    override fun getOutputTextFormat(sourceFormat: Format): Format =
+        delegate.getOutputTextFormat(sourceFormat)
+
+    private companion object {
+        private val bundledExtractorField by lazy {
+            runCatching {
+                BundledHlsMediaChunkExtractor::class.java.getDeclaredField("extractor").apply {
+                    isAccessible = true
+                }
+            }.getOrNull()
+        }
+
+        fun resolveHlsChunkNalFormat(chunkExtractor: HlsMediaChunkExtractor): NalFormat? {
+            if (chunkExtractor.isPackedAudioExtractor) return null
+            val inner = if (chunkExtractor is BundledHlsMediaChunkExtractor) {
+                runCatching { bundledExtractorField?.get(chunkExtractor) as? Extractor }.getOrNull()
+            } else {
+                null
+            }
+            val underlying = inner?.underlyingImplementation ?: inner ?: return null
+            val name = underlying.javaClass.name
+            return when {
+                name.contains("FragmentedMp4Extractor") -> NalFormat.LENGTH_DELIMITED
+                name.contains("Mp4Extractor") -> NalFormat.LENGTH_DELIMITED
+                name.contains("TsExtractor") -> NalFormat.ANNEX_B
+                else -> null
+            }
+        }
+    }
+}
+
+@UnstableApi
+private class DolbyVisionHlsMediaChunkExtractor(
+    private val delegate: HlsMediaChunkExtractor,
+    private val config: DolbyVisionConversionConfig,
+    private val nalFormat: NalFormat,
+    private val stripDvRpu: Boolean,
+    private val stripHdr10PlusSei: Boolean,
+    private val vs10LiveConfig: Vs10LiveConfig
+) : HlsMediaChunkExtractor {
+
+    override fun init(extractorOutput: ExtractorOutput) {
+        delegate.init(
+            DolbyVisionExtractorOutput(
+                delegate = extractorOutput,
+                config = config,
+                nalFormat = nalFormat,
+                stripDvRpu = stripDvRpu,
+                stripHdr10PlusSei = stripHdr10PlusSei,
+                vs10LiveConfig = vs10LiveConfig
+            )
+        )
+    }
+
+    @Throws(IOException::class)
+    override fun read(extractorInput: ExtractorInput): Boolean = delegate.read(extractorInput)
+
+    override fun isPackedAudioExtractor(): Boolean = delegate.isPackedAudioExtractor
+
+    override fun isReusable(): Boolean = delegate.isReusable
+
+    override fun recreate(): HlsMediaChunkExtractor = DolbyVisionHlsMediaChunkExtractor(
+        delegate = delegate.recreate(),
+        config = config,
+        nalFormat = nalFormat,
+        stripDvRpu = stripDvRpu,
+        stripHdr10PlusSei = stripHdr10PlusSei,
+        vs10LiveConfig = vs10LiveConfig
+    )
+
+    override fun onTruncatedSegmentParsed() = delegate.onTruncatedSegmentParsed()
 }
 
 /** How HEVC NAL units are framed in the sample stream for a given container. */

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.NuvioEngineConfig
@@ -22,13 +23,19 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.hls.HlsExtractorFactory
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.text.DefaultSubtitleParserFactory
+import androidx.media3.extractor.text.SubtitleExtractor
 import androidx.media3.extractor.text.SubtitleParser
 import com.nuvio.tv.NuvioApplication
 import com.nuvio.tv.R
@@ -76,6 +83,8 @@ internal class PlayerMediaSourceFactory(
 ) {
     private var customExtractorsFactory: ExtractorsFactory? = null
     private var customSubtitleParserFactory: SubtitleParser.Factory? = null
+    private var customHlsExtractorFactory: HlsExtractorFactory? = null
+    private var hlsDisableChunklessPreparation: Boolean = false
     private val loadErrorHandlingPolicy = PlayerLoadErrorHandlingPolicy()
     private val playbackStart = NewPlaybackGate()
 
@@ -274,6 +283,14 @@ internal class PlayerMediaSourceFactory(
     ) {
         customExtractorsFactory = extractorsFactory
         customSubtitleParserFactory = subtitleParserFactory
+    }
+
+    fun configureDolbyVisionHls(
+        hlsExtractorFactory: HlsExtractorFactory?,
+        disableChunklessPreparation: Boolean
+    ) {
+        customHlsExtractorFactory = hlsExtractorFactory
+        hlsDisableChunklessPreparation = disableChunklessPreparation
     }
 
     /**
@@ -583,8 +600,68 @@ internal class PlayerMediaSourceFactory(
         }
         // Media-only listeners belong to this source. Adaptive instrumentation remains unavailable;
         // chunk prestart/retained-session coverage is explicitly partial until reconciled.
+        val loggedMediaFactory = LoggingDataSourceFactory(defaultSourceFactory, "PMSF")
+
+        // Media3's DefaultMediaSourceFactory ignores custom ExtractorsFactory on HLS (.m3u8)
+        // and always uses DefaultHlsExtractorFactory. Route HLS directly through
+        // HlsMediaSource.Factory with our DolbyVisionHlsExtractorFactory so VS10 HDR10/HDR10+
+        // to DV 8.1 RPU injection and native DV trims work on HLS TS and fMP4 segments too.
+        val hlsExtractorFactory = customHlsExtractorFactory
+        if (isHls && hlsExtractorFactory != null) {
+            val hlsMediaItem = if (subtitleConfigurations.isNotEmpty()) {
+                mediaItem.buildUpon().setSubtitleConfigurations(emptyList()).build()
+            } else {
+                mediaItem
+            }
+            val hlsFactory = HlsMediaSource.Factory(loggedMediaFactory)
+                .setExtractorFactory(hlsExtractorFactory)
+                .setAllowChunklessPreparation(!hlsDisableChunklessPreparation)
+                .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+            customSubtitleParserFactory?.let { parserFactory ->
+                hlsFactory.setSubtitleParserFactory(parserFactory)
+            }
+            val baseHlsSource: MediaSource = hlsFactory.createMediaSource(hlsMediaItem)
+            val finalHlsSource: MediaSource = if (subtitleConfigurations.isNotEmpty()) {
+                val subParserFactory = customSubtitleParserFactory ?: DefaultSubtitleParserFactory()
+                val subSources = ArrayList<MediaSource>(1 + subtitleConfigurations.size)
+                subSources.add(baseHlsSource)
+                for (subConfig in subtitleConfigurations) {
+                    val subFormat = Format.Builder()
+                        .setSampleMimeType(subConfig.mimeType)
+                        .setLanguage(subConfig.language)
+                        .setSelectionFlags(subConfig.selectionFlags)
+                        .setRoleFlags(subConfig.roleFlags)
+                        .setLabel(subConfig.label)
+                        .setId(subConfig.id)
+                        .build()
+                    val subSource: MediaSource = if (subParserFactory.supportsFormat(subFormat)) {
+                        ProgressiveMediaSource.Factory(
+                            loggedMediaFactory,
+                            ExtractorsFactory {
+                                arrayOf(SubtitleExtractor(subParserFactory.create(subFormat), subFormat))
+                            }
+                        )
+                            .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                            .createMediaSource(MediaItem.fromUri(subConfig.uri))
+                    } else {
+                        SingleSampleMediaSource.Factory(loggedMediaFactory)
+                            .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                            .createMediaSource(subConfig, C.TIME_UNSET)
+                    }
+                    subSources.add(subSource)
+                }
+                MergingMediaSource(*subSources.toTypedArray())
+            } else {
+                baseHlsSource
+            }
+            return wrapAudioDelay(
+                mediaSource = finalHlsSource,
+                audioDelayUsProvider = audioDelayUsProvider
+            )
+        }
+
         val defaultFactory = DefaultMediaSourceFactory(
-            LoggingDataSourceFactory(defaultSourceFactory, "PMSF"),
+            loggedMediaFactory,
             extractorsFactory
         ).apply {
             setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
