@@ -332,11 +332,21 @@ internal object Hdr10ToDv81RpuGenerator {
         val l1AvgNits = rawSceneAvg.coerceIn(3.0, maxSafeL1Avg)
         val l1AvgPq = nitsToPq12(l1AvgNits).coerceIn(l1MinPq, l1MaxPq)
 
-        val adaptiveTrim = computeAdaptiveTrimParams(
-            baseTrim = trim,
-            scenePeakNits = rawScenePeak,
-            sceneAvgNits = rawSceneAvg
-        )
+        val hasMeasuredLuminance = (dynamicPeakNits != null && dynamicPeakNits > 10.0) ||
+            (sourceMeta != null && (
+                sourceMeta.maxCll in 80..10000 ||
+                    sourceMeta.maxFall in 1..2000 ||
+                    sourceMeta.maxMasteringNits in 100..10000
+                ))
+        val adaptiveTrim = if (hasMeasuredLuminance) {
+            computeAdaptiveTrimParams(
+                baseTrim = trim,
+                scenePeakNits = rawScenePeak,
+                sceneAvgNits = rawSceneAvg
+            )
+        } else {
+            trim
+        }
 
         val l6MaxMaster = if (sourceMeta != null && sourceMeta.maxMasteringNits in 100..10000) {
             minOf(sourceMeta.maxMasteringNits, ceilingNits).coerceIn(100, 10000)
