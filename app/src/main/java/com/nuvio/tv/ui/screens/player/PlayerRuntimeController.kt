@@ -973,6 +973,7 @@ class PlayerRuntimeController(
     internal var vs10DisplayDvSupported: Boolean = true
     internal var vs10BlockedByDvStripOrFel: Boolean = false
     internal var vs10FlushSeekJob: Job? = null
+    internal var activeExoMediaSource: androidx.media3.exoplayer.source.MediaSource? = null
     internal var mpvLastDemuxerCacheSec: Double = 0.0
     internal var mpvActivePlaylistEntryId: Long? = null
     internal var mpvLastFileError: String? = null

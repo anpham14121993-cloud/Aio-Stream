@@ -149,6 +149,7 @@ internal fun PlayerRuntimeController.releasePlayer(
     }
     deferredTrim?.trimInBackground()
     _exoPlayer = null
+    activeExoMediaSource = null
     nativeVideoSelection.clear()
     attachBufferMemoryKeeper(null)
     com.nuvio.tv.core.player.PlaybackMemoryFacts.clear()

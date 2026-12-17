@@ -38,11 +38,12 @@ internal object Hdr10ToDv81RpuGenerator {
     private const val NAL_HEADER_BYTE1 = 0x01 // nuh_temporal_id_plus1=1
     private const val RPU_NAL_PREFIX = 0x19   // 25
 
-    // Dual Level 2 target display peaks (100 nits and 600 nits) so any projector/TV
-    // whose internal panel Tmax lies in [100..600] nits applies 100% of the VS10 trim
-    // without attenuation from DM target interpolation.
+    // Triple Level 2 target display peaks (100, 600, and 1000 nits) so any projector/TV
+    // whose internal VSVDB Tmax lies anywhere in [100..1000] nits applies 100% of the
+    // VS10 trim without interpolating back toward neutral 2048.
     private const val L2_TARGET_100_NITS_PQ12 = 2081
     private const val L2_TARGET_600_NITS_PQ12 = 2851
+    private const val L2_TARGET_1000_NITS_PQ12 = 3079
 
     // Standard ITU-R BT.2020 limited-range YCbCr -> full-range RGB (Q13 signed 16-bit),
     // matching libdovi VdrDmData::default_p81().
@@ -116,12 +117,12 @@ internal object Hdr10ToDv81RpuGenerator {
                 val safeSat = saturation.coerceIn(-5, 10)
                 return Vs10TrimParams(
                     targetPeakNits = safePeak,
-                    trimSlope = (2048 + safeContrast * 55).coerceIn(1700, 2650),
-                    trimOffset = (2048 + (safeShadow * 8).coerceAtLeast(-24)).coerceIn(2016, 2120),
-                    trimPower = (2048 - safeShadow * 55).coerceIn(1450, 2400),
-                    trimChromaWeight = (2048 + safeSat * 45).coerceIn(1750, 2550),
-                    trimSaturationGain = (2048 + safeSat * 55).coerceIn(1700, 2650),
-                    msWeight = (2048 + safeContrast * 45).coerceIn(1800, 2550),
+                    trimSlope = (2048 + safeContrast * 95).coerceIn(1450, 3050),
+                    trimOffset = (2048 + (safeShadow * 16).coerceAtLeast(-64)).coerceIn(1984, 2240),
+                    trimPower = (2048 - safeShadow * 95).coerceIn(1100, 2600),
+                    trimChromaWeight = (2048 + safeSat * 85).coerceIn(1450, 2950),
+                    trimSaturationGain = (2048 + safeSat * 105).coerceIn(1350, 3150),
+                    msWeight = (2048 + safeContrast * 85).coerceIn(1500, 2950),
                     bypassAdaptive = true
                 )
             }
@@ -275,19 +276,22 @@ internal object Hdr10ToDv81RpuGenerator {
         hdrStaticInfo: ByteArray? = null,
         preset: Vs10Preset = Vs10Preset.VS10_PUNCH,
         dynamicPeakNits: Double? = null,
-        dynamicAvgNits: Double? = null
+        dynamicAvgNits: Double? = null,
+        sceneRefresh: Boolean = true
     ): ByteArray = buildProfile81UnSpec62Nal(
         hdrStaticInfo = hdrStaticInfo,
         trim = Vs10TrimParams.fromPreset(preset),
         dynamicPeakNits = dynamicPeakNits,
-        dynamicAvgNits = dynamicAvgNits
+        dynamicAvgNits = dynamicAvgNits,
+        sceneRefresh = sceneRefresh
     )
 
     fun buildProfile81UnSpec62Nal(
         hdrStaticInfo: ByteArray? = null,
         trim: Vs10TrimParams,
         dynamicPeakNits: Double? = null,
-        dynamicAvgNits: Double? = null
+        dynamicAvgNits: Double? = null,
+        sceneRefresh: Boolean = true
     ): ByteArray {
         val sourceMeta = parseHdrStaticInfo(hdrStaticInfo)
         val ceilingNits = trim.targetPeakNits.coerceIn(100, 10000)
@@ -296,7 +300,9 @@ internal object Hdr10ToDv81RpuGenerator {
             sourceMeta != null && sourceMeta.maxCll in 80..10000 -> sourceMeta.maxCll.toDouble()
             sourceMeta != null && sourceMeta.maxMasteringNits in 100..10000 ->
                 sourceMeta.maxMasteringNits.coerceAtMost(4000).toDouble()
-            else -> ceilingNits.toDouble()
+            // Streams without CTA-861 hdrStaticInfo (including HLS .m3u8 TS/fMP4) are typically
+            // 1000-nit HDR10 masters; defaulting to 1000 nits avoids falsely dampening L2 trims.
+            else -> maxOf(1000.0, ceilingNits.toDouble())
         }
 
         val rawScenePeak = if (dynamicPeakNits != null && dynamicPeakNits > 10.0) {
@@ -389,7 +395,7 @@ internal object Hdr10ToDv81RpuGenerator {
         // 4. vdr_dm_data (CM v2.9, BT.2020 limited-range PQ)
         bw.writeUe(0) // affected_dm_metadata_id = 0
         bw.writeUe(0) // current_dm_metadata_id = 0
-        bw.writeUe(0) // scene_refresh_flag = 0
+        bw.writeUe(if (sceneRefresh) 1 else 0) // scene_refresh_flag = 1 forces DV hardware DM to apply new L1/L2 immediately
         for (coef in YCC_TO_RGB_COEF_BT2020) {
             bw.writeSignedBits(coef, 16)
         }
@@ -411,8 +417,8 @@ internal object Hdr10ToDv81RpuGenerator {
         bw.writeBits(sourceMaxPq, 12)  // source_max_pq
         bw.writeBits(42, 10)           // source_diagonal = 42 inches
 
-        // 5. ext_metadata_blocks (CM v2.9: L1 + L2(100nits) + L2(600nits) + L6)
-        bw.writeUe(4) // num_ext_blocks = 4
+        // 5. ext_metadata_blocks (CM v2.9: L1 + L2(100nits) + L2(600nits) + L2(1000nits) + L6)
+        bw.writeUe(5) // num_ext_blocks = 5
         bw.alignToByte()
 
         // Block 1: Level 1 (min_pq, max_pq, avg_pq -> 5 bytes)
@@ -423,11 +429,12 @@ internal object Hdr10ToDv81RpuGenerator {
         bw.writeBits(l1AvgPq, 12)
         bw.writeBits(0, 4)
 
-        // Block 2 & 3: Level 2 adaptive VS10 trims at 100 nits and 600 nits (11 bytes each)
+        // Block 2, 3 & 4: Level 2 adaptive VS10 trims at 100, 600, and 1000 nits (11 bytes each)
         writeLevel2Block(bw, L2_TARGET_100_NITS_PQ12, adaptiveTrim)
         writeLevel2Block(bw, L2_TARGET_600_NITS_PQ12, adaptiveTrim)
+        writeLevel2Block(bw, L2_TARGET_1000_NITS_PQ12, adaptiveTrim)
 
-        // Block 4: Level 6 (mastering luminance + MaxCLL + MaxFALL -> 8 bytes)
+        // Block 5: Level 6 (mastering luminance + MaxCLL + MaxFALL -> 8 bytes)
         bw.writeUe(8)
         bw.writeBits(6, 8)
         bw.writeBits(l6MaxMaster, 16)
@@ -670,9 +677,9 @@ internal object Hdr10ToDv81RpuGenerator {
             bw.copyBitsFrom(buf, 0, extStartBit)
         }
 
-        // 2. Write CM v2.9 ext_metadata_blocks: kept blocks + optional synthetic L1 + dual L2 VS10 trims
+        // 2. Write CM v2.9 ext_metadata_blocks: kept blocks + optional synthetic L1 + triple L2 VS10 trims
         val addSyntheticL1 = !sawLevel1
-        val totalBlocks = keptBlocks.size + (if (addSyntheticL1) 1 else 0) + 2
+        val totalBlocks = keptBlocks.size + (if (addSyntheticL1) 1 else 0) + 3
         bw.writeUe(totalBlocks)
         bw.alignToByte()
 
@@ -692,13 +699,14 @@ internal object Hdr10ToDv81RpuGenerator {
                 bw.writeBits(b.toInt() and 0xFF, 8)
             }
         }
-        val scenePeakForTrim = (origScenePeakNits ?: origSourceMaxNitsFallback ?: trim.targetPeakNits.toDouble())
+        val scenePeakForTrim = (origScenePeakNits ?: origSourceMaxNitsFallback ?: maxOf(1000.0, trim.targetPeakNits.toDouble()))
             .coerceAtLeast(50.0)
         val sceneAvgForTrim = (origSceneAvgNits ?: (scenePeakForTrim * 0.08).coerceIn(10.0, 100.0))
             .coerceAtLeast(1.0)
         val adaptiveTrim = computeAdaptiveTrimParams(trim, scenePeakForTrim, sceneAvgForTrim)
         writeLevel2Block(bw, L2_TARGET_100_NITS_PQ12, adaptiveTrim)
         writeLevel2Block(bw, L2_TARGET_600_NITS_PQ12, adaptiveTrim)
+        writeLevel2Block(bw, L2_TARGET_1000_NITS_PQ12, adaptiveTrim)
 
         val rewritten = finalizeUnSpec62Nal(bw)
         val verifiedProfile = verifyRpuProfile(rewritten)

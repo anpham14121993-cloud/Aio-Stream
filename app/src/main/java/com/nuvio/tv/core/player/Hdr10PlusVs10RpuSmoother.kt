@@ -122,11 +122,13 @@ internal class Hdr10PlusVs10RpuSmoother(
             return cached
         }
 
+        val trimChanged = lastBuiltTrim == null || effectiveTrim != lastBuiltTrim
         val built = Hdr10ToDv81RpuGenerator.buildProfile81UnSpec62Nal(
             hdrStaticInfo = staticInfo,
             trim = effectiveTrim,
             dynamicPeakNits = smoothPeakNits,
-            dynamicAvgNits = smoothAvgNits
+            dynamicAvgNits = smoothAvgNits,
+            sceneRefresh = trimChanged
         )
         if (Hdr10ToDv81RpuGenerator.verifyRpuProfile(built) != 8) {
             return fallbackStaticRpu

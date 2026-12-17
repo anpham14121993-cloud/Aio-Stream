@@ -208,23 +208,40 @@ private fun PlayerRuntimeController.commitVs10OsdUpdate(
     }
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun PlayerRuntimeController.scheduleVs10SampleQueueFlush() {
     vs10FlushSeekJob?.cancel()
     vs10FlushSeekJob = scope.launch(Dispatchers.Main.immediate) {
         delay(VS10_LIVE_FLUSH_DEBOUNCE_MS)
         val player = _exoPlayer ?: return@launch
         if (isUsingMpvEngine()) return@launch
-        if (!player.isCurrentMediaItemSeekable) return@launch
         val state = player.playbackState
         if (state != Player.STATE_READY && state != Player.STATE_BUFFERING) {
             return@launch
         }
         val pos = player.currentPosition.coerceAtLeast(0L)
-        Log.d(
-            PlayerRuntimeController.TAG,
-            "AIO_VS10: flushing SampleQueue in-place at ${pos}ms for live trim update"
-        )
-        player.seekTo(pos)
+        val wasPlayWhenReady = player.playWhenReady
+        val mediaSource = activeExoMediaSource
+        if (mediaSource != null) {
+            // ExoPlayer's seekTo(pos) takes the seekInsideBufferUs() fast-path on both
+            // ProgressiveMediaPeriod and HlsSampleStreamWrapper, playing 30-60s of stale
+            // pre-extracted RPUs. Re-setting the MediaSource at pos destroys the old
+            // SampleQueues immediately (without entering STATE_IDLE or tearing down the
+            // Surface) so fresh RPUs with the updated VS10 trims take effect right away.
+            Log.i(
+                PlayerRuntimeController.TAG,
+                "AIO_VS10: re-preparing MediaSource at ${pos}ms to hard-flush SampleQueue for live trim update"
+            )
+            player.setMediaSource(mediaSource, pos)
+            player.playWhenReady = wasPlayWhenReady
+            player.prepare()
+        } else if (player.isCurrentMediaItemSeekable) {
+            Log.i(
+                PlayerRuntimeController.TAG,
+                "AIO_VS10: reloading ExoPlayer at ${pos}ms for live trim update"
+            )
+            reloadExoPlayerForVs10Toggle()
+        }
     }
 }
 

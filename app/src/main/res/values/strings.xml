@@ -4761,10 +4761,10 @@
     <string name="playback_vs10_preset_sub">Chọn mức nâng sáng (L1) và bộ chỉnh độ trong, chi tiết bóng tối &amp; độ tươi màu (Level 2 Trim) cho máy chiếu/TV.</string>
     <string name="playback_vs10_preset_cinema">Chuẩn điện ảnh (1000 nits)</string>
     <string name="playback_vs10_preset_cinema_desc">Giữ màu sắc tự nhiên, mở nhẹ vùng tối; phù hợp phòng tối hoàn toàn hoặc TV sáng cao.</string>
-    <string name="playback_vs10_preset_balanced">Cân bằng máy chiếu (400 nits)</string>
+    <string name="playback_vs10_preset_balanced">Cân bằng máy chiếu (600 nits)</string>
     <string name="playback_vs10_preset_balanced_desc">Nâng sáng trung tính vừa phải và tách màu sạch cho máy chiếu laser, giữ chi tiết vùng sáng chói.</string>
-    <string name="playback_vs10_preset_punch">VS10 Sáng &amp; Tươi (Khuyên dùng)</string>
-    <string name="playback_vs10_preset_punch_desc">Tối ưu cho Formovie T1: hết tối, hết bết bóng đen, màu sắc rực sâu và nổi khối 3D kiểu VS10 ở 400 nits.</string>
+    <string name="playback_vs10_preset_punch">VS10 Sáng &amp; Tươi (350 nits — Khuyên dùng)</string>
+    <string name="playback_vs10_preset_punch_desc">Tối ưu cho Formovie T1: hết tối, hết bết bóng đen, màu sắc rực sâu và nổi khối 3D kiểu VS10 ở 350 nits.</string>
     <string name="playback_vs10_preset_bright">VS10 Rất sáng (Phòng sáng — 200 nits)</string>
     <string name="playback_vs10_preset_bright_desc">Nâng sáng mạnh nhất cho phim HDR/DV cực tối hoặc xem khi có ánh sáng môi trường.</string>
     <string name="playback_vs10_preset_custom">Tùy chỉnh (Chỉnh tay Nits &amp; Màu)</string>

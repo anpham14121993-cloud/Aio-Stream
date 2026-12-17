@@ -791,48 +791,48 @@ enum class Vs10Preset(
         msWeight = 2150
     ),
     PROJECTOR_BALANCED(
-        targetPeakNits = 400,
-        trimSlope = 2210,
-        trimOffset = 2080,
-        trimPower = 1840,
-        trimChromaWeight = 2180,
-        trimSaturationGain = 2220,
-        msWeight = 2260
+        targetPeakNits = 600,
+        trimSlope = 2240,
+        trimOffset = 2088,
+        trimPower = 1800,
+        trimChromaWeight = 2200,
+        trimSaturationGain = 2240,
+        msWeight = 2280
     ),
     VS10_PUNCH(
-        targetPeakNits = 400,
-        trimSlope = 2320,
-        trimOffset = 2096,
-        trimPower = 1720,
-        trimChromaWeight = 2280,
-        trimSaturationGain = 2380,
-        msWeight = 2420
+        targetPeakNits = 350,
+        trimSlope = 2420,
+        trimOffset = 2112,
+        trimPower = 1620,
+        trimChromaWeight = 2360,
+        trimSaturationGain = 2480,
+        msWeight = 2480
     ),
     VS10_BRIGHT(
         targetPeakNits = 200,
-        trimSlope = 2440,
-        trimOffset = 2112,
-        trimPower = 1580,
-        trimChromaWeight = 2320,
-        trimSaturationGain = 2440,
-        msWeight = 2480
+        trimSlope = 2620,
+        trimOffset = 2144,
+        trimPower = 1420,
+        trimChromaWeight = 2440,
+        trimSaturationGain = 2600,
+        msWeight = 2620
     ),
     CUSTOM(
-        targetPeakNits = 400,
-        trimSlope = 2213,
-        trimOffset = 2080,
-        trimPower = 1828,
-        trimChromaWeight = 2228,
-        trimSaturationGain = 2268,
-        msWeight = 2183
+        targetPeakNits = 350,
+        trimSlope = 2333,
+        trimOffset = 2112,
+        trimPower = 1668,
+        trimChromaWeight = 2388,
+        trimSaturationGain = 2468,
+        msWeight = 2303
     );
 
     fun customSeedValues(): Vs10CustomValues = when (this) {
         CINEMA -> Vs10CustomValues(peakNits = 1000, shadowLift = 2, contrast = 1, saturation = 1)
-        PROJECTOR_BALANCED -> Vs10CustomValues(peakNits = 400, shadowLift = 4, contrast = 3, saturation = 3)
-        VS10_PUNCH -> Vs10CustomValues(peakNits = 400, shadowLift = 6, contrast = 5, saturation = 6)
+        PROJECTOR_BALANCED -> Vs10CustomValues(peakNits = 600, shadowLift = 4, contrast = 3, saturation = 3)
+        VS10_PUNCH -> Vs10CustomValues(peakNits = 350, shadowLift = 6, contrast = 5, saturation = 6)
         VS10_BRIGHT -> Vs10CustomValues(peakNits = 200, shadowLift = 8, contrast = 7, saturation = 7)
-        CUSTOM -> Vs10CustomValues(peakNits = 400, shadowLift = 4, contrast = 3, saturation = 4)
+        CUSTOM -> Vs10CustomValues(peakNits = 350, shadowLift = 4, contrast = 3, saturation = 4)
     }
 }
 

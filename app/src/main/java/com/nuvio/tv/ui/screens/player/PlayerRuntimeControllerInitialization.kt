@@ -2036,6 +2036,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                     cacheKey = currentStreamCacheKey
                 )
 
+                activeExoMediaSource = initialMediaSource
                 if (initialResumePosition > 0L) {
                     setMediaSource(initialMediaSource, initialResumePosition)
                     resumeStartToCheck = initialResumePosition

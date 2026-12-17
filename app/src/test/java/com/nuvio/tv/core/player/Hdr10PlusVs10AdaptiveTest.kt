@@ -115,7 +115,8 @@ class Hdr10PlusVs10AdaptiveTest {
         assertEquals(Hdr10ToDv81RpuGenerator.nitsToPq12(10.0), darkInfo.l1AvgPq)
         assertEquals(240, darkInfo.l6?.maxCll)
         assertEquals(10, darkInfo.l6?.maxFall)
-        assertEquals(2, darkInfo.l2Blocks.size)
+        assertEquals(3, darkInfo.l2Blocks.size)
+        assertEquals(Hdr10ToDv81RpuGenerator.nitsToPq12(1000.0), darkInfo.l2Blocks[2].targetMaxPq)
         assertTrue(darkInfo.l2Blocks[0].trimOffset < Vs10Preset.VS10_PUNCH.trimOffset)
 
         val brightMasterStatic = buildCta861StaticInfo(
@@ -146,9 +147,10 @@ class Hdr10PlusVs10AdaptiveTest {
         )
         val ultraInfo = Hdr10ToDv81RpuGenerator.verifyAndInspectRpu(ultraNal)!!
         assertEquals(8, ultraInfo.profile)
-        assertEquals(Hdr10ToDv81RpuGenerator.nitsToPq12(400.0), ultraInfo.l1MaxPq)
-        assertEquals(400, ultraInfo.l6?.maxMasteringNits)
+        assertEquals(Hdr10ToDv81RpuGenerator.nitsToPq12(350.0), ultraInfo.l1MaxPq)
+        assertEquals(350, ultraInfo.l6?.maxMasteringNits)
         assertEquals(Vs10Preset.VS10_PUNCH.trimSlope, ultraInfo.l2Blocks[0].trimSlope)
+        assertEquals(3, ultraInfo.l2Blocks.size)
     }
 
     @Test
@@ -242,7 +244,7 @@ class Hdr10PlusVs10AdaptiveTest {
         assertEquals(110.0, smoother.currentSmoothedAvgNits(), 0.01)
         val desertInfo = Hdr10ToDv81RpuGenerator.verifyAndInspectRpu(desertNal)!!
         assertEquals(8, desertInfo.profile)
-        assertEquals(Hdr10ToDv81RpuGenerator.nitsToPq12(400.0), desertInfo.l1MaxPq)
+        assertEquals(Hdr10ToDv81RpuGenerator.nitsToPq12(350.0), desertInfo.l1MaxPq)
         assertEquals(Hdr10ToDv81RpuGenerator.nitsToPq12(110.0), desertInfo.l1AvgPq)
 
         // Seek discontinuity (>2s jump back) snaps immediately to target timestamp scene
@@ -377,5 +379,24 @@ class Hdr10PlusVs10AdaptiveTest {
         assertTrue(!punch.bypassAdaptive)
         val adaptedPunch = Hdr10ToDv81RpuGenerator.computeAdaptiveTrimParams(punch, 300.0, 95.0)
         assertTrue(adaptedPunch.trimSlope < punch.trimSlope)
+    }
+
+    @Test
+    fun `presets without hdrStaticInfo keep full L2 trims and distinct target peak ceilings`() {
+        val peaks = listOf(
+            Vs10Preset.CINEMA,
+            Vs10Preset.PROJECTOR_BALANCED,
+            Vs10Preset.VS10_PUNCH,
+            Vs10Preset.VS10_BRIGHT
+        ).map { preset ->
+            val nal = Hdr10ToDv81RpuGenerator.buildProfile81UnSpec62Nal(hdrStaticInfo = null, preset = preset)
+            val info = Hdr10ToDv81RpuGenerator.verifyAndInspectRpu(nal)!!
+            assertEquals(8, info.profile)
+            assertEquals(3, info.l2Blocks.size)
+            assertEquals("${preset.name} should keep full trimSlope without staticInfo", preset.trimSlope, info.l2Blocks[0].trimSlope)
+            info.l1MaxPq!!
+        }
+        assertTrue("Expected strictly decreasing L1 peak PQ across CINEMA > BALANCED > PUNCH > BRIGHT ($peaks)",
+            peaks[0] > peaks[1] && peaks[1] > peaks[2] && peaks[2] > peaks[3])
     }
 }
