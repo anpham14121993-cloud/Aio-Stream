@@ -123,6 +123,16 @@ object IsobmffSyncDetector {
         if (isBoxBoundary(bytes, limit, 0, requireFollowUp = false)) {
             return 0
         }
+        // Fast-path embedded PNG/APNG `raWa` chunk (`[len]['r','a','W','a'][payload][crc][IEND]`).
+        val embedded = findPngEmbeddedChunkPayload(bytes, limit)
+        if (embedded != null) {
+            val boundedLimit = minOf(limit.toLong(), embedded.payloadOffset.toLong() + embedded.payloadLength).toInt()
+            if (embedded.payloadOffset in 1 until (boundedLimit - 7) &&
+                isBoxBoundary(bytes, boundedLimit, embedded.payloadOffset, requireFollowUp = false)
+            ) {
+                return embedded.payloadOffset
+            }
+        }
         // Fast-path deterministic image wrapper end (PNG IEND+CRC, JPEG EOI, GIF trailer).
         val wrapperEnd = findImageWrapperEnd(bytes, limit)
         if (wrapperEnd in 1 until (limit - 7) &&
@@ -196,6 +206,60 @@ object IsobmffSyncDetector {
             if (c !in 0x20..0x7E) return false
         }
         return true
+    }
+
+    internal fun isValidBoxStart(bytes: ByteArray, limit: Int, offset: Int): Boolean =
+        isBoxBoundary(bytes, limit, offset, requireFollowUp = false)
+
+    internal data class PngEmbeddedPayload(
+        val payloadOffset: Int,
+        val payloadLength: Long
+    )
+
+    /**
+     * Walks PNG/APNG chunks from byte 8 looking for an embedded `raWa` media payload chunk
+     * (`[4-byte big-endian len]['r','a','W','a'][len bytes payload][4-byte CRC]...[IEND]`).
+     * Returns the exact payload start offset and declared byte length so callers strip both
+     * leading APNG chunks and trailing `CRC + IEND` bytes.
+     */
+    internal fun findPngEmbeddedChunkPayload(bytes: ByteArray, limit: Int): PngEmbeddedPayload? {
+        if (limit < 16 ||
+            (bytes[0].toInt() and 0xFF) != 0x89 ||
+            bytes[1] != 'P'.code.toByte() ||
+            bytes[2] != 'N'.code.toByte() ||
+            bytes[3] != 'G'.code.toByte() ||
+            bytes[4] != 0x0D.toByte() ||
+            bytes[5] != 0x0A.toByte() ||
+            bytes[6] != 0x1A.toByte() ||
+            bytes[7] != 0x0A.toByte()
+        ) {
+            return null
+        }
+        var pos = 8
+        while (pos + 8 <= limit && pos < MAX_SCAN_OFFSET) {
+            val chunkLen = ((bytes[pos].toLong() and 0xFF) shl 24) or
+                ((bytes[pos + 1].toLong() and 0xFF) shl 16) or
+                ((bytes[pos + 2].toLong() and 0xFF) shl 8) or
+                (bytes[pos + 3].toLong() and 0xFF)
+            val isRaWa = bytes[pos + 4] == 'r'.code.toByte() &&
+                bytes[pos + 5] == 'a'.code.toByte() &&
+                bytes[pos + 6] == 'W'.code.toByte() &&
+                bytes[pos + 7] == 'a'.code.toByte()
+            if (isRaWa) {
+                return PngEmbeddedPayload(
+                    payloadOffset = pos + 8,
+                    payloadLength = chunkLen
+                )
+            }
+            val isIend = bytes[pos + 4] == 'I'.code.toByte() &&
+                bytes[pos + 5] == 'E'.code.toByte() &&
+                bytes[pos + 6] == 'N'.code.toByte() &&
+                bytes[pos + 7] == 'D'.code.toByte()
+            val nextPos = pos + 12L + chunkLen
+            if (chunkLen < 0L || nextPos > limit.toLong() || isIend) break
+            pos = nextPos.toInt()
+        }
+        return null
     }
 
     internal fun findImageWrapperEnd(bytes: ByteArray, limit: Int): Int {
@@ -288,7 +352,8 @@ object IsobmffSyncDetector {
 
 data class DetectedSegmentPayload(
     val syncOffset: Int,
-    val contentType: String
+    val contentType: String,
+    val payloadLength: Long? = null
 )
 
 /**
@@ -308,6 +373,45 @@ object DisguisedMediaDetector {
             lowerType.contains("json")
         ) {
             return null
+        }
+        val limit = length.coerceAtMost(bytes.size)
+        // Priority 0: APNG/PNG embedded `raWa` chunk carrying an exact-length media payload
+        // followed by trailing PNG CRC + IEND bytes that must also be trimmed.
+        val embeddedPng = IsobmffSyncDetector.findPngEmbeddedChunkPayload(bytes, limit)
+        if (embeddedPng != null) {
+            if (embeddedPng.payloadLength == 0L) {
+                return DetectedSegmentPayload(
+                    syncOffset = embeddedPng.payloadOffset,
+                    contentType = "video/mp4",
+                    payloadLength = 0L
+                )
+            }
+            val boundedLimit = minOf(limit.toLong(), embeddedPng.payloadOffset.toLong() + embeddedPng.payloadLength).toInt()
+            if (embeddedPng.payloadOffset < boundedLimit) {
+                if (IsobmffSyncDetector.isValidBoxStart(bytes, boundedLimit, embeddedPng.payloadOffset)) {
+                    return DetectedSegmentPayload(
+                        syncOffset = embeddedPng.payloadOffset,
+                        contentType = "video/mp4",
+                        payloadLength = embeddedPng.payloadLength
+                    )
+                }
+                if (MpegTsSyncDetector.detectSyncOffset(bytes, boundedLimit) == embeddedPng.payloadOffset) {
+                    return DetectedSegmentPayload(
+                        syncOffset = embeddedPng.payloadOffset,
+                        contentType = "video/mp2t",
+                        payloadLength = embeddedPng.payloadLength
+                    )
+                }
+                if (boundedLimit - embeddedPng.payloadOffset >= 8 &&
+                    (lowerType.isEmpty() || lowerType.startsWith("image/") || lowerType == "application/octet-stream")
+                ) {
+                    return DetectedSegmentPayload(
+                        syncOffset = embeddedPng.payloadOffset,
+                        contentType = "video/mp4",
+                        payloadLength = embeddedPng.payloadLength
+                    )
+                }
+            }
         }
         val mp4Offset = IsobmffSyncDetector.detectSyncOffset(bytes, length)
         if (mp4Offset == 0) {
@@ -336,7 +440,6 @@ object DisguisedMediaDetector {
         // zero media bytes after it). Strip the entire wrapper so ExoPlayer sees clean 0-byte EOF
         // instead of raw `\x89PNG` (0x89504E47 > Integer.MAX_VALUE -> Skipping atom with length >2147483647).
         if (allowEmptyWrapper) {
-            val limit = length.coerceAtMost(bytes.size)
             val wrapperEnd = IsobmffSyncDetector.findImageWrapperEnd(bytes, limit)
             if (wrapperEnd in 1..limit && wrapperEnd == limit &&
                 (lowerType.isEmpty() || lowerType.startsWith("image/") || lowerType == "application/octet-stream")

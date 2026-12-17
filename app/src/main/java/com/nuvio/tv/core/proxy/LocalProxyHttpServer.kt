@@ -947,14 +947,17 @@ class LocalProxyHttpServer(
                 allowEmptyWrapper = reachedEof
             )
             val syncOffset = detected?.syncOffset ?: 0
-            if (syncOffset > 0 && detected != null) {
+            val boundedPayloadLen = detected?.payloadLength
+            if ((syncOffset > 0 || boundedPayloadLen != null) && detected != null) {
                 cacheDisguisedPrefix(prefixKey, detected)
             }
             val contentLength = resp.header("Content-Length")?.toLongOrNull()
-            val adjustedLength = if (syncOffset > 0 && contentLength != null && contentLength >= syncOffset) {
-                contentLength - syncOffset
-            } else {
-                contentLength
+            val rawAvailable = contentLength?.let { (it - syncOffset).coerceAtLeast(0L) }
+            val adjustedLength = when {
+                boundedPayloadLen != null && rawAvailable != null -> minOf(boundedPayloadLen, rawAvailable)
+                boundedPayloadLen != null -> boundedPayloadLen
+                syncOffset > 0 && rawAvailable != null -> rawAvailable
+                else -> contentLength
             }
             val resolvedType = when {
                 detected != null && upstreamType.startsWith("image/", ignoreCase = true) -> detected.contentType
@@ -971,13 +974,25 @@ class LocalProxyHttpServer(
             writeResponseHeader(output, resp.code, statusReason(resp.code), resolvedType, extraHeaders, keepAlive = false)
 
             val skipOffset = if (syncOffset > 0) syncOffset else 0
-            val firstPayloadLen = (peekRead - skipOffset).coerceAtLeast(0)
+            val availableInPeek = (peekRead - skipOffset).coerceAtLeast(0)
+            val firstPayloadLen = if (boundedPayloadLen != null) {
+                minOf(availableInPeek.toLong(), boundedPayloadLen).toInt()
+            } else {
+                availableInPeek
+            }
             if (firstPayloadLen > 0) {
                 output.write(peekBuffer, skipOffset, firstPayloadLen)
                 output.flush()
                 bytesServedCounter.addAndGet(firstPayloadLen.toLong())
             }
-            copyStreamWithCancelCheck(stream, output, resp)
+            if (boundedPayloadLen != null) {
+                val remainingPayload = (boundedPayloadLen - firstPayloadLen.toLong()).coerceAtLeast(0L)
+                if (remainingPayload > 0L) {
+                    copyUpToWithCancelCheck(stream, output, resp, remainingPayload)
+                }
+            } else {
+                copyStreamWithCancelCheck(stream, output, resp)
+            }
             return false
         }
     }
@@ -2240,10 +2255,31 @@ class LocalProxyHttpServer(
         output: OutputStream
     ): Boolean {
         val skip = detected.syncOffset.toLong()
+        val payloadLen = detected.payloadLength
         val headers = mergeRequestHeaders(session.activeHeaders, refererOverride).toMutableMap()
         var parsedRange: RangeSpec? = null
         if (!rangeHeader.isNullOrBlank()) {
-            when (val parsed = RangeHeaderParser.parse(rangeHeader, null)) {
+            // Empty embedded payload (e.g. 0-byte raWa chunk): serve clean 0-byte 200 OK for `bytes=0-`.
+            if (payloadLen == 0L) {
+                val rawSpec = RangeHeaderParser.parse(rangeHeader, null)
+                if (rawSpec is RangeParseResult.SingleRange && rawSpec.spec.start == 0L) {
+                    return sendBytes(
+                        output = output,
+                        statusCode = 200,
+                        reason = "OK",
+                        contentType = detected.contentType,
+                        body = ByteArray(0),
+                        isHead = isHead,
+                        keepAlive = false
+                    )
+                }
+                val errHeaders = LinkedHashMap<String, String>()
+                errHeaders["Content-Range"] = "bytes */0"
+                errHeaders["Content-Length"] = "0"
+                writeResponseHeader(output, 416, statusReason(416), "text/plain; charset=utf-8", errHeaders, keepAlive = false)
+                return false
+            }
+            when (val parsed = RangeHeaderParser.parse(rangeHeader, payloadLen)) {
                 is RangeParseResult.SingleRange -> {
                     parsedRange = parsed.spec
                     val upStart = parsed.spec.start + skip
@@ -2251,6 +2287,13 @@ class LocalProxyHttpServer(
                     headers["Range"] = if (upEnd != null) "bytes=$upStart-$upEnd" else "bytes=$upStart-"
                 }
                 is RangeParseResult.Unsatisfiable -> {
+                    if (payloadLen != null) {
+                        val errHeaders = LinkedHashMap<String, String>()
+                        errHeaders["Content-Range"] = "bytes */$payloadLen"
+                        errHeaders["Content-Length"] = "0"
+                        writeResponseHeader(output, 416, statusReason(416), "text/plain; charset=utf-8", errHeaders, keepAlive = false)
+                        return false
+                    }
                     return sendTextError(output, 416, "Range Not Satisfiable", "Requested range unsatisfiable", keepAlive = false)
                 }
                 RangeParseResult.NoRange -> Unit
@@ -2279,11 +2322,17 @@ class LocalProxyHttpServer(
             val outHeaders = LinkedHashMap<String, String>()
             outHeaders["Accept-Ranges"] = resp.header("Accept-Ranges") ?: "bytes"
             val upstreamLen = resp.header("Content-Length")?.toLongOrNull()
+            val rawDecodedTotal = upstreamLen?.let { (it - skip).coerceAtLeast(0L) }
+            val boundedDecodedTotal = when {
+                payloadLen != null && rawDecodedTotal != null -> minOf(payloadLen, rawDecodedTotal)
+                payloadLen != null -> payloadLen
+                else -> rawDecodedTotal
+            }
 
             // If client requested a Range but upstream ignored it and returned full 200 OK from byte 0,
-            // slice accurately after stripping the disguised prefix so seeking never delivers misaligned bytes.
+            // slice accurately after stripping the disguised prefix (and trailing wrapper if bounded).
             if (rangeSpec != null && resp.code == 200) {
-                val decodedTotal = upstreamLen?.let { (it - skip).coerceAtLeast(0L) }
+                val decodedTotal = boundedDecodedTotal
                 val reqStart = rangeSpec.start.coerceAtLeast(0L)
                 if (decodedTotal != null && reqStart >= decodedTotal) {
                     val errHeaders = LinkedHashMap<String, String>()
@@ -2319,21 +2368,43 @@ class LocalProxyHttpServer(
                 return false
             }
 
+            var maxCopyBytes: Long? = null
             val upstreamCr = resp.header("Content-Range")
             if (upstreamCr != null) {
                 val parsedCr = Regex("""bytes\s+(\d+)-(\d+)/(\d+|\*)""", RegexOption.IGNORE_CASE).matchEntire(upstreamCr.trim())
                 if (parsedCr != null) {
                     val s = (parsedCr.groupValues[1].toLong() - skip).coerceAtLeast(0L)
-                    val e = (parsedCr.groupValues[2].toLong() - skip).coerceAtLeast(s)
-                    val total = parsedCr.groupValues[3].toLongOrNull()?.let { (it - skip).coerceAtLeast(0L).toString() } ?: "*"
-                    outHeaders["Content-Range"] = "bytes $s-$e/$total"
+                    val rawEnd = (parsedCr.groupValues[2].toLong() - skip).coerceAtLeast(s)
+                    val e = if (payloadLen != null && payloadLen > 0L) {
+                        minOf(rawEnd, payloadLen - 1L)
+                    } else {
+                        rawEnd
+                    }
+                    val totalLong = parsedCr.groupValues[3].toLongOrNull()?.let { (it - skip).coerceAtLeast(0L) }
+                    val boundedTotal = when {
+                        payloadLen != null && totalLong != null -> minOf(payloadLen, totalLong)
+                        payloadLen != null -> payloadLen
+                        else -> totalLong
+                    }
+                    outHeaders["Content-Range"] = "bytes $s-$e/${boundedTotal?.toString() ?: "*"}"
+                    if (payloadLen != null) {
+                        maxCopyBytes = (e - s + 1L).coerceAtLeast(0L)
+                    }
                 } else {
                     outHeaders["Content-Range"] = upstreamCr
                 }
             }
-            if (upstreamLen != null) {
-                val adjLen = if (resp.code == 200) (upstreamLen - skip).coerceAtLeast(0L) else upstreamLen
-                outHeaders["Content-Length"] = adjLen.toString()
+            if (resp.code == 200) {
+                if (boundedDecodedTotal != null) {
+                    outHeaders["Content-Length"] = boundedDecodedTotal.toString()
+                    if (payloadLen != null) {
+                        maxCopyBytes = boundedDecodedTotal
+                    }
+                }
+            } else if (maxCopyBytes != null) {
+                outHeaders["Content-Length"] = maxCopyBytes.toString()
+            } else if (upstreamLen != null) {
+                outHeaders["Content-Length"] = upstreamLen.toString()
             }
             writeResponseHeader(output, resp.code, statusReason(resp.code), detected.contentType, outHeaders, keepAlive = false)
             if (isHead) return false
@@ -2341,7 +2412,11 @@ class LocalProxyHttpServer(
             if (resp.code == 200) {
                 skipFully(stream, skip)
             }
-            copyStreamWithCancelCheck(stream, output, resp)
+            if (maxCopyBytes != null) {
+                copyUpToWithCancelCheck(stream, output, resp, maxCopyBytes)
+            } else {
+                copyStreamWithCancelCheck(stream, output, resp)
+            }
             return false
         }
     }

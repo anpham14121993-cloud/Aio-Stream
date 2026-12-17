@@ -124,6 +124,68 @@ class BinaryAndHlsProxyTest {
     }
 
     @Test
+    fun detectsApngRaWaChunkWithExactBoundedPayloadLengthAndTrailingCrcIend() {
+        fun pngChunk(type: String, data: ByteArray, crc: ByteArray = byteArrayOf(0x11, 0x22, 0x33, 0x44)): ByteArray {
+            val len = data.size
+            val header = byteArrayOf(
+                ((len ushr 24) and 0xFF).toByte(),
+                ((len ushr 16) and 0xFF).toByte(),
+                ((len ushr 8) and 0xFF).toByte(),
+                (len and 0xFF).toByte()
+            ) + type.encodeToByteArray()
+            return header + data + crc
+        }
+
+        val pngSig = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        val apngHead = pngSig +
+            pngChunk("IHDR", ByteArray(13)) +
+            pngChunk("acTL", ByteArray(8)) +
+            pngChunk("fcTL", ByteArray(26)) +
+            pngChunk("IDAT", ByteArray(16)) +
+            pngChunk("fcTL", ByteArray(26)) +
+            pngChunk("fdAT", ByteArray(20))
+        // Matches real Fiml4K `/apng/` header size (189 bytes before raWa length field -> 197 before fMP4)
+        assertEquals(189, apngHead.size)
+
+        val ftyp = byteArrayOf(0, 0, 0, 24) + "ftypisom".encodeToByteArray() + ByteArray(12)
+        val moov = byteArrayOf(0, 0, 0, 16) + "moov".encodeToByteArray() + ByteArray(8)
+        val initFmp4 = ftyp + moov
+        // CRC with MSB set (> Integer.MAX_VALUE) to mirror real failing CRCs like 0xF2E23656
+        val highBitCrc = byteArrayOf(0xF2.toByte(), 0xE2.toByte(), 0x36, 0x56)
+        val iend = pngChunk("IEND", ByteArray(0), byteArrayOf(0xAE.toByte(), 0x42, 0x60, 0x82.toByte()))
+        val apngInit = apngHead + pngChunk("raWa", initFmp4, highBitCrc) + iend
+
+        val detectedInit = DisguisedMediaDetector.detectPayload(apngInit, apngInit.size, "image/png")
+        assertEquals(197, detectedInit?.syncOffset)
+        assertEquals("video/mp4", detectedInit?.contentType)
+        assertEquals(initFmp4.size.toLong(), detectedInit?.payloadLength)
+
+        // Large media segment where IEND lies far past the 32KB peek window: declared raWa length must still be returned
+        val largePayloadLen = 9_155_582
+        val rawaHeader = byteArrayOf(
+            ((largePayloadLen ushr 24) and 0xFF).toByte(),
+            ((largePayloadLen ushr 16) and 0xFF).toByte(),
+            ((largePayloadLen ushr 8) and 0xFF).toByte(),
+            (largePayloadLen and 0xFF).toByte()
+        ) + "raWa".encodeToByteArray()
+        val styp = byteArrayOf(0, 0, 0, 24) + "stypmsdh".encodeToByteArray() + ByteArray(12)
+        val sidx = byteArrayOf(0, 0, 0, 52) + "sidx".encodeToByteArray() + ByteArray(44)
+        val peekSample = apngHead + rawaHeader + styp + sidx + ByteArray(4096)
+
+        val detectedMedia = DisguisedMediaDetector.detectPayload(peekSample, peekSample.size, "image/png", allowEmptyWrapper = false)
+        assertEquals(197, detectedMedia?.syncOffset)
+        assertEquals("video/mp4", detectedMedia?.contentType)
+        assertEquals(largePayloadLen.toLong(), detectedMedia?.payloadLength)
+
+        // Empty 0-byte raWa chunk
+        val emptyRawa = apngHead + pngChunk("raWa", ByteArray(0), highBitCrc) + iend
+        val detectedEmpty = DisguisedMediaDetector.detectPayload(emptyRawa, emptyRawa.size, "image/png")
+        assertEquals(197, detectedEmpty?.syncOffset)
+        assertEquals("video/mp4", detectedEmpty?.contentType)
+        assertEquals(0L, detectedEmpty?.payloadLength)
+    }
+
+    @Test
     fun rewritesMasterAndMediaHlsPlaylistsCompletely() {
         val master = """
             #EXTM3U
