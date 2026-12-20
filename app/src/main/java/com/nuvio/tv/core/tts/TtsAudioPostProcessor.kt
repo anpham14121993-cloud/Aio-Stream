@@ -168,13 +168,15 @@ object TtsAudioPostProcessor {
         }.array()
     }
 
+    const val GOOGLE_WARM_BASE_PITCH = 0.96f
+
     /**
      * Warm cinema voice EQ + gentle leveling for thin/nasal online TTS voices (e.g. Google Translate).
      * Runs in-place on a mono float PCM buffer:
-     * 1. 85 Hz 2nd-order Butterworth high-pass (cleans rumble/DC offset)
-     * 2. +2.5 dB low-shelf @ 210 Hz (adds chest warmth and body)
-     * 3. -2.8 dB peaking EQ @ 3600 Hz, Q=1.35 (reduces robotic/nasal harshness)
-     * 4. -1.5 dB high-shelf @ 7500 Hz (softens digital sibilance/MP3 artifacts)
+     * 1. 65 Hz 2nd-order Butterworth high-pass (cleans rumble/DC offset without starving warmth)
+     * 2. +5.5 dB low-shelf @ 300 Hz, S=0.80 (adds ~+3.5 to +4.7 dB chest warmth across 100-250 Hz)
+     * 3. -4.5 dB peaking EQ @ 3000 Hz, Q=0.90 (broadly tames robotic/nasal 2-4.5 kHz edge)
+     * 4. -3.5 dB high-shelf @ 6000 Hz, S=0.75 (softens digital sibilance/MP3 artifacts)
      * 5. Optional cue-level prosody gain + smooth hyperbolic soft-clipper so output stays in [-1, 1].
      */
     fun applyWarmVoiceEnhancement(
@@ -186,20 +188,20 @@ object TtsAudioPostProcessor {
         val sr = sampleRate.toDouble()
         val nyquist = sr * 0.45
 
-        val hpf = Biquad.highPass(sr, min(85.0, nyquist), 0.7071)
-        val warmShelf = Biquad.lowShelf(sr, min(210.0, nyquist), 2.5, 0.75)
-        val deHarsh = if (3600.0 < nyquist) {
-            Biquad.peakingEq(sr, 3600.0, -2.8, 1.35)
+        val hpf = Biquad.highPass(sr, min(65.0, nyquist), 0.7071)
+        val warmShelf = Biquad.lowShelf(sr, min(300.0, nyquist), 5.5, 0.80)
+        val deHarsh = if (3000.0 < nyquist) {
+            Biquad.peakingEq(sr, 3000.0, -4.5, 0.90)
         } else {
             null
         }
-        val airSoften = if (7500.0 < nyquist) {
-            Biquad.highShelf(sr, 7500.0, -1.5, 0.75)
+        val airSoften = if (6000.0 < nyquist) {
+            Biquad.highShelf(sr, 6000.0, -3.5, 0.75)
         } else {
             null
         }
 
-        val effectiveGain = gainMultiplier.coerceIn(0.75f, 1.35f) * 0.96f
+        val effectiveGain = gainMultiplier.coerceIn(0.75f, 1.35f) * 0.92f
         for (i in samples.indices) {
             var y = samples[i].toDouble()
             if (!y.isFinite()) {

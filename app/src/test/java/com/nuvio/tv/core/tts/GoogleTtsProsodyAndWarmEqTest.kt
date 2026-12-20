@@ -59,12 +59,69 @@ class GoogleTtsProsodyAndWarmEqTest {
             return sqrt(sumSq / count)
         }
 
+        val inputRms = 0.45 / sqrt(2.0)
         val warmRms = rmsOfTone(200.0)
-        val harshRms = rmsOfTone(3600.0)
+        val harshRms = rmsOfTone(3000.0)
         assertTrue(
-            "200 Hz warm band ($warmRms) should be stronger than 3600 Hz harsh band ($harshRms)",
-            warmRms > harshRms * 1.25
+            "200 Hz warm band ($warmRms) must be boosted well above raw input ($inputRms)",
+            warmRms > inputRms * 1.30
         )
+        assertTrue(
+            "3000 Hz harsh band ($harshRms) must be clearly attenuated below raw input ($inputRms)",
+            harshRms < inputRms * 0.70
+        )
+        assertTrue(
+            "200 Hz warm band ($warmRms) should be >6 dB stronger than 3000 Hz harsh band ($harshRms)",
+            warmRms > harshRms * 2.0
+        )
+    }
+
+    @Test
+    fun warmBasePitchCombinedWithAllMoodsStaysWithinNaturalBounds() {
+        val samples = listOf(
+            "Xin chào bạn." to null,
+            "Chạy mau lên!" to null,
+            "Anh đi đâu vậy?" to null,
+            "Thôi được rồi..." to null,
+            "Hắn đang ở phía sau" to "tense"
+        )
+        val sr = 24_000
+        val frames = sr / 2
+        val pcm = ByteBuffer.allocate(frames * 2).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until frames) {
+            val s = (sin(2.0 * PI * 300.0 * i / sr) * 16000.0).toInt().toShort()
+            pcm.putShort(s)
+        }
+        val bytes = pcm.array()
+
+        for ((text, tag) in samples) {
+            val profile = TtsCueProsodyAnalyzer.analyze(text, emotionTag = tag, expressiveEnabled = true)
+            val combinedPitch = (TtsAudioPostProcessor.GOOGLE_WARM_BASE_PITCH * profile.pitchShiftRatio)
+                .coerceIn(0.92f, 1.08f)
+            val rawCombined = TtsAudioPostProcessor.GOOGLE_WARM_BASE_PITCH * profile.pitchShiftRatio
+            assertTrue(
+                "Combined pitch $rawCombined for '$text' must stay within [0.92, 1.08]",
+                rawCombined in 0.92f..1.08f
+            )
+            val out = TtsWavPcmHelper.decodeRawPcm16To48kStereo(
+                pcmBytes = bytes,
+                dataOffset = 0,
+                dataLength = bytes.size,
+                sampleRate = sr,
+                channelCount = 1,
+                speedRatio = profile.speedMultiplier,
+                pitchShiftRatio = combinedPitch,
+                gainMultiplier = profile.gainMultiplier,
+                applyWarmVoiceEq = true
+            )
+            assertNotNull(out)
+            val outFrames = out!!.size / 4
+            val expectedFrames = (24_000f / profile.speedMultiplier).toInt()
+            assertTrue(
+                "Expected ~$expectedFrames frames for '$text' (speed=${profile.speedMultiplier}), got $outFrames",
+                outFrames in (expectedFrames - 4_500)..(expectedFrames + 4_500)
+            )
+        }
     }
 
     @Test

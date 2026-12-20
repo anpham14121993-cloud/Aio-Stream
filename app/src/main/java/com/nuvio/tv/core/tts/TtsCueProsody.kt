@@ -42,27 +42,27 @@ object TtsCueProsodyAnalyzer {
         return when (mood) {
             CueMood.EXCITED_URGENT -> CueProsodyProfile(
                 mood = mood,
-                speedMultiplier = 1.06f,
-                gainMultiplier = 1.12f,
-                pitchShiftRatio = 1.024f
+                speedMultiplier = 1.09f,
+                gainMultiplier = 1.15f,
+                pitchShiftRatio = 1.045f
             )
             CueMood.QUESTION -> CueProsodyProfile(
                 mood = mood,
-                speedMultiplier = 1.01f,
-                gainMultiplier = 1.03f,
-                pitchShiftRatio = 1.016f
+                speedMultiplier = 1.02f,
+                gainMultiplier = 1.05f,
+                pitchShiftRatio = 1.032f
             )
             CueMood.SOFT_SAD -> CueProsodyProfile(
                 mood = mood,
-                speedMultiplier = 0.93f,
-                gainMultiplier = 0.90f,
-                pitchShiftRatio = 0.976f
+                speedMultiplier = 0.90f,
+                gainMultiplier = 0.88f,
+                pitchShiftRatio = 0.960f
             )
             CueMood.DRAMATIC_HEAVY -> CueProsodyProfile(
                 mood = mood,
-                speedMultiplier = 0.96f,
-                gainMultiplier = 1.04f,
-                pitchShiftRatio = 0.982f
+                speedMultiplier = 0.93f,
+                gainMultiplier = 1.06f,
+                pitchShiftRatio = 0.968f
             )
             CueMood.NEUTRAL -> CueProsodyProfile.NEUTRAL
         }

@@ -38,6 +38,9 @@ internal object TtsWavPcmHelper {
     private const val MAX_DECODED_COMPRESSED_PCM_BYTES = 4 * 1024 * 1024
     private const val MAX_CODEC_DEQUEUE_LOOPS = 8_000
 
+    @Volatile
+    var lastCompressedDecodeError: String? = null
+
     private fun readLeShort(bytes: ByteArray, offset: Int): Int {
         val lo = bytes[offset].toInt() and 0xFF
         val hi = bytes[offset + 1].toInt()
@@ -341,6 +344,9 @@ internal object TtsWavPcmHelper {
      * Decodes a short compressed audio clip (e.g. Google Translate `.mp3`) via
      * [MediaExtractor] + [MediaCodec] directly into 48 kHz stereo PCM16 so [PersistentTtsAudioStream]
      * can play it with optional Warm Cinema Voice EQ and subtle cue-level pitch/speed prosody.
+     *
+     * Tries the platform default decoder first, and falls back to Android's software MP3 decoders
+     * (`c2.android.mp3.decoder`, `OMX.google.mp3.decoder`) if an OEM TV hardware codec fails.
      */
     internal fun decodeCompressedAudioTo48kStereoPcm16(
         file: File,
@@ -349,10 +355,63 @@ internal object TtsWavPcmHelper {
         gainMultiplier: Float = 1.0f,
         applyWarmVoiceEq: Boolean = false
     ): ByteArray? {
+        val isMp3 = file.name.endsWith(".mp3", ignoreCase = true)
+        val decoderNames: List<String?> = if (isMp3) {
+            listOf(null, "c2.android.mp3.decoder", "OMX.google.mp3.decoder")
+        } else {
+            listOf(null)
+        }
+        var lastError: String? = null
+        for (decoderName in decoderNames) {
+            val result = decodeCompressedAudioAttempt(
+                file = file,
+                forcedDecoderName = decoderName,
+                speedRatio = speedRatio,
+                pitchShiftRatio = pitchShiftRatio,
+                gainMultiplier = gainMultiplier,
+                applyWarmVoiceEq = applyWarmVoiceEq
+            )
+            if (result.pcm != null) {
+                lastCompressedDecodeError = null
+                return result.pcm
+            }
+            if (!result.error.isNullOrBlank()) {
+                lastError = result.error
+            }
+            // If it isn't an MP3 stream (or default failed with non-MP3 MIME), don't try MP3 decoders.
+            if (decoderName == null && !isMp3 && result.mime != "audio/mpeg") {
+                break
+            }
+        }
+        lastCompressedDecodeError = lastError ?: "decode failed"
+        return null
+    }
+
+    private data class CompressedDecodeResult(
+        val pcm: ByteArray? = null,
+        val mime: String? = null,
+        val error: String? = null
+    )
+
+    private fun decodeCompressedAudioAttempt(
+        file: File,
+        forcedDecoderName: String?,
+        speedRatio: Float,
+        pitchShiftRatio: Float,
+        gainMultiplier: Float,
+        applyWarmVoiceEq: Boolean
+    ): CompressedDecodeResult {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
+        var resolvedMime: String? = null
         try {
-            extractor.setDataSource(file.absolutePath)
+            try {
+                java.io.FileInputStream(file).use { fis ->
+                    extractor.setDataSource(fis.fd)
+                }
+            } catch (_: Throwable) {
+                extractor.setDataSource(file.absolutePath)
+            }
             var audioTrackIdx = -1
             var trackFormat: MediaFormat? = null
             for (i in 0 until extractor.trackCount) {
@@ -361,11 +420,16 @@ internal object TtsWavPcmHelper {
                 if (mime.startsWith("audio/")) {
                     audioTrackIdx = i
                     trackFormat = fmt
+                    resolvedMime = mime
                     break
                 }
             }
-            if (audioTrackIdx < 0 || trackFormat == null) return null
-            val mime = trackFormat.getString(MediaFormat.KEY_MIME) ?: return null
+            if (audioTrackIdx < 0 || trackFormat == null) {
+                return CompressedDecodeResult(error = "no audio track")
+            }
+            val mime = trackFormat.getString(MediaFormat.KEY_MIME)
+                ?: return CompressedDecodeResult(error = "no mime")
+            resolvedMime = mime
             extractor.selectTrack(audioTrackIdx)
 
             var sampleRate = if (trackFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
@@ -379,7 +443,11 @@ internal object TtsWavPcmHelper {
                 1
             }
 
-            val decoder = MediaCodec.createDecoderByType(mime)
+            val decoder = if (forcedDecoderName != null) {
+                MediaCodec.createByCodecName(forcedDecoderName)
+            } else {
+                MediaCodec.createDecoderByType(mime)
+            }
             codec = decoder
             decoder.configure(trackFormat, null, null, 0)
             decoder.start()
@@ -423,7 +491,9 @@ internal object TtsWavPcmHelper {
                         val outFmt = decoder.outputFormat
                         if (outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
                             val enc = outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
-                            if (enc != AudioFormat.ENCODING_PCM_16BIT) return null
+                            if (enc != AudioFormat.ENCODING_PCM_16BIT) {
+                                return CompressedDecodeResult(mime = mime, error = "pcm_enc=$enc")
+                            }
                         }
                         if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
                             sampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
@@ -445,7 +515,7 @@ internal object TtsWavPcmHelper {
                                 outBuf.get(scratch, 0, size)
                                 if (pcmOut.size() + size > MAX_DECODED_COMPRESSED_PCM_BYTES) {
                                     decoder.releaseOutputBuffer(outIdx, false)
-                                    return null
+                                    return CompressedDecodeResult(mime = mime, error = "pcm overflow")
                                 }
                                 pcmOut.write(scratch, 0, size)
                             }
@@ -458,9 +528,14 @@ internal object TtsWavPcmHelper {
                 }
             }
 
-            if (!outputDone || pcmOut.size() <= 0) return null
+            if (!outputDone) {
+                return CompressedDecodeResult(mime = mime, error = "timeout")
+            }
+            if (pcmOut.size() <= 0) {
+                return CompressedDecodeResult(mime = mime, error = "empty pcm")
+            }
             val rawPcm = pcmOut.toByteArray()
-            return decodeRawPcm16To48kStereo(
+            val decoded = decodeRawPcm16To48kStereo(
                 pcmBytes = rawPcm,
                 dataOffset = 0,
                 dataLength = rawPcm.size,
@@ -471,8 +546,16 @@ internal object TtsWavPcmHelper {
                 gainMultiplier = gainMultiplier,
                 applyWarmVoiceEq = applyWarmVoiceEq
             )
-        } catch (_: Throwable) {
-            return null
+            return if (decoded != null) {
+                CompressedDecodeResult(pcm = decoded, mime = mime)
+            } else {
+                CompressedDecodeResult(mime = mime, error = "resample failed")
+            }
+        } catch (t: Throwable) {
+            return CompressedDecodeResult(
+                mime = resolvedMime,
+                error = "${t.javaClass.simpleName}: ${t.message}"
+            )
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }

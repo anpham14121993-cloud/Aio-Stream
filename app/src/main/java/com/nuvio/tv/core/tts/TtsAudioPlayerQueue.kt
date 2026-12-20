@@ -41,7 +41,8 @@ class TtsAudioPlayerQueue(
     private val onPlaybackError: (String) -> Unit = {},
     private val currentPositionMsProvider: () -> Long = { -1L },
     private val onItemSkipped: ((Long) -> Unit)? = null,
-    private val onItemPlayed: (() -> Unit)? = null
+    private val onItemPlayed: (() -> Unit)? = null,
+    private val onPlaybackPathResolved: ((String) -> Unit)? = null
 ) {
     private val queue = ConcurrentLinkedQueue<TtsPlaybackItem>()
     private val released = AtomicBoolean(false)
@@ -241,6 +242,7 @@ class TtsAudioPlayerQueue(
                     }
                 )
                 if (accepted) {
+                    onPlaybackPathResolved?.invoke(if (next.applyWarmVoiceEq) "PCM+EQ" else "PCM")
                     notifySpeaking(true)
                     return
                 }
@@ -280,6 +282,10 @@ class TtsAudioPlayerQueue(
                 }
                 activePlayer = mp
                 mp.start()
+                val err = TtsWavPcmHelper.lastCompressedDecodeError
+                onPlaybackPathResolved?.invoke(
+                    if (err.isNullOrBlank()) "MediaPlayer" else "MediaPlayer:$err"
+                )
                 // Only apply PlaybackParams AFTER start() and only when speed actually differs from 1.0x:
                 // some Android TV OEM MediaPlayers return pitch=0f/speed=0f when queried in Prepared
                 // state or mute short clips if PlaybackParams is set before start().

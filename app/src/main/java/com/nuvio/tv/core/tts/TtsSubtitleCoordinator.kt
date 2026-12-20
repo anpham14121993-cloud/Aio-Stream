@@ -84,7 +84,8 @@ class TtsSubtitleCoordinator(
         val voiceId: String,
         val resolvedGender: SpeakerGender,
         val usedPitchHint: Boolean,
-        val prosody: CueProsodyProfile = CueProsodyProfile.NEUTRAL
+        val speakableText: String,
+        val emotionTag: String? = null
     )
 
     private data class PrefetchFailureState(
@@ -101,7 +102,7 @@ class TtsSubtitleCoordinator(
         val speechSpeed: Float,
         val ttsVolumePercent: Int,
         val force: Boolean,
-        val prosody: CueProsodyProfile = CueProsodyProfile.NEUTRAL,
+        val emotionTag: String? = null,
         val onlinePrefetchDeferred: Deferred<SynthesizedClipResult?>? = null
     )
 
@@ -164,6 +165,9 @@ class TtsSubtitleCoordinator(
     @Volatile
     private var emaPiperSynthMs: Long = 0L
 
+    @Volatile
+    private var lastPlaybackPathTag: String? = null
+
     private val urgentSynthWaiters = java.util.concurrent.atomic.AtomicInteger(0)
     private val playedCount = java.util.concurrent.atomic.AtomicInteger(0)
     private val skippedLateCount = java.util.concurrent.atomic.AtomicInteger(0)
@@ -185,6 +189,16 @@ class TtsSubtitleCoordinator(
         },
         onItemPlayed = {
             playedCount.incrementAndGet()
+        },
+        onPlaybackPathResolved = { pathTag ->
+            lastPlaybackPathTag = pathTag
+            val currentSettings = effectiveSettings()
+            if (currentSettings.enabled && isGoogleOnlineActive(currentSettings)) {
+                publishGoogleStatus(
+                    voice = TtsVoiceCatalog.findVoice(resolveVoiceId(currentSettings, SpeakerGender.UNSPECIFIED)),
+                    piperFailedReason = null
+                )
+            }
         }
     )
 
@@ -246,6 +260,12 @@ class TtsSubtitleCoordinator(
             schedulePiperWarmup(settings, sig)
             ensureLookaheadRunningIfNeeded()
             requestRollingRefill()
+            if (isGoogleOnlineActive(settings)) {
+                publishGoogleStatus(
+                    voice = TtsVoiceCatalog.findVoice(resolveVoiceId(settings, SpeakerGender.UNSPECIFIED)),
+                    piperFailedReason = null
+                )
+            }
         }
         scheduleDuckTransition()
     }
@@ -501,11 +521,6 @@ class TtsSubtitleCoordinator(
         val cueKey = "live_${positionMs}_${sha256Short(parsed.speakableText)}"
         val targetGender = resolveGenderForSpan(settings, parsed.tagGender, positionMs - 800L, positionMs + 800L)
         val voiceId = resolveVoiceId(settings, targetGender)
-        val prosody = TtsCueProsodyAnalyzer.analyze(
-            speakableText = parsed.speakableText,
-            emotionTag = parsed.emotion,
-            expressiveEnabled = settings.expressiveVoiceEnabled
-        )
 
         val onlinePrefetch = if (isGoogleOnlineActive(settings)) {
             scope.async {
@@ -526,7 +541,7 @@ class TtsSubtitleCoordinator(
             speechSpeed = settings.speechSpeed,
             ttsVolumePercent = settings.ttsVolumePercent,
             force = force,
-            prosody = prosody,
+            emotionTag = parsed.emotion,
             onlinePrefetchDeferred = onlinePrefetch
         )
 
@@ -609,7 +624,8 @@ class TtsSubtitleCoordinator(
                                 cueKey = nextItem.cueKey,
                                 audioFile = result.file,
                                 backend = result.backend,
-                                prosody = nextItem.prosody,
+                                speakableText = nextItem.text,
+                                emotionTag = nextItem.emotionTag,
                                 settings = latestSettings,
                                 cueStartMs = nextItem.positionMs,
                                 cueEndMs = nextItem.positionMs + 2200L
@@ -776,12 +792,7 @@ class TtsSubtitleCoordinator(
                 ) {
                     prefetchedClips.remove(key)
                     val nextCueStartMs = cues.getOrNull(i + 1)?.startTimeMs
-                    val prosody = TtsCueProsodyAnalyzer.analyze(
-                        speakableText = parsed.speakableText,
-                        emotionTag = parsed.emotion,
-                        expressiveEnabled = settings.expressiveVoiceEnabled
-                    )
-                    getOrStartPrefetch(cue, key, parsed.speakableText, desiredVoiceId, desiredGender, nextCueStartMs, prosody, settings)
+                    getOrStartPrefetch(cue, key, parsed.speakableText, desiredVoiceId, desiredGender, nextCueStartMs, parsed.emotion, settings)
                 }
             }
         }
@@ -812,12 +823,7 @@ class TtsSubtitleCoordinator(
             val desiredGender = resolveGenderForSpan(settings, parsed.tagGender, cue.startTimeMs, cue.endTimeMs)
             val desiredVoiceId = resolveVoiceId(settings, desiredGender)
             val nextCueStartMs = cues.getOrNull(idx + 1)?.startTimeMs
-            val prosody = TtsCueProsodyAnalyzer.analyze(
-                speakableText = parsed.speakableText,
-                emotionTag = parsed.emotion,
-                expressiveEnabled = settings.expressiveVoiceEnabled
-            )
-            getOrStartPrefetch(cue, key, parsed.speakableText, desiredVoiceId, desiredGender, nextCueStartMs, prosody, settings)
+            getOrStartPrefetch(cue, key, parsed.speakableText, desiredVoiceId, desiredGender, nextCueStartMs, parsed.emotion, settings)
         }
     }
 
@@ -834,7 +840,8 @@ class TtsSubtitleCoordinator(
                     cueKey = key,
                     audioFile = ready.file,
                     backend = ready.backend,
-                    prosody = ready.prosody,
+                    speakableText = ready.speakableText,
+                    emotionTag = ready.emotionTag,
                     settings = settings,
                     cueStartMs = cue.startTimeMs,
                     cueEndMs = cue.endTimeMs
@@ -849,17 +856,12 @@ class TtsSubtitleCoordinator(
         if (parsed.speakableText.isBlank()) return
         val gender = resolveGenderForSpan(settings, parsed.tagGender, cue.startTimeMs, cue.endTimeMs)
         val voiceId = resolveVoiceId(settings, gender)
-        val prosody = TtsCueProsodyAnalyzer.analyze(
-            speakableText = parsed.speakableText,
-            emotionTag = parsed.emotion,
-            expressiveEnabled = settings.expressiveVoiceEnabled
-        )
 
         val trackUrgentForPiper = !isGoogleOnlineActive(settings)
         if (trackUrgentForPiper) {
             urgentSynthWaiters.incrementAndGet()
         }
-        val deferred = getOrStartPrefetch(cue, key, parsed.speakableText, voiceId, gender, nextCueStartMs, prosody, settings)
+        val deferred = getOrStartPrefetch(cue, key, parsed.speakableText, voiceId, gender, nextCueStartMs, parsed.emotion, settings)
 
         scope.launch {
             val result = try {
@@ -884,7 +886,8 @@ class TtsSubtitleCoordinator(
                             cueKey = key,
                             audioFile = result.file,
                             backend = result.backend,
-                            prosody = prosody,
+                            speakableText = parsed.speakableText,
+                            emotionTag = parsed.emotion,
                             settings = latestSettings,
                             cueStartMs = cue.startTimeMs,
                             cueEndMs = cue.endTimeMs
@@ -904,7 +907,8 @@ class TtsSubtitleCoordinator(
         cueKey: String,
         audioFile: File,
         backend: TtsBackendType,
-        prosody: CueProsodyProfile,
+        speakableText: String,
+        emotionTag: String?,
         settings: TtsSettingsState,
         cueStartMs: Long,
         cueEndMs: Long
@@ -913,10 +917,21 @@ class TtsSubtitleCoordinator(
         return when (backend) {
             TtsBackendType.GOOGLE_TRANSLATE -> {
                 val expressive = settings.expressiveVoiceEnabled
+                val activeProsody = TtsCueProsodyAnalyzer.analyze(
+                    speakableText = speakableText,
+                    emotionTag = emotionTag,
+                    expressiveEnabled = expressive
+                )
                 val speed = if (expressive) {
-                    (base * prosody.speedMultiplier).coerceIn(0.7f, 2.0f)
+                    (base * activeProsody.speedMultiplier).coerceIn(0.7f, 2.0f)
                 } else {
                     base
+                }
+                val pitch = if (expressive) {
+                    (TtsAudioPostProcessor.GOOGLE_WARM_BASE_PITCH * activeProsody.pitchShiftRatio)
+                        .coerceIn(0.92f, 1.08f)
+                } else {
+                    1.0f
                 }
                 TtsPlaybackItem(
                     cueKey = cueKey,
@@ -924,8 +939,8 @@ class TtsSubtitleCoordinator(
                     baseSpeed = speed,
                     cueStartMs = cueStartMs,
                     cueEndMs = cueEndMs,
-                    pitchShiftRatio = if (expressive) prosody.pitchShiftRatio else 1.0f,
-                    gainMultiplier = if (expressive) prosody.gainMultiplier else 1.0f,
+                    pitchShiftRatio = pitch,
+                    gainMultiplier = if (expressive) activeProsody.gainMultiplier else 1.0f,
                     applyWarmVoiceEq = expressive
                 )
             }
@@ -946,7 +961,7 @@ class TtsSubtitleCoordinator(
         voiceId: String,
         gender: SpeakerGender,
         nextCueStartMs: Long?,
-        prosody: CueProsodyProfile,
+        emotionTag: String?,
         settings: TtsSettingsState
     ): Deferred<SynthesizedClipResult?> {
         inFlightPrefetches[key]?.let { existing ->
@@ -995,7 +1010,8 @@ class TtsSubtitleCoordinator(
                         voiceId = voiceId,
                         resolvedGender = gender,
                         usedPitchHint = settings.dualVoiceEnabled,
-                        prosody = prosody
+                        speakableText = text,
+                        emotionTag = emotionTag
                     )
                 } else if (!shouldAbortPrefetch()) {
                     recordPrefetchFailure(key)
@@ -1117,16 +1133,17 @@ class TtsSubtitleCoordinator(
         piperFailedReason: String?
     ) {
         val bufferedCount = prefetchedClips.size + inFlightPrefetches.size
-        val warmTag = if (effectiveSettings().expressiveVoiceEnabled) "Ấm+Biểu cảm" else "Online"
+        val warmTag = if (effectiveSettings().expressiveVoiceEnabled) "Ấm+EQ" else "Online"
+        val pathSuffix = lastPlaybackPathTag?.let { " • $it" }.orEmpty()
         val statusMsg = when {
             piperFailedReason != null ->
-                "Piper lỗi ($piperFailedReason) • Dùng Google Dịch"
+                "Piper lỗi ($piperFailedReason) • Dùng Google Dịch$pathSuffix"
             voice.backend == TtsBackendType.PIPER_ONNX ->
-                "Đang đọc bằng Google Dịch (${voice.displayName} chưa tải)"
+                "Đang đọc bằng Google Dịch (${voice.displayName} chưa tải)$pathSuffix"
             bufferedCount > 0 ->
-                "Đang đọc • Google Dịch ($warmTag) • Đệm:$bufferedCount • Đọc:${playedCount.get()}"
+                "Đang đọc • Google Dịch ($warmTag$pathSuffix) • Đệm:$bufferedCount • Đọc:${playedCount.get()}"
             else ->
-                "Đang đọc • Google Dịch ($warmTag)"
+                "Đang đọc • Google Dịch ($warmTag$pathSuffix)"
         }
         publishRuntimeStatus(statusMsg)
     }

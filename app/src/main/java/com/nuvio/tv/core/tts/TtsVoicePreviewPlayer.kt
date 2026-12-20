@@ -301,6 +301,7 @@ object TtsVoicePreviewPlayer {
                 val accepted = previewPcmStream.submitAudioFile(
                     file = file,
                     speedRatio = clampedSpeed,
+                    pitchShiftRatio = if (applyWarmVoiceEq) TtsAudioPostProcessor.GOOGLE_WARM_BASE_PITCH else 1.0f,
                     applyWarmVoiceEq = applyWarmVoiceEq,
                     onCompleted = {
                         playerHandler.post {
@@ -334,6 +335,10 @@ object TtsVoicePreviewPlayer {
                 }
                 if (activePcmToken === pcmToken) {
                     activePcmToken = null
+                }
+                if (applyWarmVoiceEq) {
+                    TtsDiagnosticsState.statusMessage.value =
+                        "Nghe thử rơi về MediaPlayer (không EQ: ${TtsWavPcmHelper.lastCompressedDecodeError ?: "unknown"})"
                 }
             }
 
