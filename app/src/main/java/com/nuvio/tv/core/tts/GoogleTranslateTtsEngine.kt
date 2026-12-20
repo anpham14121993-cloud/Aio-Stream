@@ -68,7 +68,7 @@ class GoogleTranslateTtsEngine(private val context: Context) {
         val cleanText = text.trim()
         if (cleanText.isEmpty()) return@withContext null
 
-        val segments = segmentByPunctuation(cleanText)
+        val segments = buildSpeechSegments(cleanText)
         if (segments.isEmpty()) return@withContext null
 
         if (segments.size > 1) {
@@ -76,8 +76,8 @@ class GoogleTranslateTtsEngine(private val context: Context) {
             if (phrased != null) return@withContext phrased
         }
 
-        val speechText = prepareForNaturalSpeech(cleanText.replace('\n', ' '))
-        val key = targetCacheKey ?: sha256Short("gt2|$speechText")
+        val speechText = segments.first().text
+        val key = targetCacheKey ?: buildSegmentCacheKey(segments)
         val outFile = File(cacheDir, "gt_$key.mp3")
         if (outFile.exists() && outFile.length() > 256L) {
             runCatching { outFile.setLastModified(System.currentTimeMillis()) }
@@ -457,6 +457,11 @@ class GoogleTranslateTtsEngine(private val context: Context) {
             '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'
         )
         private const val MAX_CHUNK_CHARS = 190
+        internal const val GOOGLE_MAX_REQUEST_CHARS = 195
+        internal const val LONG_SENTENCE_COMMA_SPLIT_MIN_CHARS = 55
+        internal const val FIRST_PHRASE_SPEED_MULTIPLIER = 1.02f
+        internal const val LAST_PHRASE_SPEED_MULTIPLIER = 0.98f
+        private const val PHRASE_CACHE_VERSION = "gt3_comma_pace"
         private const val MAX_TRANSIENT_RETRIES = 1
         private const val RETRY_DELAY_MS = 250L
         private const val PRUNE_INTERVAL_WRITES = 30
@@ -475,7 +480,8 @@ class GoogleTranslateTtsEngine(private val context: Context) {
             val payload = segments.joinToString("|") {
                 "${it.text}@${it.delimiterAfter.name}@${it.speedFactor}"
             }
-            val digest = MessageDigest.getInstance("SHA-256").digest("gt_p1|$payload".toByteArray())
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest("$PHRASE_CACHE_VERSION|$payload".toByteArray())
             val hex = CharArray(24)
             for (i in 0 until 12) {
                 val v = digest[i].toInt() and 0xFF
@@ -483,6 +489,94 @@ class GoogleTranslateTtsEngine(private val context: Context) {
                 hex[i * 2 + 1] = HEX_CHARS[v and 0x0F]
             }
             return String(hex)
+        }
+
+        /**
+         * Splits text into natural speakable segments for Google TTS:
+         * 1. Splits on ellipses (`...`), subtitle newlines (`\n`), and sentence breaks (`.`, `!`, `?`, `;`).
+         * 2. For long clauses (>= [LONG_SENTENCE_COMMA_SPLIT_MIN_CHARS]), splits further at commas
+         *    so each phrase is synthesized cleanly with ~200 ms (±15%) silence gaps.
+         * 3. Ensures every request is <= [GOOGLE_MAX_REQUEST_CHARS] (splitting at nearest whitespace).
+         * 4. When >= 2 segments exist, paces the first segment slightly faster (+2%) and the last
+         *    segment slightly slower (-2%) via pitch-preserving WSOLA time-stretch.
+         */
+        internal fun buildSpeechSegments(text: String): List<SpeechSegment> {
+            val baseSegments = segmentByPunctuation(text)
+            if (baseSegments.isEmpty()) return emptyList()
+
+            val expanded = ArrayList<SpeechSegment>(baseSegments.size + 2)
+            for (base in baseSegments) {
+                val phrased = prepareForNaturalSpeech(base.text)
+                if (phrased.isEmpty()) continue
+
+                val clauseParts = if (phrased.length >= LONG_SENTENCE_COMMA_SPLIT_MIN_CHARS && ',' in phrased) {
+                    phrased.split(',')
+                        .map { it.trim() }
+                        .filter { it.any { ch -> ch.isLetterOrDigit() } }
+                } else {
+                    listOf(phrased)
+                }
+
+                for (cIdx in clauseParts.indices) {
+                    val isLastClause = cIdx == clauseParts.lastIndex
+                    val clauseDelim = if (isLastClause) {
+                        base.delimiterAfter
+                    } else {
+                        TtsAudioPostProcessor.PauseDelimiter.COMMA
+                    }
+                    val subChunks = splitSegmentByWhitespace(clauseParts[cIdx], GOOGLE_MAX_REQUEST_CHARS)
+                    for (sIdx in subChunks.indices) {
+                        val isLastSub = sIdx == subChunks.lastIndex
+                        expanded.add(
+                            SpeechSegment(
+                                text = subChunks[sIdx],
+                                delimiterAfter = if (isLastSub) clauseDelim else TtsAudioPostProcessor.PauseDelimiter.NONE,
+                                speedFactor = 1.0f
+                            )
+                        )
+                    }
+                }
+            }
+
+            if (expanded.isEmpty()) return emptyList()
+            val lastIdx = expanded.lastIndex
+            expanded[lastIdx] = expanded[lastIdx].copy(delimiterAfter = TtsAudioPostProcessor.PauseDelimiter.NONE)
+            if (expanded.size >= 2) {
+                expanded[0] = expanded[0].copy(speedFactor = FIRST_PHRASE_SPEED_MULTIPLIER)
+                expanded[lastIdx] = expanded[lastIdx].copy(speedFactor = LAST_PHRASE_SPEED_MULTIPLIER)
+            }
+            return expanded
+        }
+
+        private fun splitSegmentByWhitespace(text: String, maxChars: Int): List<String> {
+            val clean = WHITESPACE_REGEX.replace(text.trim(), " ")
+            if (clean.isEmpty()) return emptyList()
+            if (clean.length <= maxChars) return listOf(clean)
+
+            val parts = ArrayList<String>(clean.length / maxChars + 1)
+            var start = 0
+            while (start < clean.length) {
+                while (start < clean.length && clean[start].isWhitespace()) start++
+                if (start >= clean.length) break
+                val maxEnd = minOf(start + maxChars, clean.length)
+                if (maxEnd == clean.length) {
+                    val tail = clean.substring(start).trim()
+                    if (tail.isNotEmpty()) parts.add(tail)
+                    break
+                }
+                var splitAt = -1
+                for (i in maxEnd downTo start + 1) {
+                    if (clean[i - 1].isWhitespace()) {
+                        splitAt = i
+                        break
+                    }
+                }
+                if (splitAt <= start) splitAt = maxEnd
+                val chunk = clean.substring(start, splitAt).trim()
+                if (chunk.isNotEmpty()) parts.add(chunk)
+                start = splitAt
+            }
+            return parts
         }
 
         /**

@@ -317,6 +317,33 @@ class GoogleTtsProsodyAndWarmEqTest {
     }
 
     @Test
+    fun longSentencesSplitAtCommasWithPacingAndStayUnder200Chars() {
+        val longCommaLine = "Sáng nay trời rất đẹp, chúng ta cùng nhau đi dạo bên bờ sông, rồi ghé quán cà phê quen thuộc"
+        val segments = GoogleTranslateTtsEngine.buildSpeechSegments(longCommaLine)
+        assertEquals(3, segments.size)
+        assertEquals(TtsAudioPostProcessor.PauseDelimiter.COMMA, segments[0].delimiterAfter)
+        assertEquals(TtsAudioPostProcessor.PauseDelimiter.COMMA, segments[1].delimiterAfter)
+        assertEquals(TtsAudioPostProcessor.PauseDelimiter.NONE, segments[2].delimiterAfter)
+        assertEquals(GoogleTranslateTtsEngine.FIRST_PHRASE_SPEED_MULTIPLIER, segments[0].speedFactor, 0.0001f)
+        assertEquals(1.0f, segments[1].speedFactor, 0.0001f)
+        assertEquals(GoogleTranslateTtsEngine.LAST_PHRASE_SPEED_MULTIPLIER, segments[2].speedFactor, 0.0001f)
+
+        val giantNoComma = List(45) { "những bước chân chậm rãi" }.joinToString(" ")
+        val bounded = GoogleTranslateTtsEngine.buildSpeechSegments(giantNoComma)
+        assertTrue("Giant sentence must split into multiple requests", bounded.size >= 2)
+        assertTrue(
+            "Every request must stay <= ${GoogleTranslateTtsEngine.GOOGLE_MAX_REQUEST_CHARS} chars",
+            bounded.all { it.text.length <= GoogleTranslateTtsEngine.GOOGLE_MAX_REQUEST_CHARS }
+        )
+
+        val keyA = GoogleTranslateTtsEngine.buildSegmentCacheKey(segments)
+        val keyARepeat = GoogleTranslateTtsEngine.buildSegmentCacheKey(segments)
+        val keyB = GoogleTranslateTtsEngine.buildSegmentCacheKey(bounded)
+        assertEquals(keyA, keyARepeat)
+        assertTrue("Distinct segment lists must yield distinct cache keys", keyA != keyB)
+    }
+
+    @Test
     fun decodeRawPcmWithWarmEqAndPitchShiftPreservesDurationAndBounds() {
         val sr = 24_000
         val frames = sr / 2 // 500ms
