@@ -47,48 +47,48 @@ object TtsCueProsodyAnalyzer {
         return when (mood) {
             CueMood.EXCITED_URGENT -> CueProsodyProfile(
                 mood = mood,
-                speedMultiplier = 1.12f,
-                gainMultiplier = 1.18f,
-                pitchShiftRatio = 1.065f,
-                pitchContourDelta = 0.025f,
+                speedMultiplier = 1.09f,
+                gainMultiplier = 1.16f,
+                pitchShiftRatio = 1.025f,
+                pitchContourDelta = 0.016f,
                 tailGainEnd = 1.06f
             )
             CueMood.QUESTION -> CueProsodyProfile(
                 mood = mood,
-                speedMultiplier = 1.03f,
-                gainMultiplier = 1.08f,
-                pitchShiftRatio = 1.045f,
-                pitchContourDelta = 0.055f,
-                tailGainEnd = 1.06f
+                speedMultiplier = 1.02f,
+                gainMultiplier = 1.06f,
+                pitchShiftRatio = 1.016f,
+                pitchContourDelta = 0.030f,
+                tailGainEnd = 1.05f
             )
             CueMood.SOFT_SAD -> CueProsodyProfile(
                 mood = mood,
-                speedMultiplier = 0.87f,
-                gainMultiplier = 0.86f,
-                pitchShiftRatio = 0.955f,
-                pitchContourDelta = -0.045f,
-                tailGainEnd = 0.84f
+                speedMultiplier = 0.91f,
+                gainMultiplier = 0.90f,
+                pitchShiftRatio = 0.980f,
+                pitchContourDelta = -0.024f,
+                tailGainEnd = 0.87f
             )
             CueMood.DRAMATIC_HEAVY -> CueProsodyProfile(
                 mood = mood,
-                speedMultiplier = 0.91f,
-                gainMultiplier = 1.10f,
-                pitchShiftRatio = 0.960f,
-                pitchContourDelta = -0.030f,
-                tailGainEnd = 0.92f
+                speedMultiplier = 0.93f,
+                gainMultiplier = 1.08f,
+                pitchShiftRatio = 0.984f,
+                pitchContourDelta = -0.020f,
+                tailGainEnd = 0.93f
             )
             CueMood.LIVELY_SHORT -> CueProsodyProfile(
                 mood = mood,
-                speedMultiplier = 1.04f,
-                gainMultiplier = 1.05f,
-                pitchShiftRatio = 1.020f,
-                pitchContourDelta = 0.012f,
+                speedMultiplier = 1.03f,
+                gainMultiplier = 1.04f,
+                pitchShiftRatio = 1.010f,
+                pitchContourDelta = 0.008f,
                 tailGainEnd = 1.02f
             )
             CueMood.NEUTRAL -> CueProsodyProfile(
                 mood = CueMood.NEUTRAL,
-                pitchContourDelta = -0.015f,
-                tailGainEnd = 0.96f
+                pitchContourDelta = -0.010f,
+                tailGainEnd = 0.97f
             )
         }
     }

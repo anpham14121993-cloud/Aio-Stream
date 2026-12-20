@@ -168,17 +168,18 @@ object TtsAudioPostProcessor {
         }.array()
     }
 
-    const val GOOGLE_WARM_BASE_PITCH = 0.975f
+    const val GOOGLE_WARM_BASE_PITCH = 0.968f
 
     /**
-     * Broadcast-style warm + crisp voice EQ and dynamic end-of-sentence leveling for online TTS
-     * voices (e.g. Google Translate). Runs in-place on a mono float PCM buffer:
-     * 1. 75 Hz 2nd-order Butterworth high-pass (cleans rumble/boominess)
-     * 2. +3.6 dB low-shelf @ 250 Hz, S=0.80 (adds gentle +2.1 to +2.6 dB warmth across 100-200 Hz)
-     * 3. -1.8 dB peaking EQ @ 520 Hz, Q=1.15 (cleans boxy/muffled mid-lows)
-     * 4. +2.8 dB peaking EQ @ 2800 Hz, Q=1.15 (boosts consonant articulation & word clarity)
-     * 5. -2.4 dB high-shelf @ 7200 Hz, S=0.75 (tames digital MP3 hiss without dulling consonants)
-     * 6. Optional smooth end-of-sentence volume contour (`tailGainEnd`) + soft-knee limiter.
+     * Consistent warm + crisp cinema voiceover EQ and dynamic end-of-sentence leveling for online
+     * TTS voices (e.g. Google Translate). Runs in-place on a mono float PCM buffer:
+     * 1. 70 Hz 2nd-order Butterworth high-pass (cleans rumble without starving warmth)
+     * 2. +4.4 dB low-shelf @ 260 Hz, S=0.80 (adds +2.7 to +3.4 dB warmth across 100-200 Hz)
+     * 3. -1.8 dB peaking EQ @ 500 Hz, Q=1.15 (keeps words clean and non-boxy)
+     * 4. +1.4 dB peaking EQ @ 2500 Hz, Q=1.25 (preserves consonant clarity without cancelling warmth)
+     * 5. -2.4 dB peaking EQ @ 4200 Hz, Q=1.15 (tames upper-mid digital harshness)
+     * 6. -3.0 dB high-shelf @ 6500 Hz, S=0.75 (smooths MP3 sibilance)
+     * 7. Optional smooth end-of-sentence volume contour (`tailGainEnd`) + soft-knee limiter.
      */
     fun applyWarmVoiceEnhancement(
         samples: FloatArray,
@@ -190,25 +191,30 @@ object TtsAudioPostProcessor {
         val sr = sampleRate.toDouble()
         val nyquist = sr * 0.45
 
-        val hpf = Biquad.highPass(sr, min(75.0, nyquist), 0.7071)
-        val warmShelf = Biquad.lowShelf(sr, min(250.0, nyquist), 3.6, 0.80)
-        val mudCut = if (520.0 < nyquist) {
-            Biquad.peakingEq(sr, 520.0, -1.8, 1.15)
+        val hpf = Biquad.highPass(sr, min(70.0, nyquist), 0.7071)
+        val warmShelf = Biquad.lowShelf(sr, min(260.0, nyquist), 4.4, 0.80)
+        val mudCut = if (500.0 < nyquist) {
+            Biquad.peakingEq(sr, 500.0, -1.8, 1.15)
         } else {
             null
         }
-        val clarityBoost = if (2800.0 < nyquist) {
-            Biquad.peakingEq(sr, 2800.0, 2.8, 1.15)
+        val clarityBoost = if (2500.0 < nyquist) {
+            Biquad.peakingEq(sr, 2500.0, 1.4, 1.25)
         } else {
             null
         }
-        val airSoften = if (7200.0 < nyquist) {
-            Biquad.highShelf(sr, 7200.0, -2.4, 0.75)
+        val deHarsh = if (4200.0 < nyquist) {
+            Biquad.peakingEq(sr, 4200.0, -2.4, 1.15)
+        } else {
+            null
+        }
+        val airSoften = if (6500.0 < nyquist) {
+            Biquad.highShelf(sr, 6500.0, -3.0, 0.75)
         } else {
             null
         }
 
-        val effectiveGain = gainMultiplier.coerceIn(0.75f, 1.35f) * 0.94f
+        val effectiveGain = gainMultiplier.coerceIn(0.75f, 1.35f) * 0.93f
         val clampedTail = tailGainEnd.coerceIn(0.80f, 1.15f)
         val applyTailEnv = abs(clampedTail - 1.0f) > 0.01f && samples.size > 16
         val lastIdxFloat = (samples.size - 1).coerceAtLeast(1).toFloat()
@@ -223,6 +229,7 @@ object TtsAudioPostProcessor {
             y = warmShelf.process(y)
             if (mudCut != null) y = mudCut.process(y)
             if (clarityBoost != null) y = clarityBoost.process(y)
+            if (deHarsh != null) y = deHarsh.process(y)
             if (airSoften != null) y = airSoften.process(y)
 
             val env = if (applyTailEnv) {

@@ -61,24 +61,33 @@ class GoogleTtsProsodyAndWarmEqTest {
 
         val inputRms = 0.45 / sqrt(2.0)
         val warmRms = rmsOfTone(150.0)
-        val mudRms = rmsOfTone(520.0)
-        val clarityRms = rmsOfTone(2800.0)
+        val mudRms = rmsOfTone(500.0)
+        val clarityRms = rmsOfTone(2500.0)
+        val harshRms = rmsOfTone(4200.0)
         val hissRms = rmsOfTone(9000.0)
         assertTrue(
-            "150 Hz warm band ($warmRms) should be gently boosted above raw input ($inputRms) without boominess",
-            warmRms > inputRms * 1.10 && warmRms < inputRms * 1.45
+            "150 Hz warm band ($warmRms) should be cleanly boosted above raw input ($inputRms) without boominess",
+            warmRms > inputRms * 1.25 && warmRms < inputRms * 1.50
         )
         assertTrue(
-            "2800 Hz clarity band ($clarityRms) must be clearly boosted above raw input ($inputRms)",
-            clarityRms > inputRms * 1.15
+            "2500 Hz clarity band ($clarityRms) should stay preserved near/above input ($inputRms)",
+            clarityRms > inputRms * 0.90
         )
         assertTrue(
-            "2800 Hz clarity band ($clarityRms) should cut above 520 Hz mud band ($mudRms)",
-            clarityRms > mudRms * 1.35
+            "2500 Hz clarity band ($clarityRms) should cut above 500 Hz mud band ($mudRms)",
+            clarityRms > mudRms * 1.15
         )
         assertTrue(
-            "2800 Hz clarity band ($clarityRms) should stay crisper than 9000 Hz hiss band ($hissRms)",
-            clarityRms > hissRms * 1.45
+            "2500 Hz clarity band ($clarityRms) should stay crisper than 9000 Hz hiss band ($hissRms)",
+            clarityRms > hissRms * 1.35
+        )
+        assertTrue(
+            "4200 Hz harsh band ($harshRms) should be tamed below raw input ($inputRms)",
+            harshRms < inputRms * 0.80
+        )
+        assertTrue(
+            "150 Hz warm band ($warmRms) should be clearly warmer than 4200 Hz harsh band ($harshRms)",
+            warmRms > harshRms * 1.75
         )
     }
 
@@ -169,8 +178,8 @@ class GoogleTtsProsodyAndWarmEqTest {
                 .coerceIn(0.92f, 1.08f)
             val rawCombined = TtsAudioPostProcessor.GOOGLE_WARM_BASE_PITCH * profile.pitchShiftRatio
             assertTrue(
-                "Combined pitch $rawCombined for '$text' must stay within [0.92, 1.08]",
-                rawCombined in 0.92f..1.08f
+                "Combined pitch $rawCombined for '$text' must stay within [0.94, 1.01] for consistent narrator tone",
+                rawCombined in 0.94f..1.01f
             )
             val out = TtsWavPcmHelper.decodeRawPcm16To48kStereo(
                 pcmBytes = bytes,
