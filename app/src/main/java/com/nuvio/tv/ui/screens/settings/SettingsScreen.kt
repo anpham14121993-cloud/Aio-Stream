@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Groups
@@ -57,6 +58,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Power
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
@@ -108,21 +110,21 @@ import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.R
 import com.nuvio.tv.core.build.AppFeaturePolicy
 import com.nuvio.tv.core.build.IssueReports
-import com.nuvio.tv.domain.model.ExperienceMode
 import com.nuvio.tv.domain.model.SettingsUiStyle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlin.math.roundToInt
 
 internal enum class IntegrationSettingsSection {
     Hub,
     Debrid,
+    Tracking,
     Tmdb,
     MdbList,
-    AnimeSkip
+    AnimeSkip,
+    Scout
 }
 
 /** A visit to the Quality rules page from Playback's Quality rules row, and the way back to it. */
@@ -179,27 +181,22 @@ internal fun settingsPaneSettleMs(shown: SettingsCategory, target: SettingsCateg
 private const val SETTINGS_DETAIL_FOCUS_RETRY_WINDOW_MS = SETTINGS_DETAIL_ANIM_IN_DURATION_MS
 private const val PANE_HANDOVER_FOCUS_WINDOW_MS = 2_000
 
-private sealed interface ExperienceModeLoadState {
-    data object Loading : ExperienceModeLoadState
-    data class Loaded(val mode: ExperienceMode?) : ExperienceModeLoadState
-}
-
 @Composable
 private fun settingsSectionSpec(category: SettingsCategory): SettingsSectionSpec = when (category) {
     SettingsCategory.SEARCH -> SettingsSectionSpec(category, stringResource(R.string.settings_search_rail), Icons.Default.Search, destination = SettingsSectionDestination.Inline)
-    SettingsCategory.ACCOUNT -> SettingsSectionSpec(category, stringResource(R.string.settings_account), Icons.Default.Person, destination = SettingsSectionDestination.Inline)
+    SettingsCategory.ACCOUNT -> SettingsSectionSpec(category, "Hồ sơ & Tài khoản", Icons.Default.Person, destination = SettingsSectionDestination.Inline)
     SettingsCategory.PROFILES -> SettingsSectionSpec(category, stringResource(R.string.settings_profiles), Icons.Default.People, destination = SettingsSectionDestination.Inline)
-    SettingsCategory.APPEARANCE -> SettingsSectionSpec(category, stringResource(R.string.appearance_title), Icons.Default.Palette, destination = SettingsSectionDestination.Inline)
+    SettingsCategory.APPEARANCE -> SettingsSectionSpec(category, "Giao diện", Icons.Default.Palette, destination = SettingsSectionDestination.Inline)
     SettingsCategory.LAYOUT -> SettingsSectionSpec(category, stringResource(R.string.settings_layout), Icons.Default.GridView, destination = SettingsSectionDestination.Inline)
     SettingsCategory.CONTENT_DISCOVERY -> SettingsSectionSpec(category, stringResource(R.string.settings_content_discovery), Icons.Default.Explore, destination = SettingsSectionDestination.Inline)
-    SettingsCategory.PLAYBACK -> SettingsSectionSpec(category, stringResource(R.string.settings_playback), Icons.Rounded.PlayArrow, destination = SettingsSectionDestination.Inline)
+    SettingsCategory.PLAYBACK -> SettingsSectionSpec(category, "Phát phim", Icons.Rounded.PlayArrow, destination = SettingsSectionDestination.Inline)
     SettingsCategory.SCOUT -> SettingsSectionSpec(category, stringResource(R.string.scout_title), rawIconRes = R.raw.sidebar_scout, destination = SettingsSectionDestination.Inline)
-    SettingsCategory.INTEGRATION -> SettingsSectionSpec(category, stringResource(R.string.settings_integration), Icons.Default.Link, destination = SettingsSectionDestination.Inline)
+    SettingsCategory.INTEGRATION -> SettingsSectionSpec(category, "Nguồn & Dịch vụ", Icons.Default.Link, destination = SettingsSectionDestination.Inline)
     SettingsCategory.TRACKING -> SettingsSectionSpec(category, stringResource(R.string.settings_tracking_title), Icons.Default.Sync, destination = SettingsSectionDestination.Inline)
-    SettingsCategory.ADVANCED -> SettingsSectionSpec(category, stringResource(R.string.settings_advanced), Icons.Default.Build, destination = SettingsSectionDestination.Inline)
+    SettingsCategory.ADVANCED -> SettingsSectionSpec(category, "Hệ thống & Nâng cao", Icons.Default.Build, destination = SettingsSectionDestination.Inline)
     SettingsCategory.BACKUP -> SettingsSectionSpec(category, stringResource(R.string.backup_title), Icons.Default.SettingsBackupRestore, destination = SettingsSectionDestination.Inline)
     SettingsCategory.REPORT -> SettingsSectionSpec(category, stringResource(R.string.report_panel_title), Icons.Default.BugReport, destination = SettingsSectionDestination.Inline)
-    SettingsCategory.ABOUT -> SettingsSectionSpec(category, stringResource(R.string.about_title), Icons.Default.Info, destination = SettingsSectionDestination.Inline)
+    SettingsCategory.ABOUT -> SettingsSectionSpec(category, "Thông tin & Cập nhật", Icons.Default.Info, destination = SettingsSectionDestination.Inline)
     SettingsCategory.DEBUG -> SettingsSectionSpec(category, stringResource(R.string.settings_debug), Icons.Default.BugReport, destination = SettingsSectionDestination.Inline)
     SettingsCategory.EXPERIENCE -> SettingsSectionSpec(category, stringResource(R.string.settings_experience), Icons.Default.Tune, destination = SettingsSectionDestination.Inline)
 }
@@ -216,33 +213,14 @@ fun SettingsScreen(
     onNavigateToManageProfiles: () -> Unit = {},
     onNavigateToSupportersContributors: () -> Unit = {},
     onNavigateToLicensesAttributions: () -> Unit = {},
-    profileViewModel: ProfileSettingsViewModel = hiltViewModel(),
-    experienceModeViewModel: ExperienceModeSettingsViewModel = hiltViewModel()
+    profileViewModel: ProfileSettingsViewModel = hiltViewModel()
 ) {
     val isPrimaryProfileActive by profileViewModel.isPrimaryProfileActive.collectAsStateWithLifecycle()
-    val experienceModeState by remember(experienceModeViewModel) {
-        experienceModeViewModel.mode.map<ExperienceMode?, ExperienceModeLoadState> {
-            ExperienceModeLoadState.Loaded(it)
-        }
-    }.collectAsStateWithLifecycle(initialValue = ExperienceModeLoadState.Loading)
-    val loadedExperienceMode = (experienceModeState as? ExperienceModeLoadState.Loaded)?.mode
-    val experienceModeLoaded = experienceModeState is ExperienceModeLoadState.Loaded
 
-    if (!experienceModeLoaded) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(NuvioTheme.colors.Background)
-        )
-        return
-    }
-
-    val isEssentialMode = loadedExperienceMode == ExperienceMode.ESSENTIAL
-
-    val visibleCategories = remember(isPrimaryProfileActive, isEssentialMode) {
+    val visibleCategories = remember(isPrimaryProfileActive) {
         visibleSettingsCategories(
             isPrimaryProfile = isPrimaryProfileActive,
-            isEssentialMode = isEssentialMode,
+            isEssentialMode = false,
             isDebugBuild = BuildConfig.IS_DEBUG_BUILD,
             reportsAvailable = IssueReports.available
         )
@@ -286,11 +264,15 @@ fun SettingsScreen(
     val railContainerFocusRequester = remember { FocusRequester() }
     val integrationHubFocusRequester = remember { FocusRequester() }
     val integrationDebridFocusRequester = remember { FocusRequester() }
+    val integrationTrackingFocusRequester = remember { FocusRequester() }
     val integrationTmdbFocusRequester = remember { FocusRequester() }
     val integrationMdbListFocusRequester = remember { FocusRequester() }
     val integrationAnimeSkipFocusRequester = remember { FocusRequester() }
+    val integrationScoutFocusRequester = remember { FocusRequester() }
     var integrationSection by remember { mutableStateOf(IntegrationSettingsSection.Hub) }
     var qualityRulesTrip by remember { mutableStateOf(QualityRulesTrip.None) }
+    var appearanceShowLayout by remember { mutableStateOf(false) }
+    var advancedShowBackup by remember { mutableStateOf(false) }
     var integrationHubReturnSection by remember { mutableStateOf(IntegrationSettingsSection.Hub) }
     var pendingContentFocusCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var pendingContentFocusRequestId by remember { mutableLongStateOf(0L) }
@@ -464,14 +446,18 @@ fun SettingsScreen(
                     IntegrationSettingsSection.Hub -> when (integrationHubReturnSection) {
                         IntegrationSettingsSection.Hub -> contentFocusRequesters[category]
                         IntegrationSettingsSection.Debrid -> integrationDebridFocusRequester
+                        IntegrationSettingsSection.Tracking -> integrationTrackingFocusRequester
                         IntegrationSettingsSection.Tmdb -> integrationTmdbFocusRequester
                         IntegrationSettingsSection.MdbList -> integrationMdbListFocusRequester
                         IntegrationSettingsSection.AnimeSkip -> integrationAnimeSkipFocusRequester
+                        IntegrationSettingsSection.Scout -> integrationScoutFocusRequester
                     }
                     IntegrationSettingsSection.Debrid -> integrationDebridFocusRequester
+                    IntegrationSettingsSection.Tracking -> integrationTrackingFocusRequester
                     IntegrationSettingsSection.Tmdb -> integrationTmdbFocusRequester
                     IntegrationSettingsSection.MdbList -> integrationMdbListFocusRequester
                     IntegrationSettingsSection.AnimeSkip -> integrationAnimeSkipFocusRequester
+                    IntegrationSettingsSection.Scout -> integrationScoutFocusRequester
                 }
             } else {
                 contentFocusRequesters[category]
@@ -529,14 +515,31 @@ fun SettingsScreen(
         searchReturnKey = key
         returnToSearch = true
         qualityRulesTrip = if (entry.qualityRules) QualityRulesTrip.Out else QualityRulesTrip.None
-        if (entry.category == SettingsCategory.INTEGRATION) {
-            integrationSection = entry.integration ?: IntegrationSettingsSection.Hub
-            integrationHubReturnSection = entry.integration ?: IntegrationSettingsSection.Hub
+        appearanceShowLayout = entry.category == SettingsCategory.LAYOUT
+        advancedShowBackup = entry.category == SettingsCategory.BACKUP
+        val targetCategory = when (entry.category) {
+            SettingsCategory.LAYOUT -> SettingsCategory.APPEARANCE
+            SettingsCategory.PROFILES -> SettingsCategory.ACCOUNT
+            SettingsCategory.CONTENT_DISCOVERY -> SettingsCategory.INTEGRATION
+            SettingsCategory.TRACKING -> SettingsCategory.INTEGRATION
+            SettingsCategory.SCOUT -> SettingsCategory.INTEGRATION
+            SettingsCategory.BACKUP -> SettingsCategory.ADVANCED
+            else -> entry.category
         }
-        railFocusCategoryName = entry.category.name
-        selectedCategory = entry.category
+        if (targetCategory == SettingsCategory.INTEGRATION) {
+            val subSection = when (entry.category) {
+                SettingsCategory.TRACKING -> IntegrationSettingsSection.Tracking
+                SettingsCategory.SCOUT -> IntegrationSettingsSection.Scout
+                SettingsCategory.CONTENT_DISCOVERY -> IntegrationSettingsSection.Hub
+                else -> entry.integration ?: IntegrationSettingsSection.Hub
+            }
+            integrationSection = subSection
+            integrationHubReturnSection = subSection
+        }
+        railFocusCategoryName = targetCategory.name
+        selectedCategory = targetCategory
         settingsJump.start(entry, title)
-        handFocusToPane(entry.category)
+        handFocusToPane(targetCategory)
     }
     BackHandler(enabled = returnToSearch && detailHasFocus) {
         returnToSearch = false
@@ -575,7 +578,7 @@ fun SettingsScreen(
                 searchReturnKey = null
             },
             visibleCategories = visibleCategories,
-            isEssentialMode = isEssentialMode,
+            isEssentialMode = false,
             listState = searchListState,
             returnKey = searchReturnKey,
             initialFocusRequester = focusRequester,
@@ -650,6 +653,8 @@ fun SettingsScreen(
                     // Sitting on Playback in the menu keeps the Quality rules page, as a sub-page of
                     // Integrations stays while its row is focused; Right goes back into it.
                     if (section.category != SettingsCategory.PLAYBACK) qualityRulesTrip = QualityRulesTrip.None
+                    if (section.category != SettingsCategory.APPEARANCE) appearanceShowLayout = false
+                    if (section.category != SettingsCategory.ADVANCED) advancedShowBackup = false
                     railFocusCategoryName = section.category.name
                     allowDetailAutofocus = false
                     // A previous click must not pull focus into a pane after the user moves on.
@@ -670,6 +675,8 @@ fun SettingsScreen(
 
             val onSectionClick: (SettingsSectionSpec) -> Unit = { section ->
                 qualityRulesTrip = QualityRulesTrip.None
+                if (section.category != SettingsCategory.APPEARANCE) appearanceShowLayout = false
+                if (section.category != SettingsCategory.ADVANCED) advancedShowBackup = false
                 if (section.destination == SettingsSectionDestination.External) {
                     // These have no options of their own to come back to: the rail row is the
                     // whole category, and it is the rail the user is leaving from. Without this
@@ -766,10 +773,8 @@ fun SettingsScreen(
                             SettingsDetailPane(
                                 selectedCategory = paneCategory,
                                 isCurrent = true,
-                                isEssentialMode = isEssentialMode,
                                 allowDetailAutofocus = allowDetailAutofocus,
                                 contentFocusRequesters = contentFocusRequesters,
-                                experienceModeViewModel = experienceModeViewModel,
                                 integrationSection = integrationSection,
                                 onSelectIntegrationSection = onSelectIntegrationSection,
                                 onIntegrationSectionBack = onIntegrationSectionBack,
@@ -779,9 +784,15 @@ fun SettingsScreen(
                                 integrationHubReturnSection = integrationHubReturnSection,
                                 integrationHubFocusRequester = integrationHubFocusRequester,
                                 integrationDebridFocusRequester = integrationDebridFocusRequester,
+                                integrationTrackingFocusRequester = integrationTrackingFocusRequester,
                                 integrationTmdbFocusRequester = integrationTmdbFocusRequester,
                                 integrationMdbListFocusRequester = integrationMdbListFocusRequester,
                                 integrationAnimeSkipFocusRequester = integrationAnimeSkipFocusRequester,
+                                integrationScoutFocusRequester = integrationScoutFocusRequester,
+                                appearanceShowLayout = appearanceShowLayout,
+                                onSetAppearanceShowLayout = { appearanceShowLayout = it },
+                                advancedShowBackup = advancedShowBackup,
+                                onSetAdvancedShowBackup = { advancedShowBackup = it },
                                 onNavigateToManageProfiles = onNavigateToManageProfiles,
                                 onNavigateToAddons = onNavigateToAddons,
                                 onNavigateToPlugins = onNavigateToPlugins,
@@ -931,10 +942,8 @@ fun SettingsScreen(
                             SettingsDetailPane(
                                 selectedCategory = animatedCategory,
                                 isCurrent = animatedCategory == selectedCategory,
-                                isEssentialMode = isEssentialMode,
                                 allowDetailAutofocus = allowDetailAutofocus,
                                 contentFocusRequesters = contentFocusRequesters,
-                                experienceModeViewModel = experienceModeViewModel,
                                 integrationSection = integrationSection,
                                 onSelectIntegrationSection = onSelectIntegrationSection,
                                 onIntegrationSectionBack = onIntegrationSectionBack,
@@ -944,9 +953,15 @@ fun SettingsScreen(
                                 integrationHubReturnSection = integrationHubReturnSection,
                                 integrationHubFocusRequester = integrationHubFocusRequester,
                                 integrationDebridFocusRequester = integrationDebridFocusRequester,
+                                integrationTrackingFocusRequester = integrationTrackingFocusRequester,
                                 integrationTmdbFocusRequester = integrationTmdbFocusRequester,
                                 integrationMdbListFocusRequester = integrationMdbListFocusRequester,
                                 integrationAnimeSkipFocusRequester = integrationAnimeSkipFocusRequester,
+                                integrationScoutFocusRequester = integrationScoutFocusRequester,
+                                appearanceShowLayout = appearanceShowLayout,
+                                onSetAppearanceShowLayout = { appearanceShowLayout = it },
+                                advancedShowBackup = advancedShowBackup,
+                                onSetAdvancedShowBackup = { advancedShowBackup = it },
                                 onNavigateToManageProfiles = onNavigateToManageProfiles,
                                 onNavigateToAddons = onNavigateToAddons,
                                 onNavigateToPlugins = onNavigateToPlugins,
@@ -1071,10 +1086,8 @@ fun SettingsScreen(
                     SettingsDetailPane(
                         selectedCategory = paneCategory,
                         isCurrent = paneCategory == selectedCategory,
-                        isEssentialMode = isEssentialMode,
                         allowDetailAutofocus = allowDetailAutofocus,
                         contentFocusRequesters = contentFocusRequesters,
-                        experienceModeViewModel = experienceModeViewModel,
                         integrationSection = integrationSection,
                         onSelectIntegrationSection = onSelectIntegrationSection,
                         onIntegrationSectionBack = onIntegrationSectionBack,
@@ -1084,9 +1097,15 @@ fun SettingsScreen(
                         integrationHubReturnSection = integrationHubReturnSection,
                         integrationHubFocusRequester = integrationHubFocusRequester,
                         integrationDebridFocusRequester = integrationDebridFocusRequester,
+                        integrationTrackingFocusRequester = integrationTrackingFocusRequester,
                         integrationTmdbFocusRequester = integrationTmdbFocusRequester,
                         integrationMdbListFocusRequester = integrationMdbListFocusRequester,
                         integrationAnimeSkipFocusRequester = integrationAnimeSkipFocusRequester,
+                        integrationScoutFocusRequester = integrationScoutFocusRequester,
+                        appearanceShowLayout = appearanceShowLayout,
+                        onSetAppearanceShowLayout = { appearanceShowLayout = it },
+                        advancedShowBackup = advancedShowBackup,
+                        onSetAdvancedShowBackup = { advancedShowBackup = it },
                         onNavigateToManageProfiles = onNavigateToManageProfiles,
                         onNavigateToAddons = onNavigateToAddons,
                         onNavigateToPlugins = onNavigateToPlugins,
@@ -1126,10 +1145,8 @@ private fun SettingsDetailPane(
     selectedCategory: SettingsCategory,
     // False while this page is still on screen after the menu has moved on; its own Back handling then stays out.
     isCurrent: Boolean,
-    isEssentialMode: Boolean,
     allowDetailAutofocus: Boolean,
     contentFocusRequesters: Map<SettingsCategory, FocusRequester>,
-    experienceModeViewModel: ExperienceModeSettingsViewModel,
     integrationSection: IntegrationSettingsSection,
     onSelectIntegrationSection: (IntegrationSettingsSection) -> Unit,
     onIntegrationSectionBack: () -> Unit,
@@ -1139,9 +1156,15 @@ private fun SettingsDetailPane(
     integrationHubReturnSection: IntegrationSettingsSection,
     integrationHubFocusRequester: FocusRequester,
     integrationDebridFocusRequester: FocusRequester,
+    integrationTrackingFocusRequester: FocusRequester,
     integrationTmdbFocusRequester: FocusRequester,
     integrationMdbListFocusRequester: FocusRequester,
     integrationAnimeSkipFocusRequester: FocusRequester,
+    integrationScoutFocusRequester: FocusRequester,
+    appearanceShowLayout: Boolean,
+    onSetAppearanceShowLayout: (Boolean) -> Unit,
+    advancedShowBackup: Boolean,
+    onSetAdvancedShowBackup: (Boolean) -> Unit,
     onNavigateToManageProfiles: () -> Unit,
     onNavigateToAddons: () -> Unit,
     onNavigateToPlugins: () -> Unit,
@@ -1158,13 +1181,13 @@ private fun SettingsDetailPane(
         SettingsCategory.SEARCH -> searchPane(
             if (allowDetailAutofocus) contentFocusRequesters[SettingsCategory.SEARCH] else null
         )
-        SettingsCategory.EXPERIENCE -> EssentialAdvancedSettingsContent(
-            experienceModeViewModel = experienceModeViewModel,
+        SettingsCategory.EXPERIENCE -> AdvancedSettingsContent(
             initialFocusRequester = if (allowDetailAutofocus) {
                 contentFocusRequesters[SettingsCategory.EXPERIENCE]
             } else {
                 null
-            }
+            },
+            onOpenBackup = { onSetAdvancedShowBackup(true) }
         )
         SettingsCategory.PROFILES -> ProfileSettingsContent(
             onManageProfiles = onNavigateToManageProfiles,
@@ -1174,31 +1197,36 @@ private fun SettingsDetailPane(
                 null
             }
         )
-        SettingsCategory.APPEARANCE -> ThemeSettingsContent(
-            initialFocusRequester = if (allowDetailAutofocus) {
-                contentFocusRequesters[SettingsCategory.APPEARANCE]
-            } else {
-                null
-            },
-            onNavigateToSignIn = onNavigateToAuthQrSignIn
-        )
+        SettingsCategory.APPEARANCE -> if (appearanceShowLayout) {
+            BackHandler(enabled = isCurrent && !returnToSearch) { onSetAppearanceShowLayout(false) }
+            LayoutSettingsContent(
+                initialFocusRequester = if (allowDetailAutofocus) {
+                    contentFocusRequesters[SettingsCategory.APPEARANCE]
+                } else {
+                    null
+                },
+                essentialMode = false
+            )
+        } else {
+            ThemeSettingsContent(
+                initialFocusRequester = if (allowDetailAutofocus) {
+                    contentFocusRequesters[SettingsCategory.APPEARANCE]
+                } else {
+                    null
+                },
+                onNavigateToSignIn = onNavigateToAuthQrSignIn,
+                onOpenLayoutSettings = { onSetAppearanceShowLayout(true) }
+            )
+        }
         SettingsCategory.LAYOUT -> LayoutSettingsContent(
             initialFocusRequester = if (allowDetailAutofocus) {
                 contentFocusRequesters[SettingsCategory.LAYOUT]
             } else {
                 null
             },
-            essentialMode = isEssentialMode
+            essentialMode = false
         )
-        SettingsCategory.PLAYBACK -> if (isEssentialMode) {
-            EssentialPlaybackSettingsContent(
-                initialFocusRequester = if (allowDetailAutofocus) {
-                    contentFocusRequesters[SettingsCategory.PLAYBACK]
-                } else {
-                    null
-                }
-            )
-        } else if (qualityRulesTrip == QualityRulesTrip.Out) {
+        SettingsCategory.PLAYBACK -> if (qualityRulesTrip == QualityRulesTrip.Out) {
             BackHandler(enabled = isCurrent && !returnToSearch) { onCloseQualityRules() }
             DebridSettingsContent(
                 initialFocusRequester = if (allowDetailAutofocus) {
@@ -1219,9 +1247,9 @@ private fun SettingsDetailPane(
                 }
             )
         }
-        SettingsCategory.ADVANCED -> if (isEssentialMode) {
-            EssentialAdvancedSettingsContent(
-                experienceModeViewModel = experienceModeViewModel,
+        SettingsCategory.ADVANCED -> if (advancedShowBackup) {
+            BackHandler(enabled = isCurrent && !returnToSearch) { onSetAdvancedShowBackup(false) }
+            BackupSettingsContent(
                 initialFocusRequester = if (allowDetailAutofocus) {
                     contentFocusRequesters[SettingsCategory.ADVANCED]
                 } else {
@@ -1235,7 +1263,7 @@ private fun SettingsDetailPane(
                 } else {
                     null
                 },
-                experienceModeViewModel = experienceModeViewModel
+                onOpenBackup = { onSetAdvancedShowBackup(true) }
             )
         }
         SettingsCategory.INTEGRATION -> IntegrationSettingsContent(
@@ -1250,9 +1278,17 @@ private fun SettingsDetailPane(
             },
             hubFocusRequester = integrationHubFocusRequester,
             debridFocusRequester = integrationDebridFocusRequester,
+            trackingFocusRequester = integrationTrackingFocusRequester,
             tmdbFocusRequester = integrationTmdbFocusRequester,
             mdbListFocusRequester = integrationMdbListFocusRequester,
             animeSkipFocusRequester = integrationAnimeSkipFocusRequester,
+            scoutFocusRequester = integrationScoutFocusRequester,
+            showPlugins = AppFeaturePolicy.pluginsEnabled,
+            onNavigateToAddons = onNavigateToAddons,
+            onNavigateToPlugins = onNavigateToPlugins,
+            onNavigateToWatchParty = onNavigateToWatchParty,
+            onNavigateToScoutTaste = onNavigateToScoutTaste,
+            onNavigateToScoutRoute = onNavigateToScoutRoute,
             autoFocusEnabled = allowDetailAutofocus,
             backEnabled = isCurrent && !returnToSearch
         )
@@ -1292,7 +1328,7 @@ private fun SettingsDetailPane(
             onNavigateToAddons = onNavigateToAddons,
             onNavigateToPlugins = onNavigateToPlugins,
             onNavigateToWatchParty = onNavigateToWatchParty,
-            showPlugins = AppFeaturePolicy.pluginsEnabled && !isEssentialMode,
+            showPlugins = AppFeaturePolicy.pluginsEnabled,
             initialFocusRequester = if (allowDetailAutofocus) {
                 contentFocusRequesters[SettingsCategory.CONTENT_DISCOVERY]
             } else {
@@ -1301,6 +1337,7 @@ private fun SettingsDetailPane(
         )
         SettingsCategory.ACCOUNT -> AccountSettingsInline(
             onNavigateToAuthQrSignIn = onNavigateToAuthQrSignIn,
+            onManageProfiles = onNavigateToManageProfiles,
             initialFocusRequester = if (allowDetailAutofocus) {
                 contentFocusRequesters[SettingsCategory.ACCOUNT]
             } else {
@@ -1319,47 +1356,9 @@ private fun SettingsDetailPane(
 }
 
 @Composable
-private fun EssentialAdvancedSettingsContent(
-    experienceModeViewModel: ExperienceModeSettingsViewModel,
-    initialFocusRequester: FocusRequester?
-) {
-    var showConfirmation by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
-    ) {
-        SettingsDetailHeader(
-            title = stringResource(R.string.settings_advanced),
-            subtitle = stringResource(R.string.experience_mode_switch_to_advanced_header_subtitle)
-        )
-        SettingsGroupCard(modifier = Modifier.fillMaxWidth()) {
-            SettingsActionRow(
-                title = stringResource(R.string.experience_mode_switch_to_advanced),
-                subtitle = stringResource(R.string.experience_mode_switch_to_advanced_subtitle),
-                value = stringResource(R.string.experience_mode_essential),
-                onClick = { showConfirmation = true },
-                modifier = if (initialFocusRequester != null) {
-                    Modifier.focusRequester(initialFocusRequester)
-                } else {
-                    Modifier
-                }
-            )
-        }
-    }
-
-    if (showConfirmation) {
-        ExperienceModeConfirmationDialog(
-            targetMode = ExperienceMode.ADVANCED,
-            onConfirm = { experienceModeViewModel.setMode(ExperienceMode.ADVANCED) },
-            onDismiss = { showConfirmation = false }
-        )
-    }
-}
-
-@Composable
 private fun AccountSettingsInline(
     onNavigateToAuthQrSignIn: () -> Unit,
+    onManageProfiles: () -> Unit,
     initialFocusRequester: FocusRequester?
 ) {
     val accountViewModel: com.nuvio.tv.ui.screens.account.AccountViewModel = hiltViewModel()
@@ -1370,9 +1369,22 @@ private fun AccountSettingsInline(
         verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
     ) {
         SettingsDetailHeader(
-            title = stringResource(R.string.settings_account),
-            subtitle = stringResource(R.string.settings_account_section_subtitle)
+            title = "Hồ sơ & Tài khoản",
+            subtitle = "Quản lý hồ sơ người dùng trên máy và tài khoản đồng bộ Nuvio"
         )
+        SettingsGroupCard(modifier = Modifier.fillMaxWidth()) {
+            SettingsActionRow(
+                title = "Quản lý Hồ sơ (Profiles)",
+                subtitle = "Tạo, sửa hoặc xóa hồ sơ riêng cho từng người trên thiết bị này",
+                leadingIcon = Icons.Default.People,
+                onClick = onManageProfiles,
+                modifier = if (initialFocusRequester != null) {
+                    Modifier.focusRequester(initialFocusRequester)
+                } else {
+                    Modifier
+                }
+            )
+        }
         SettingsGroupCard(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1382,7 +1394,7 @@ private fun AccountSettingsInline(
                 uiState = accountUiState,
                 viewModel = accountViewModel,
                 onNavigateToAuthQrSignIn = onNavigateToAuthQrSignIn,
-                initialFocusRequester = initialFocusRequester
+                initialFocusRequester = null
             )
         }
     }
@@ -1397,22 +1409,33 @@ private fun IntegrationSettingsContent(
     initialFocusRequester: FocusRequester?,
     hubFocusRequester: FocusRequester,
     debridFocusRequester: FocusRequester,
+    trackingFocusRequester: FocusRequester,
     tmdbFocusRequester: FocusRequester,
     mdbListFocusRequester: FocusRequester,
     animeSkipFocusRequester: FocusRequester,
+    scoutFocusRequester: FocusRequester,
+    showPlugins: Boolean,
+    onNavigateToAddons: () -> Unit,
+    onNavigateToPlugins: () -> Unit,
+    onNavigateToWatchParty: () -> Unit,
+    onNavigateToScoutTaste: () -> Unit,
+    onNavigateToScoutRoute: (String) -> Unit,
     autoFocusEnabled: Boolean,
     backEnabled: Boolean = true
 ) {
     BackHandler(enabled = backEnabled && selectedSection != IntegrationSettingsSection.Hub) {
         onBackFromSection()
     }
+    var extraServicesExpanded by rememberSaveable { mutableStateOf(false) }
     val hubEntryFocusRequester = when (hubReturnSection) {
         IntegrationSettingsSection.Hub ->
             initialFocusRequester ?: hubFocusRequester
         IntegrationSettingsSection.Debrid -> debridFocusRequester
+        IntegrationSettingsSection.Tracking -> trackingFocusRequester
         IntegrationSettingsSection.Tmdb -> tmdbFocusRequester
         IntegrationSettingsSection.MdbList -> mdbListFocusRequester
         IntegrationSettingsSection.AnimeSkip -> animeSkipFocusRequester
+        IntegrationSettingsSection.Scout -> scoutFocusRequester
     }
     val hubEntryTargetSection = hubReturnSection.takeIf {
         it != IntegrationSettingsSection.Hub
@@ -1421,12 +1444,24 @@ private fun IntegrationSettingsContent(
     val jumping = LocalSettingsJump.current?.target != null
     LaunchedEffect(selectedSection, autoFocusEnabled) {
         if (!autoFocusEnabled || jumping) return@LaunchedEffect
+        if (selectedSection == IntegrationSettingsSection.Hub &&
+            hubReturnSection in setOf(
+                IntegrationSettingsSection.Tmdb,
+                IntegrationSettingsSection.MdbList,
+                IntegrationSettingsSection.AnimeSkip,
+                IntegrationSettingsSection.Scout
+            )
+        ) {
+            extraServicesExpanded = true
+        }
         val requester = when (selectedSection) {
             IntegrationSettingsSection.Hub -> hubEntryFocusRequester
             IntegrationSettingsSection.Debrid -> debridFocusRequester
+            IntegrationSettingsSection.Tracking -> trackingFocusRequester
             IntegrationSettingsSection.Tmdb -> tmdbFocusRequester
             IntegrationSettingsSection.MdbList -> mdbListFocusRequester
             IntegrationSettingsSection.AnimeSkip -> animeSkipFocusRequester
+            IntegrationSettingsSection.Scout -> scoutFocusRequester
         }
         val deadline = System.nanoTime() + SETTINGS_DETAIL_FOCUS_RETRY_WINDOW_MS * 1_000_000L
         while (System.nanoTime() < deadline) {
@@ -1442,8 +1477,8 @@ private fun IntegrationSettingsContent(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 SettingsDetailHeader(
-                    title = stringResource(R.string.settings_integrations_section),
-                    subtitle = stringResource(R.string.settings_integrations_section_subtitle)
+                    title = "Nguồn & Dịch vụ",
+                    subtitle = "Addon, Plugin, Debrid, Tracking và các dịch vụ mở rộng"
                 )
 
                 SettingsGroupCard(
@@ -1457,57 +1492,117 @@ private fun IntegrationSettingsContent(
                             state = integrationHubState,
                             verticalArrangement = Arrangement.spacedBy(if (isV2Settings()) 4.dp else 10.dp)
                         ) {
+                            item(key = "integration_hub_addons") {
+                                SettingsActionRow(
+                                    title = stringResource(R.string.addon_title),
+                                    subtitle = stringResource(R.string.settings_content_discovery_addons_subtitle),
+                                    leadingIcon = Icons.Default.Extension,
+                                    onClick = onNavigateToAddons,
+                                    modifier = if (hubReturnSection == IntegrationSettingsSection.Hub && initialFocusRequester != null) {
+                                        Modifier.focusRequester(hubEntryFocusRequester)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                            }
+                            if (showPlugins) {
+                                item(key = "integration_hub_plugins") {
+                                    SettingsActionRow(
+                                        title = stringResource(R.string.plugin_title),
+                                        subtitle = stringResource(R.string.settings_content_discovery_plugins_subtitle),
+                                        leadingIcon = Icons.Default.Power,
+                                        onClick = onNavigateToPlugins
+                                    )
+                                }
+                            }
                             item(key = "integration_hub_debrid") {
                                 SettingsActionRow(
                                     title = stringResource(R.string.debrid_title),
                                     subtitle = stringResource(R.string.settings_debrid_subtitle),
                                     leadingIcon = Icons.Default.CloudDownload,
                                     onClick = { onSelectSection(IntegrationSettingsSection.Debrid) },
-                                    modifier = if (hubEntryTargetSection == IntegrationSettingsSection.Debrid) {
+                                    modifier = if (hubEntryTargetSection == IntegrationSettingsSection.Debrid && hubReturnSection != IntegrationSettingsSection.Hub) {
                                         Modifier.focusRequester(hubEntryFocusRequester)
                                     } else {
                                         Modifier
                                     }
                                 )
                             }
-                            item(key = "integration_hub_tmdb") {
+                            item(key = "integration_hub_tracking") {
                                 SettingsActionRow(
-                                    title = "TMDB",
-                                    subtitle = stringResource(R.string.settings_tmdb_subtitle),
-                                    leadingRawIconRes = R.raw.mdblist_tmdb,
-                                    onClick = { onSelectSection(IntegrationSettingsSection.Tmdb) },
-                                    modifier = if (hubEntryTargetSection == IntegrationSettingsSection.Tmdb) {
+                                    title = "Tracking (Trakt / Simkl)",
+                                    subtitle = "Đồng bộ lịch sử xem & thư viện bên ngoài",
+                                    leadingIcon = Icons.Default.Sync,
+                                    onClick = { onSelectSection(IntegrationSettingsSection.Tracking) },
+                                    modifier = if (hubEntryTargetSection == IntegrationSettingsSection.Tracking) {
                                         Modifier.focusRequester(hubEntryFocusRequester)
                                     } else {
                                         Modifier
                                     }
                                 )
                             }
-                            item(key = "integration_hub_mdblist") {
-                                SettingsActionRow(
-                                    title = stringResource(R.string.mdblist_title),
-                                    subtitle = stringResource(R.string.settings_mdblist_subtitle),
-                                    leadingRawIconRes = R.raw.mdblist_logo,
-                                    onClick = { onSelectSection(IntegrationSettingsSection.MdbList) },
-                                    modifier = if (hubEntryTargetSection == IntegrationSettingsSection.MdbList) {
-                                        Modifier.focusRequester(hubEntryFocusRequester)
-                                    } else {
-                                        Modifier
+                            item(key = "integration_hub_extra_services") {
+                                SettingsCollapsibleSection(
+                                    title = "Dịch vụ mở rộng",
+                                    description = "TMDB, MDBList, Anime-Skip" +
+                                        (if (com.nuvio.tv.domain.model.ScoutFeature.available) ", Scout" else "") +
+                                        " & Watch Party",
+                                    expanded = extraServicesExpanded,
+                                    onToggle = { extraServicesExpanded = !extraServicesExpanded }
+                                ) {
+                                    SettingsActionRow(
+                                        title = "TMDB",
+                                        subtitle = stringResource(R.string.settings_tmdb_subtitle),
+                                        leadingRawIconRes = R.raw.mdblist_tmdb,
+                                        onClick = { onSelectSection(IntegrationSettingsSection.Tmdb) },
+                                        modifier = if (hubEntryTargetSection == IntegrationSettingsSection.Tmdb) {
+                                            Modifier.focusRequester(hubEntryFocusRequester)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    SettingsActionRow(
+                                        title = stringResource(R.string.mdblist_title),
+                                        subtitle = stringResource(R.string.settings_mdblist_subtitle),
+                                        leadingRawIconRes = R.raw.mdblist_logo,
+                                        onClick = { onSelectSection(IntegrationSettingsSection.MdbList) },
+                                        modifier = if (hubEntryTargetSection == IntegrationSettingsSection.MdbList) {
+                                            Modifier.focusRequester(hubEntryFocusRequester)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    SettingsActionRow(
+                                        title = "Anime-Skip",
+                                        subtitle = stringResource(R.string.settings_animeskip_subtitle),
+                                        leadingIcon = Icons.Default.FastForward,
+                                        onClick = { onSelectSection(IntegrationSettingsSection.AnimeSkip) },
+                                        modifier = if (hubEntryTargetSection == IntegrationSettingsSection.AnimeSkip) {
+                                            Modifier.focusRequester(hubEntryFocusRequester)
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    if (com.nuvio.tv.domain.model.ScoutFeature.available) {
+                                        SettingsActionRow(
+                                            title = "Scout",
+                                            subtitle = "Gợi ý phim thông minh & khẩu vị xem phim",
+                                            leadingRawIconRes = R.raw.sidebar_scout,
+                                            onClick = { onSelectSection(IntegrationSettingsSection.Scout) },
+                                            modifier = if (hubEntryTargetSection == IntegrationSettingsSection.Scout) {
+                                                Modifier.focusRequester(hubEntryFocusRequester)
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
                                     }
-                                )
-                            }
-                            item(key = "integration_hub_animeskip") {
-                                SettingsActionRow(
-                                    title = "Anime-Skip",
-                                    subtitle = stringResource(R.string.settings_animeskip_subtitle),
-                                    leadingIcon = Icons.Default.FastForward,
-                                    onClick = { onSelectSection(IntegrationSettingsSection.AnimeSkip) },
-                                    modifier = if (hubEntryTargetSection == IntegrationSettingsSection.AnimeSkip) {
-                                        Modifier.focusRequester(hubEntryFocusRequester)
-                                    } else {
-                                        Modifier
-                                    }
-                                )
+                                    SettingsActionRow(
+                                        title = stringResource(R.string.party_title),
+                                        subtitle = stringResource(R.string.party_settings_row_subtitle),
+                                        leadingIcon = Icons.Default.Groups,
+                                        onClick = onNavigateToWatchParty
+                                    )
+                                }
                             }
                         }
                         SettingsVerticalScrollIndicators(state = integrationHubState)
@@ -1519,6 +1614,12 @@ private fun IntegrationSettingsContent(
         IntegrationSettingsSection.Debrid -> {
             DebridSettingsContent(
                 initialFocusRequester = debridFocusRequester
+            )
+        }
+
+        IntegrationSettingsSection.Tracking -> {
+            TrackingSettingsContent(
+                initialFocusRequester = trackingFocusRequester
             )
         }
 
@@ -1536,6 +1637,13 @@ private fun IntegrationSettingsContent(
         IntegrationSettingsSection.AnimeSkip -> {
             AnimeSkipSettingsContent(
                 initialFocusRequester = animeSkipFocusRequester
+            )
+        }
+        IntegrationSettingsSection.Scout -> {
+            ScoutSettingsContent(
+                initialFocusRequester = scoutFocusRequester,
+                onOpenTaste = onNavigateToScoutTaste,
+                onOpenRoute = onNavigateToScoutRoute
             )
         }
     }

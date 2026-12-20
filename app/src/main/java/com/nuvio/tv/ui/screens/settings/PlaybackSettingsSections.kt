@@ -73,7 +73,16 @@ internal fun PlaybackSettingsSections(
     val qualityRulesFocusRequester = initialFocusRequester.takeIf { returnToQualityRules }
     val headerFocusRequester = initialFocusRequester.takeIf { !returnToQualityRules }
     val listState = rememberLazyListState()
-    val jumpTarget = LocalSettingsJump.current?.target?.entry?.playback
+    val jumpTargetRaw = LocalSettingsJump.current?.target?.entry?.playback
+    val jumpTarget = when (jumpTargetRaw) {
+        PlaybackSection.UP_NEXT,
+        PlaybackSection.SKIP_SEGMENTS,
+        PlaybackSection.PLAYER_INTERFACE,
+        PlaybackSection.REMOTE_BUTTONS -> PlaybackSection.STREAM_SELECTION
+        PlaybackSection.BUFFER_NETWORK,
+        PlaybackSection.P2P -> PlaybackSection.PLAYER
+        else -> jumpTargetRaw
+    }
     LaunchedEffect(jumpTarget) {
         if (jumpTarget != null && jumpTarget.name !in expandedSections) expandedSections = expandedSections + jumpTarget.name
     }
@@ -88,9 +97,27 @@ internal fun PlaybackSettingsSections(
         ) {
             items(items = sections, key = { it.name }) { section ->
                 val expanded = section.name in expandedSections
+                val sectionTitle = when (section) {
+                    PlaybackSection.VIDEO -> "Hình ảnh & VS10"
+                    PlaybackSection.AUDIO -> stringResource(section.title)
+                    PlaybackSection.SUBTITLES -> stringResource(section.title)
+                    PlaybackSection.TTS -> "Thuyết minh (TTS)"
+                    PlaybackSection.STREAM_SELECTION -> "Tự động phát & Điều khiển"
+                    PlaybackSection.PLAYER -> "Trình phát & Bộ đệm"
+                    else -> stringResource(section.title)
+                }
+                val sectionDescription = when (section) {
+                    PlaybackSection.VIDEO -> "VS10, tần số quét (AFR), độ sáng phụ đề HDR & chuyên sâu"
+                    PlaybackSection.AUDIO -> stringResource(section.description)
+                    PlaybackSection.SUBTITLES -> "Ngôn ngữ, cỡ chữ, màu sắc, phụ đề addon & chuyên sâu"
+                    PlaybackSection.TTS -> "Tự đọc phụ đề tiếng Việt, giọng đọc, tốc độ & ấm tiếng"
+                    PlaybackSection.STREAM_SELECTION -> "Chọn nguồn, tập tiếp theo, bỏ qua intro, giao diện phát & phím bấm"
+                    PlaybackSection.PLAYER -> "Chọn ExoPlayer / MPV, bộ đệm mạng & P2P"
+                    else -> stringResource(section.description)
+                }
                 SettingsCollapsibleSection(
-                    title = stringResource(section.title),
-                    description = stringResource(section.description),
+                    title = sectionTitle,
+                    description = sectionDescription,
                     icon = section.icon,
                     expanded = expanded,
                     onToggle = {
@@ -105,6 +132,7 @@ internal fun PlaybackSettingsSections(
                 ) {
                     PlaybackSectionContent(
                         section = section,
+                        isTv = isTv,
                         playerSettings = playerSettings,
                         p2p = p2p,
                         transparentLetterbox = transparentLetterbox,
@@ -116,7 +144,8 @@ internal fun PlaybackSettingsSections(
                         onClearTorrentCache = onClearTorrentCache,
                         onOpenConnectedServices = onOpenConnectedServices,
                         onShowControlLayoutEditor = onShowControlLayoutEditor,
-                        qualityRulesFocusRequester = qualityRulesFocusRequester
+                        qualityRulesFocusRequester = qualityRulesFocusRequester,
+                        rawJumpTarget = jumpTargetRaw
                     )
                 }
             }
@@ -128,6 +157,7 @@ internal fun PlaybackSettingsSections(
 @Composable
 private fun PlaybackSectionContent(
     section: PlaybackSection,
+    isTv: Boolean,
     playerSettings: PlayerSettings,
     p2p: P2pSettingsUi,
     transparentLetterbox: Boolean,
@@ -139,45 +169,84 @@ private fun PlaybackSectionContent(
     onClearTorrentCache: () -> Unit,
     onOpenConnectedServices: (() -> Unit)?,
     onShowControlLayoutEditor: (() -> Unit)?,
-    qualityRulesFocusRequester: FocusRequester?
+    qualityRulesFocusRequester: FocusRequester?,
+    rawJumpTarget: PlaybackSection?
 ) {
     when (section) {
-        PlaybackSection.PLAYER -> PlaybackPlayerSection(playerSettings, releaseDecoderOnBackground, onUpdate, onOpenDialog)
-        PlaybackSection.STREAM_SELECTION -> PlaybackStreamSelectionSection(
-            playerSettings,
-            onUpdate,
-            onOpenDialog,
-            onOpenConnectedServices,
-            qualityRulesFocusRequester
-        )
-        PlaybackSection.UP_NEXT -> PlaybackUpNextSection(playerSettings, onUpdate, onOpenDialog)
-        PlaybackSection.SKIP_SEGMENTS -> PlaybackSkipSegmentsSection(playerSettings, onUpdate)
-        PlaybackSection.PLAYER_INTERFACE -> {
-            SettingsActionRow(
-                title = stringResource(R.string.playback_seeking),
-                subtitle = null,
-                value = stringResource(seekingLabel(playerSettings.seekingMode)),
-                enabled = playerSettings.playerPreference != PlayerPreference.EXTERNAL,
-                onClick = { onOpenDialog(PlaybackDialog.SEEKING) }
-            )
-            PlaybackThumbnailRows(playerSettings, onOpenDialog)
-            PlaybackPlayerInterfaceSection(playerSettings, onUpdate)
-            SettingsActionRow(
-                title = stringResource(R.string.player_layout_title),
-                subtitle = stringResource(R.string.player_layout_settings_subtitle),
-                onClick = { onShowControlLayoutEditor?.invoke() },
-                enabled = onShowControlLayoutEditor != null
-            )
-        }
-        PlaybackSection.REMOTE_BUTTONS -> PlaybackRemoteButtonsSection(remoteButtons) { map ->
-            onUpdate { setRemoteButtons(map) }
-        }
+        PlaybackSection.VIDEO -> PlaybackVideoSection(playerSettings, transparentLetterbox, onUpdate, onOpenDialog)
         PlaybackSection.AUDIO -> PlaybackAudioSection(playerSettings, onUpdate, onOpenDialog)
         PlaybackSection.SUBTITLES -> PlaybackSubtitlesSection(playerSettings, onUpdate, onOpenDialog)
         PlaybackSection.TTS -> PlaybackTtsSection()
-        PlaybackSection.VIDEO -> PlaybackVideoSection(playerSettings, transparentLetterbox, onUpdate, onOpenDialog)
-        PlaybackSection.BUFFER_NETWORK -> PlaybackBufferNetworkSection(playerSettings, onUpdate, onMemorySettingChanged)
-        PlaybackSection.P2P -> PlaybackP2pSection(p2p, onUpdate, onOpenDialog, onClearTorrentCache)
+        PlaybackSection.STREAM_SELECTION -> {
+            val autoExpandControls = rawJumpTarget in setOf(
+                PlaybackSection.SKIP_SEGMENTS,
+                PlaybackSection.PLAYER_INTERFACE,
+                PlaybackSection.REMOTE_BUTTONS
+            )
+            var controlsExpanded by rememberSaveable { mutableStateOf(autoExpandControls) }
+            LaunchedEffect(autoExpandControls) {
+                if (autoExpandControls) controlsExpanded = true
+            }
+            PlaybackStreamSelectionSection(
+                playerSettings,
+                onUpdate,
+                onOpenDialog,
+                onOpenConnectedServices,
+                qualityRulesFocusRequester
+            )
+            PlaybackUpNextSection(playerSettings, onUpdate, onOpenDialog)
+            SettingsCollapsibleSection(
+                title = "Bỏ qua đoạn, Giao diện phát & Điều khiển chuyên sâu",
+                description = "Tự bỏ qua intro/outro, tua phim, ảnh xem trước, bố cục nút & phím Remote",
+                expanded = controlsExpanded,
+                onToggle = { controlsExpanded = !controlsExpanded }
+            ) {
+                PlaybackSkipSegmentsSection(playerSettings, onUpdate)
+                SettingsActionRow(
+                    title = stringResource(R.string.playback_seeking),
+                    subtitle = null,
+                    value = stringResource(seekingLabel(playerSettings.seekingMode)),
+                    enabled = playerSettings.playerPreference != PlayerPreference.EXTERNAL,
+                    onClick = { onOpenDialog(PlaybackDialog.SEEKING) }
+                )
+                PlaybackThumbnailRows(playerSettings, onOpenDialog)
+                PlaybackPlayerInterfaceSection(playerSettings, onUpdate)
+                SettingsActionRow(
+                    title = stringResource(R.string.player_layout_title),
+                    subtitle = stringResource(R.string.player_layout_settings_subtitle),
+                    onClick = { onShowControlLayoutEditor?.invoke() },
+                    enabled = onShowControlLayoutEditor != null
+                )
+                if (isTv) {
+                    PlaybackRemoteButtonsSection(remoteButtons) { map ->
+                        onUpdate { setRemoteButtons(map) }
+                    }
+                }
+            }
+        }
+        PlaybackSection.PLAYER -> {
+            val autoExpandAdvanced = rawJumpTarget in setOf(
+                PlaybackSection.BUFFER_NETWORK,
+                PlaybackSection.P2P
+            )
+            var networkExpanded by rememberSaveable { mutableStateOf(autoExpandAdvanced) }
+            LaunchedEffect(autoExpandAdvanced) {
+                if (autoExpandAdvanced) networkExpanded = true
+            }
+            PlaybackPlayerSection(playerSettings, releaseDecoderOnBackground, onUpdate, onOpenDialog)
+            SettingsCollapsibleSection(
+                title = "Bộ đệm, Mạng & P2P chuyên sâu",
+                description = "Chỉnh bộ nhớ đệm, tốc độ tải song song, Local Proxy & Torrent P2P",
+                expanded = networkExpanded,
+                onToggle = { networkExpanded = !networkExpanded }
+            ) {
+                if (playerSettings.usesExoPlayerEngine) {
+                    PlaybackBufferNetworkSection(playerSettings, onUpdate, onMemorySettingChanged)
+                }
+                PlaybackP2pSection(p2p, onUpdate, onOpenDialog, onClearTorrentCache)
+            }
+        }
+        else -> Unit
     }
 }
 

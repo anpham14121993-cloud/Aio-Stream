@@ -196,8 +196,11 @@ internal fun PlaybackVideoSection(
         }
     }
 
-    if (com.nuvio.tv.ui.monolith.isTvFormFactor()) {
-        val displayCapabilities = rememberDisplayCapabilities()
+    val isTv = com.nuvio.tv.ui.monolith.isTvFormFactor()
+    val displayCapabilities = if (isTv) rememberDisplayCapabilities() else null
+    var advancedVideoExpanded by remember { mutableStateOf(false) }
+
+    if (isTv && displayCapabilities != null) {
         val frameRateFocusRequester = remember { FocusRequester() }
         val resolutionSwitchingSupported = !displayCapabilities.apiSupported ||
             displayCapabilities.supportsResolutionSwitching
@@ -233,31 +236,6 @@ internal fun PlaybackVideoSection(
             titleTrailingIconTint = NuvioTheme.colors.Warning,
             enabled = enabled
         )
-        if (settings.frameRateMatchingMode != FrameRateMatchingMode.OFF && displayCapabilities.offersSeamlessRates) {
-            SettingsToggleRow(
-                title = stringResource(R.string.playback_afr_seamless_switch),
-                subtitle = stringResource(R.string.playback_afr_seamless_switch_sub),
-                checked = settings.afrAllowSeamlessSwitch,
-                onToggle = { onUpdate { setAfrAllowSeamlessSwitch(!settings.afrAllowSeamlessSwitch) } },
-                enabled = enabled
-            )
-        }
-        if (settings.frameRateMatchingMode != FrameRateMatchingMode.OFF) {
-            SettingsActionRow(
-                title = stringResource(R.string.playback_afr_settle_delay),
-                subtitle = stringResource(R.string.playback_afr_settle_delay_sub),
-                value = afrSettleDelayLabel(settings.afrSettleDelaySeconds),
-                enabled = enabled,
-                onClick = { onOpenDialog(PlaybackDialog.AFR_SETTLE_DELAY) }
-            )
-            SettingsToggleRow(
-                title = stringResource(R.string.playback_afr_allow_low_rates),
-                subtitle = stringResource(R.string.playback_afr_allow_low_rates_sub),
-                checked = settings.afrAllowLowRates,
-                onToggle = { onUpdate { setAfrAllowLowRates(!settings.afrAllowLowRates) } },
-                enabled = enabled
-            )
-        }
         AfrCapabilityWarningCard(
             snapshot = displayCapabilities,
             afrModeOn = settings.frameRateMatchingMode != FrameRateMatchingMode.OFF,
@@ -269,86 +247,122 @@ internal fun PlaybackVideoSection(
         )
     }
 
-    if (settings.usesExoPlayerEngine) {
-        val dv81Conversion = settings.dv7HandlingMode == Dv7HandlingMode.DV81_LIBDOVI
-        SettingsSectionLabel(text = stringResource(R.string.playback_dv_hdr_label))
-        SettingsActionRow(
-            title = stringResource(R.string.dv7_handling_title),
-            subtitle = null,
-            value = dv7HandlingModeLabel(dv7ModeShown(settings.dv7HandlingMode, rememberNativeFelUsable())),
-            enabled = enabled,
-            onClick = { onOpenDialog(PlaybackDialog.DV7_HANDLING_MODE) }
-        )
-        if (rememberDvOutputRowShown()) {
-            SettingsActionRow(
-                title = stringResource(R.string.dv_output_title),
-                subtitle = stringResource(R.string.dv_output_sub),
-                value = stringResource(if (settings.dvOutputBoxHdr10) R.string.dv_output_box else R.string.dv_output_tv_short),
-                enabled = enabled,
-                onClick = { onOpenDialog(PlaybackDialog.DV_OUTPUT) }
-            )
-        }
-        if (dv81Conversion) {
-            SettingsToggleRow(
-                title = stringResource(R.string.audio_dv5_to_dv81_title),
-                subtitle = stringResource(R.string.audio_dv5_to_dv81_sub),
-                checked = settings.dv5ToDv81Enabled,
-                onToggle = { onUpdate { setDv5ToDv81Enabled(!settings.dv5ToDv81Enabled) } },
-                enabled = enabled
-            )
-        }
-        SettingsToggleRow(
-            title = stringResource(R.string.audio_strip_hdr10plus_title),
-            subtitle = stringResource(R.string.audio_strip_hdr10plus_sub),
-            checked = settings.stripHdr10PlusSei,
-            onToggle = { onUpdate { setStripHdr10PlusSei(!settings.stripHdr10PlusSei) } },
-            enabled = enabled
-        )
-        SettingsToggleRow(
-            title = stringResource(R.string.audio_inject_hdr10_sei_title),
-            subtitle = stringResource(R.string.audio_inject_hdr10_sei_sub),
-            checked = settings.injectHdr10MetadataOnStrip,
-            onToggle = { onUpdate { setInjectHdr10MetadataOnStrip(!settings.injectHdr10MetadataOnStrip) } },
-            enabled = enabled && (
-                settings.dv7HandlingMode == Dv7HandlingMode.STRIP_DV ||
-                    settings.dv7HandlingMode == Dv7HandlingMode.HDR10_BASE_LAYER
+    val hasAdvancedVideo = (isTv && settings.frameRateMatchingMode != FrameRateMatchingMode.OFF) ||
+        settings.usesExoPlayerEngine || settings.usesMpvEngine
+    if (hasAdvancedVideo) {
+        SettingsCollapsibleSection(
+            title = "Tùy chỉnh hình ảnh chuyên sâu",
+            description = "AFR nâng cao, DV7/DV5, HDR10+ SEI, viền đen & giải mã MPV",
+            expanded = advancedVideoExpanded,
+            onToggle = { advancedVideoExpanded = !advancedVideoExpanded }
+        ) {
+            if (isTv && displayCapabilities != null && settings.frameRateMatchingMode != FrameRateMatchingMode.OFF) {
+                if (displayCapabilities.offersSeamlessRates) {
+                    SettingsToggleRow(
+                        title = stringResource(R.string.playback_afr_seamless_switch),
+                        subtitle = stringResource(R.string.playback_afr_seamless_switch_sub),
+                        checked = settings.afrAllowSeamlessSwitch,
+                        onToggle = { onUpdate { setAfrAllowSeamlessSwitch(!settings.afrAllowSeamlessSwitch) } },
+                        enabled = enabled
+                    )
+                }
+                SettingsActionRow(
+                    title = stringResource(R.string.playback_afr_settle_delay),
+                    subtitle = stringResource(R.string.playback_afr_settle_delay_sub),
+                    value = afrSettleDelayLabel(settings.afrSettleDelaySeconds),
+                    enabled = enabled,
+                    onClick = { onOpenDialog(PlaybackDialog.AFR_SETTLE_DELAY) }
                 )
-        )
-        SettingsToggleRow(
-            title = stringResource(R.string.playback_true_black_letterbox),
-            subtitle = stringResource(R.string.playback_true_black_letterbox_sub),
-            checked = transparentLetterbox,
-            onToggle = { onUpdate { setTransparentLetterbox(!transparentLetterbox) } },
-            enabled = enabled
-        )
+                SettingsToggleRow(
+                    title = stringResource(R.string.playback_afr_allow_low_rates),
+                    subtitle = stringResource(R.string.playback_afr_allow_low_rates_sub),
+                    checked = settings.afrAllowLowRates,
+                    onToggle = { onUpdate { setAfrAllowLowRates(!settings.afrAllowLowRates) } },
+                    enabled = enabled
+                )
+            }
 
-    }
+            if (settings.usesExoPlayerEngine) {
+                val dv81Conversion = settings.dv7HandlingMode == Dv7HandlingMode.DV81_LIBDOVI
+                SettingsSectionLabel(text = stringResource(R.string.playback_dv_hdr_label))
+                SettingsActionRow(
+                    title = stringResource(R.string.dv7_handling_title),
+                    subtitle = null,
+                    value = dv7HandlingModeLabel(dv7ModeShown(settings.dv7HandlingMode, rememberNativeFelUsable())),
+                    enabled = enabled,
+                    onClick = { onOpenDialog(PlaybackDialog.DV7_HANDLING_MODE) }
+                )
+                if (rememberDvOutputRowShown()) {
+                    SettingsActionRow(
+                        title = stringResource(R.string.dv_output_title),
+                        subtitle = stringResource(R.string.dv_output_sub),
+                        value = stringResource(if (settings.dvOutputBoxHdr10) R.string.dv_output_box else R.string.dv_output_tv_short),
+                        enabled = enabled,
+                        onClick = { onOpenDialog(PlaybackDialog.DV_OUTPUT) }
+                    )
+                }
+                if (dv81Conversion) {
+                    SettingsToggleRow(
+                        title = stringResource(R.string.audio_dv5_to_dv81_title),
+                        subtitle = stringResource(R.string.audio_dv5_to_dv81_sub),
+                        checked = settings.dv5ToDv81Enabled,
+                        onToggle = { onUpdate { setDv5ToDv81Enabled(!settings.dv5ToDv81Enabled) } },
+                        enabled = enabled
+                    )
+                }
+                SettingsToggleRow(
+                    title = stringResource(R.string.audio_strip_hdr10plus_title),
+                    subtitle = stringResource(R.string.audio_strip_hdr10plus_sub),
+                    checked = settings.stripHdr10PlusSei,
+                    onToggle = { onUpdate { setStripHdr10PlusSei(!settings.stripHdr10PlusSei) } },
+                    enabled = enabled
+                )
+                SettingsToggleRow(
+                    title = stringResource(R.string.audio_inject_hdr10_sei_title),
+                    subtitle = stringResource(R.string.audio_inject_hdr10_sei_sub),
+                    checked = settings.injectHdr10MetadataOnStrip,
+                    onToggle = { onUpdate { setInjectHdr10MetadataOnStrip(!settings.injectHdr10MetadataOnStrip) } },
+                    enabled = enabled && (
+                        settings.dv7HandlingMode == Dv7HandlingMode.STRIP_DV ||
+                            settings.dv7HandlingMode == Dv7HandlingMode.HDR10_BASE_LAYER
+                        )
+                )
+                SettingsToggleRow(
+                    title = stringResource(R.string.playback_true_black_letterbox),
+                    subtitle = stringResource(R.string.playback_true_black_letterbox_sub),
+                    checked = transparentLetterbox,
+                    onToggle = { onUpdate { setTransparentLetterbox(!transparentLetterbox) } },
+                    enabled = enabled
+                )
+            }
 
-    if (settings.usesMpvEngine) {
-        SettingsSectionLabel(text = stringResource(R.string.playback_mpv_decoding_label))
-        SettingsActionRow(
-            title = stringResource(R.string.audio_mpv_hwdec_title),
-            subtitle = null,
-            value = mpvHardwareDecodeModeLabel(settings.mpvHardwareDecodeMode),
-            enabled = enabled,
-            onClick = { onOpenDialog(PlaybackDialog.MPV_HARDWARE_DECODE_MODE) }
-        )
-        SettingsActionRow(
-            title = stringResource(R.string.mpv_direct_decode_title),
-            subtitle = stringResource(R.string.mpv_direct_decode_subtitle),
-            value = mpvDirectDecodeModeLabel(settings.mpvDirectDecodeMode),
-            enabled = enabled,
-            onClick = { onOpenDialog(PlaybackDialog.MPV_DIRECT_DECODE_MODE) }
-        )
-        SettingsToggleRow(
-            title = stringResource(R.string.audio_mpv_hi10p_gnext_sw_title),
-            subtitle = stringResource(R.string.audio_mpv_hi10p_gnext_sw_subtitle),
-            checked = settings.mpvHi10pGnextSoftwareFallbackEnabled,
-            onToggle = {
-                onUpdate { setMpvHi10pGnextSoftwareFallbackEnabled(!settings.mpvHi10pGnextSoftwareFallbackEnabled) }
-            },
-            enabled = enabled
-        )
+            if (settings.usesMpvEngine) {
+                SettingsSectionLabel(text = stringResource(R.string.playback_mpv_decoding_label))
+                SettingsActionRow(
+                    title = stringResource(R.string.audio_mpv_hwdec_title),
+                    subtitle = null,
+                    value = mpvHardwareDecodeModeLabel(settings.mpvHardwareDecodeMode),
+                    enabled = enabled,
+                    onClick = { onOpenDialog(PlaybackDialog.MPV_HARDWARE_DECODE_MODE) }
+                )
+                SettingsActionRow(
+                    title = stringResource(R.string.mpv_direct_decode_title),
+                    subtitle = stringResource(R.string.mpv_direct_decode_subtitle),
+                    value = mpvDirectDecodeModeLabel(settings.mpvDirectDecodeMode),
+                    enabled = enabled,
+                    onClick = { onOpenDialog(PlaybackDialog.MPV_DIRECT_DECODE_MODE) }
+                )
+                SettingsToggleRow(
+                    title = stringResource(R.string.audio_mpv_hi10p_gnext_sw_title),
+                    subtitle = stringResource(R.string.audio_mpv_hi10p_gnext_sw_subtitle),
+                    checked = settings.mpvHi10pGnextSoftwareFallbackEnabled,
+                    onToggle = {
+                        onUpdate { setMpvHi10pGnextSoftwareFallbackEnabled(!settings.mpvHi10pGnextSoftwareFallbackEnabled) }
+                    },
+                    enabled = enabled
+                )
+            }
+        }
     }
 }
 

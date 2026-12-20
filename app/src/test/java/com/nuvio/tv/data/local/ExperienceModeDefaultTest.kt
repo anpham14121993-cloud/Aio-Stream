@@ -16,8 +16,8 @@ class ExperienceModeDefaultTest {
     }
 
     @Test
-    fun `essential picked from settings stays essential`() {
-        assertEquals(ExperienceMode.ESSENTIAL, resolveExperienceMode("ESSENTIAL", essentialChosen = true))
+    fun `legacy essential preference resolves to advanced`() {
+        assertEquals(ExperienceMode.ADVANCED, resolveExperienceMode("ESSENTIAL", essentialChosen = true))
     }
 
     @Test

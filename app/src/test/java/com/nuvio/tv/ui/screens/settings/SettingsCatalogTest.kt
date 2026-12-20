@@ -18,22 +18,22 @@ class SettingsCatalogTest {
         assertEquals(
             listOf(
                 SettingsCategory.ACCOUNT,
-                SettingsCategory.PROFILES,
                 SettingsCategory.APPEARANCE,
-                SettingsCategory.LAYOUT,
-                SettingsCategory.CONTENT_DISCOVERY,
-                SettingsCategory.PLAYBACK,
                 SettingsCategory.INTEGRATION,
-                SettingsCategory.TRACKING,
+                SettingsCategory.PLAYBACK,
                 SettingsCategory.ADVANCED,
                 SettingsCategory.ABOUT,
                 SettingsCategory.DEBUG
             ),
-            categories - SettingsCategory.SCOUT
+            categories
         )
         assertFalse(SettingsCategory.SEARCH in categories)
         assertFalse(SettingsCategory.BACKUP in categories)
-        assertEquals(com.nuvio.tv.domain.model.ScoutFeature.available, SettingsCategory.SCOUT in categories)
+        assertFalse(SettingsCategory.PROFILES in categories)
+        assertFalse(SettingsCategory.LAYOUT in categories)
+        assertFalse(SettingsCategory.CONTENT_DISCOVERY in categories)
+        assertFalse(SettingsCategory.TRACKING in categories)
+        assertFalse(SettingsCategory.SCOUT in categories)
     }
 
     @Test
@@ -49,7 +49,7 @@ class SettingsCatalogTest {
         assertFalse(SettingsCategory.SEARCH in categories)
         assertFalse(SettingsCategory.BACKUP in categories)
         assertEquals(SettingsCategory.APPEARANCE, categories.first())
-        assertEquals(SettingsCategory.LAYOUT, categories[1])
+        assertEquals(SettingsCategory.INTEGRATION, categories[1])
     }
 
     @Test
@@ -103,8 +103,8 @@ class SettingsCatalogTest {
         assertEquals(
             listOf(
                 SettingsCategory.APPEARANCE,
-                SettingsCategory.CONTENT_DISCOVERY,
                 SettingsCategory.INTEGRATION,
+                SettingsCategory.PLAYBACK,
                 SettingsCategory.ADVANCED
             ),
             dividerBefore
@@ -120,7 +120,7 @@ class SettingsCatalogTest {
             isDebugBuild = false
         )
         assertFalse(categories.startsNewGroup(0))
-        assertTrue(categories.startsNewGroup(categories.indexOf(SettingsCategory.CONTENT_DISCOVERY)))
+        assertTrue(categories.startsNewGroup(categories.indexOf(SettingsCategory.INTEGRATION)))
     }
 
     private fun allCombinations(): List<List<SettingsCategory>> =

@@ -40,6 +40,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -111,7 +112,8 @@ fun ThemeSettingsContent(
     viewModel: ThemeSettingsViewModel = hiltViewModel(),
     initialFocusRequester: FocusRequester? = null,
     @Suppress("UNUSED_PARAMETER")
-    onNavigateToSignIn: (() -> Unit)? = null
+    onNavigateToSignIn: (() -> Unit)? = null,
+    onOpenLayoutSettings: (() -> Unit)? = null
 ) {
     val isV2 = com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -256,6 +258,17 @@ fun ThemeSettingsContent(
                 }
             }
 
+            if (onOpenLayoutSettings != null) {
+                SettingsGroupCard(modifier = Modifier.fillMaxWidth()) {
+                    SettingsActionRow(
+                        title = "Bố cục trang chủ & Tùy biến giao diện",
+                        subtitle = "Kiểu màn hình chính, Tiếp tục xem, cỡ poster, thẻ phim và lịch",
+                        leadingIcon = Icons.Default.GridView,
+                        onClick = onOpenLayoutSettings
+                    )
+                }
+            }
+
             SettingsGroupCard(
                 modifier = Modifier.fillMaxWidth(),
                 title = stringResource(R.string.appearance_screensaver_group_title),
@@ -359,6 +372,17 @@ fun ThemeSettingsContent(
                             }
                         },
                         onFocused = {}
+                    )
+                }
+            }
+
+            if (onOpenLayoutSettings != null) {
+                SettingsGroupCard(modifier = Modifier.fillMaxWidth()) {
+                    SettingsActionRow(
+                        title = "Bố cục trang chủ & Tùy biến giao diện",
+                        subtitle = "Kiểu màn hình chính, Tiếp tục xem, cỡ poster, thẻ phim và lịch",
+                        leadingIcon = Icons.Default.GridView,
+                        onClick = onOpenLayoutSettings
                     )
                 }
             }

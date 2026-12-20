@@ -41,13 +41,16 @@ internal enum class PlaybackSection(
 }
 
 internal fun visiblePlaybackSections(
-    settings: PlayerSettings,
-    isTv: Boolean = true
-): List<PlaybackSection> =
-    PlaybackSection.entries.filter { section ->
-        (section != PlaybackSection.BUFFER_NETWORK || settings.usesExoPlayerEngine) &&
-            (isTv || section != PlaybackSection.REMOTE_BUTTONS)
-    }
+    @Suppress("UNUSED_PARAMETER") settings: PlayerSettings,
+    @Suppress("UNUSED_PARAMETER") isTv: Boolean = true
+): List<PlaybackSection> = listOf(
+    PlaybackSection.VIDEO,
+    PlaybackSection.AUDIO,
+    PlaybackSection.SUBTITLES,
+    PlaybackSection.TTS,
+    PlaybackSection.STREAM_SELECTION,
+    PlaybackSection.PLAYER
+)
 
 internal val PlayerSettings.usesExoPlayerEngine: Boolean
     get() = internalPlayerEngine == InternalPlayerEngine.EXOPLAYER ||

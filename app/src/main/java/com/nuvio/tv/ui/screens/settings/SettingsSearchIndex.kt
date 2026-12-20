@@ -103,7 +103,6 @@ internal val SETTINGS_SEARCH_ENTRIES: List<SettingsSearchEntry> = listOf(
     SettingsSearchEntry(R.string.mdblist_requests_title, R.string.mdblist_requests_subtitle, SettingsCategory.INTEGRATION, integration = IntegrationSettingsSection.MdbList),
     SettingsSearchEntry(R.string.trakt_watch_progress_title, R.string.trakt_watch_progress_subtitle, SettingsCategory.INTEGRATION, integration = IntegrationSettingsSection.MdbList),
     SettingsSearchEntry(R.string.mdblist_show_on_hero_title, R.string.mdblist_show_on_hero_subtitle, SettingsCategory.INTEGRATION, integration = IntegrationSettingsSection.MdbList),
-    SettingsSearchEntry(R.string.experience_mode_switch_to_essential, R.string.experience_mode_switch_to_essential_subtitle, SettingsCategory.ADVANCED, modes = SettingsSearchModes.ADVANCED),
     SettingsSearchEntry(R.string.advanced_fast_horizontal_navigation, R.string.advanced_fast_horizontal_navigation_subtitle, SettingsCategory.ADVANCED, modes = SettingsSearchModes.ADVANCED),
     SettingsSearchEntry(R.string.advanced_nuvio_focus_scroll, R.string.advanced_nuvio_focus_scroll_subtitle, SettingsCategory.ADVANCED, modes = SettingsSearchModes.ADVANCED),
     SettingsSearchEntry(R.string.advanced_quiet_for_launchers, R.string.advanced_quiet_for_launchers_subtitle, SettingsCategory.ADVANCED, modes = SettingsSearchModes.ADVANCED),

@@ -10,21 +10,22 @@ internal enum class SettingsRailGroup {
 }
 
 internal enum class SettingsCategory(val group: SettingsRailGroup) {
-    SEARCH(SettingsRailGroup.FIND),
     ACCOUNT(SettingsRailGroup.YOU),
-    PROFILES(SettingsRailGroup.YOU),
     APPEARANCE(SettingsRailGroup.LOOK),
-    LAYOUT(SettingsRailGroup.LOOK),
-    CONTENT_DISCOVERY(SettingsRailGroup.WATCH),
-    PLAYBACK(SettingsRailGroup.WATCH),
-    SCOUT(SettingsRailGroup.WATCH),
     INTEGRATION(SettingsRailGroup.SERVICES),
-    TRACKING(SettingsRailGroup.SERVICES),
+    PLAYBACK(SettingsRailGroup.WATCH),
     ADVANCED(SettingsRailGroup.SYSTEM),
-    BACKUP(SettingsRailGroup.SYSTEM),
     REPORT(SettingsRailGroup.SYSTEM),
     ABOUT(SettingsRailGroup.SYSTEM),
     DEBUG(SettingsRailGroup.SYSTEM),
+    // Legacy categories kept for search-index/jump compatibility (merged into the 6 main categories above).
+    SEARCH(SettingsRailGroup.FIND),
+    PROFILES(SettingsRailGroup.YOU),
+    LAYOUT(SettingsRailGroup.LOOK),
+    CONTENT_DISCOVERY(SettingsRailGroup.WATCH),
+    SCOUT(SettingsRailGroup.WATCH),
+    TRACKING(SettingsRailGroup.SERVICES),
+    BACKUP(SettingsRailGroup.SYSTEM),
     EXPERIENCE(SettingsRailGroup.SYSTEM)
 }
 
@@ -35,15 +36,15 @@ internal fun visibleSettingsCategories(
     reportsAvailable: Boolean = false
 ): List<SettingsCategory> = SettingsCategory.entries.filter { category ->
     when (category) {
-        SettingsCategory.ACCOUNT,
-        SettingsCategory.PROFILES -> isPrimaryProfile
-        SettingsCategory.SEARCH,
-        SettingsCategory.BACKUP -> false
-        SettingsCategory.DEBUG -> isDebugBuild && !isEssentialMode
-        SettingsCategory.EXPERIENCE -> false
-        SettingsCategory.SCOUT -> com.nuvio.tv.domain.model.ScoutFeature.available
+        SettingsCategory.PLAYBACK,
+        SettingsCategory.INTEGRATION,
+        SettingsCategory.APPEARANCE,
+        SettingsCategory.ADVANCED,
+        SettingsCategory.ABOUT -> true
+        SettingsCategory.ACCOUNT -> isPrimaryProfile
         SettingsCategory.REPORT -> reportsAvailable
-        else -> true
+        SettingsCategory.DEBUG -> isDebugBuild && !isEssentialMode
+        else -> false
     }
 }
 

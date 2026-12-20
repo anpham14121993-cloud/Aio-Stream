@@ -62,6 +62,8 @@ internal fun PlaybackSubtitlesSection(
     val enabled = settings.playerPreference != PlayerPreference.EXTERNAL
     val languageSelectionEnabled = enabled || settings.externalPlayerForwardSubtitles
 
+    var advancedSubtitlesExpanded by remember { mutableStateOf(false) }
+
     SettingsSectionLabel(text = stringResource(R.string.sub_languages_label))
     SettingsActionRow(
         title = stringResource(R.string.sub_preferred_lang),
@@ -79,17 +81,6 @@ internal fun PlaybackSubtitlesSection(
         enabled = languageSelectionEnabled,
         onClick = { onOpenDialog(PlaybackDialog.SECONDARY_SUBTITLE_LANGUAGE) }
     )
-    SettingsActionRow(
-        title = stringResource(R.string.sub_tertiary_lang),
-        subtitle = null,
-        value = style.tertiaryPreferredLanguage
-            ?.let { code -> AVAILABLE_SUBTITLE_LANGUAGES.find { it.code == code }?.displayName }
-            ?: stringResource(R.string.sub_not_set),
-        enabled = languageSelectionEnabled,
-        onClick = { onOpenDialog(PlaybackDialog.TERTIARY_SUBTITLE_LANGUAGE) }
-    )
-    autoSyncSettingsItems(enabled = enabled) // AutoSync hook
-
     SettingsToggleRow(
         title = stringResource(R.string.sub_use_forced_subtitles),
         subtitle = stringResource(R.string.sub_use_forced_subtitles_desc),
@@ -98,31 +89,10 @@ internal fun PlaybackSubtitlesSection(
         enabled = enabled
     )
     SettingsToggleRow(
-        title = stringResource(R.string.sub_show_only_preferred_languages),
-        subtitle = stringResource(R.string.sub_show_only_preferred_languages_desc),
-        checked = style.showOnlyPreferredLanguages,
-        onToggle = { onUpdate { setSubtitleShowOnlyPreferredLanguages(!style.showOnlyPreferredLanguages) } },
-        enabled = enabled
-    )
-    SettingsToggleRow(
         title = stringResource(R.string.sub_addon_subtitles),
         subtitle = stringResource(R.string.sub_addon_subtitles_desc),
         checked = settings.addonSubtitlesEnabled,
         onToggle = { onUpdate { setAddonSubtitlesEnabled(!settings.addonSubtitlesEnabled) } },
-        enabled = enabled
-    )
-    SettingsToggleRow(
-        title = stringResource(R.string.sub_prefer_addon_subtitles),
-        subtitle = stringResource(R.string.sub_prefer_addon_subtitles_desc),
-        checked = style.preferAddonSubtitles,
-        onToggle = { onUpdate { setPreferAddonSubtitles(!style.preferAddonSubtitles) } },
-        enabled = enabled && settings.addonSubtitlesEnabled
-    )
-    SettingsToggleRow(
-        title = stringResource(R.string.sub_strip_sdh),
-        subtitle = stringResource(R.string.sub_strip_sdh_desc),
-        checked = style.stripSdh,
-        onToggle = { onUpdate { setSubtitleStripSdh(!style.stripSdh) } },
         enabled = enabled
     )
 
@@ -185,112 +155,150 @@ internal fun PlaybackSubtitlesSection(
         onClick = { onOpenDialog(PlaybackDialog.SUBTITLE_BACKGROUND_COLOR) },
         enabled = enabled
     )
-    var showOutlinePicker by remember { mutableStateOf(false) }
-    SettingsActionRow(
-        title = stringResource(R.string.subtitle_style_outline),
-        subtitle = stringResource(R.string.subtitle_outline_sub),
-        value = subtitleOutlineSizeName(style.effectiveOutlineSize),
-        enabled = enabled,
-        onClick = { showOutlinePicker = true }
-    )
-    if (showOutlinePicker && enabled) {
-        SubtitleOutlineSizeDialog(style.effectiveOutlineSize, { size -> onUpdate { setSubtitleOutlineSize(size) } }) {
-            showOutlinePicker = false
-        }
-    }
-    if (style.effectiveOutlineSize != SubtitleOutlineSize.OFF) {
-        ColorSettingsItem(
-            title = stringResource(R.string.sub_outline_color),
-            currentColor = Color(style.outlineColor),
-            onClick = { onOpenDialog(PlaybackDialog.SUBTITLE_OUTLINE_COLOR) },
-            enabled = enabled
-        )
-    }
-    SettingsToggleRow(
-        title = stringResource(R.string.subtitle_shadow),
-        subtitle = stringResource(R.string.subtitle_shadow_sub),
-        checked = style.effectiveShadowEnabled,
-        onToggle = { onUpdate { setSubtitleShadowEnabled(!style.effectiveShadowEnabled) } },
-        enabled = enabled
-    )
-    if (style.effectiveShadowEnabled) {
-        SliderSettingsItem(
-            title = stringResource(R.string.subtitle_shadow_opacity),
-            value = style.shadowOpacity,
-            valueText = "${style.shadowOpacity}%",
-            minValue = MIN_SUBTITLE_SHADOW_OPACITY,
-            maxValue = MAX_SUBTITLE_SHADOW_OPACITY,
-            step = 10,
-            onValueChange = { opacity -> onUpdate { setSubtitleShadowOpacity(opacity) } },
-            enabled = enabled
-        )
-        SliderSettingsItem(
-            title = stringResource(R.string.sub_shadow_size),
-            subtitle = stringResource(R.string.subtitle_shadow_size_sub),
-            value = style.shadowSize,
-            valueText = style.shadowSize.toString(),
-            minValue = MIN_SUBTITLE_SHADOW_SIZE,
-            maxValue = MAX_SUBTITLE_SHADOW_SIZE,
-            step = 1,
-            onValueChange = { size -> onUpdate { setSubtitleShadowSize(size) } },
-            enabled = enabled
-        )
-    }
-    SettingsToggleRow(
-        title = stringResource(R.string.sub_hdr_style),
-        subtitle = stringResource(R.string.sub_hdr_style_sub),
-        checked = style.hdrStyleEnabled,
-        onToggle = { onUpdate { setSubtitleHdrStyleEnabled(!style.hdrStyleEnabled) } },
-        enabled = enabled
-    )
-    if (style.hdrStyleEnabled) {
-        ColorSettingsItem(
-            title = stringResource(R.string.sub_hdr_text_color),
-            currentColor = Color(style.hdrTextColor),
-            onClick = { onOpenDialog(PlaybackDialog.SUBTITLE_HDR_TEXT_COLOR) },
-            enabled = enabled
-        )
-        SliderSettingsItem(
-            title = stringResource(R.string.sub_hdr_brightness),
-            value = style.hdrBrightness,
-            valueText = "${style.hdrBrightness}%",
-            minValue = SubtitleStyleSettings.HDR_BRIGHTNESS_MIN,
-            maxValue = SubtitleStyleSettings.HDR_BRIGHTNESS_MAX,
-            step = 5,
-            onValueChange = { brightness -> onUpdate { setSubtitleHdrBrightness(brightness) } },
-            enabled = enabled
-        )
-    }
 
-    SettingsSectionLabel(text = stringResource(R.string.sub_advanced_section))
-    SettingsToggleRow(
-        title = stringResource(R.string.sub_libass),
-        subtitle = stringResource(R.string.sub_libass_sub),
-        checked = settings.useLibass,
-        onToggle = { onUpdate { setUseLibass(!settings.useLibass) } },
-        enabled = enabled
-    )
-    if (settings.useLibass) {
+    SettingsCollapsibleSection(
+        title = "Phụ đề chuyên sâu",
+        description = "Ngôn ngữ thứ 3, Auto-sync, SDH, viền/bóng chữ, HDR & libass",
+        expanded = advancedSubtitlesExpanded,
+        onToggle = { advancedSubtitlesExpanded = !advancedSubtitlesExpanded }
+    ) {
         SettingsActionRow(
-            title = stringResource(R.string.sub_libass_render_mode),
-            subtitle = if (settings.effectiveTunnelingEnabled)
-                stringResource(R.string.sub_libass_render_mode_tunneled_sub)
-            else
-                stringResource(R.string.sub_libass_render_mode_sub),
-            value = if (settings.effectiveTunnelingEnabled)
-                libassRenderModeLabel(LibassRenderMode.OVERLAY)
-            else
-                libassRenderModeLabel(settings.libassRenderMode),
-            onClick = { onOpenDialog(PlaybackDialog.LIBASS_RENDER_MODE) },
-            enabled = !settings.effectiveTunnelingEnabled
+            title = stringResource(R.string.sub_tertiary_lang),
+            subtitle = null,
+            value = style.tertiaryPreferredLanguage
+                ?.let { code -> AVAILABLE_SUBTITLE_LANGUAGES.find { it.code == code }?.displayName }
+                ?: stringResource(R.string.sub_not_set),
+            enabled = languageSelectionEnabled,
+            onClick = { onOpenDialog(PlaybackDialog.TERTIARY_SUBTITLE_LANGUAGE) }
         )
-        SettingsActionRow(
-            title = stringResource(R.string.sub_libass_render_scale),
-            subtitle = stringResource(R.string.sub_libass_render_scale_sub),
-            value = settings.libassRenderScale.label,
-            onClick = { onOpenDialog(PlaybackDialog.LIBASS_RENDER_SCALE) },
+        autoSyncSettingsItems(enabled = enabled) // AutoSync hook
+        SettingsToggleRow(
+            title = stringResource(R.string.sub_show_only_preferred_languages),
+            subtitle = stringResource(R.string.sub_show_only_preferred_languages_desc),
+            checked = style.showOnlyPreferredLanguages,
+            onToggle = { onUpdate { setSubtitleShowOnlyPreferredLanguages(!style.showOnlyPreferredLanguages) } },
             enabled = enabled
         )
+        SettingsToggleRow(
+            title = stringResource(R.string.sub_prefer_addon_subtitles),
+            subtitle = stringResource(R.string.sub_prefer_addon_subtitles_desc),
+            checked = style.preferAddonSubtitles,
+            onToggle = { onUpdate { setPreferAddonSubtitles(!style.preferAddonSubtitles) } },
+            enabled = enabled && settings.addonSubtitlesEnabled
+        )
+        SettingsToggleRow(
+            title = stringResource(R.string.sub_strip_sdh),
+            subtitle = stringResource(R.string.sub_strip_sdh_desc),
+            checked = style.stripSdh,
+            onToggle = { onUpdate { setSubtitleStripSdh(!style.stripSdh) } },
+            enabled = enabled
+        )
+        var showOutlinePicker by remember { mutableStateOf(false) }
+        SettingsActionRow(
+            title = stringResource(R.string.subtitle_style_outline),
+            subtitle = stringResource(R.string.subtitle_outline_sub),
+            value = subtitleOutlineSizeName(style.effectiveOutlineSize),
+            enabled = enabled,
+            onClick = { showOutlinePicker = true }
+        )
+        if (showOutlinePicker && enabled) {
+            SubtitleOutlineSizeDialog(style.effectiveOutlineSize, { size -> onUpdate { setSubtitleOutlineSize(size) } }) {
+                showOutlinePicker = false
+            }
+        }
+        if (style.effectiveOutlineSize != SubtitleOutlineSize.OFF) {
+            ColorSettingsItem(
+                title = stringResource(R.string.sub_outline_color),
+                currentColor = Color(style.outlineColor),
+                onClick = { onOpenDialog(PlaybackDialog.SUBTITLE_OUTLINE_COLOR) },
+                enabled = enabled
+            )
+        }
+        SettingsToggleRow(
+            title = stringResource(R.string.subtitle_shadow),
+            subtitle = stringResource(R.string.subtitle_shadow_sub),
+            checked = style.effectiveShadowEnabled,
+            onToggle = { onUpdate { setSubtitleShadowEnabled(!style.effectiveShadowEnabled) } },
+            enabled = enabled
+        )
+        if (style.effectiveShadowEnabled) {
+            SliderSettingsItem(
+                title = stringResource(R.string.subtitle_shadow_opacity),
+                value = style.shadowOpacity,
+                valueText = "${style.shadowOpacity}%",
+                minValue = MIN_SUBTITLE_SHADOW_OPACITY,
+                maxValue = MAX_SUBTITLE_SHADOW_OPACITY,
+                step = 10,
+                onValueChange = { opacity -> onUpdate { setSubtitleShadowOpacity(opacity) } },
+                enabled = enabled
+            )
+            SliderSettingsItem(
+                title = stringResource(R.string.sub_shadow_size),
+                subtitle = stringResource(R.string.subtitle_shadow_size_sub),
+                value = style.shadowSize,
+                valueText = style.shadowSize.toString(),
+                minValue = MIN_SUBTITLE_SHADOW_SIZE,
+                maxValue = MAX_SUBTITLE_SHADOW_SIZE,
+                step = 1,
+                onValueChange = { size -> onUpdate { setSubtitleShadowSize(size) } },
+                enabled = enabled
+            )
+        }
+        SettingsToggleRow(
+            title = stringResource(R.string.sub_hdr_style),
+            subtitle = stringResource(R.string.sub_hdr_style_sub),
+            checked = style.hdrStyleEnabled,
+            onToggle = { onUpdate { setSubtitleHdrStyleEnabled(!style.hdrStyleEnabled) } },
+            enabled = enabled
+        )
+        if (style.hdrStyleEnabled) {
+            ColorSettingsItem(
+                title = stringResource(R.string.sub_hdr_text_color),
+                currentColor = Color(style.hdrTextColor),
+                onClick = { onOpenDialog(PlaybackDialog.SUBTITLE_HDR_TEXT_COLOR) },
+                enabled = enabled
+            )
+            SliderSettingsItem(
+                title = stringResource(R.string.sub_hdr_brightness),
+                value = style.hdrBrightness,
+                valueText = "${style.hdrBrightness}%",
+                minValue = SubtitleStyleSettings.HDR_BRIGHTNESS_MIN,
+                maxValue = SubtitleStyleSettings.HDR_BRIGHTNESS_MAX,
+                step = 5,
+                onValueChange = { brightness -> onUpdate { setSubtitleHdrBrightness(brightness) } },
+                enabled = enabled
+            )
+        }
+        SettingsSectionLabel(text = stringResource(R.string.sub_advanced_section))
+        SettingsToggleRow(
+            title = stringResource(R.string.sub_libass),
+            subtitle = stringResource(R.string.sub_libass_sub),
+            checked = settings.useLibass,
+            onToggle = { onUpdate { setUseLibass(!settings.useLibass) } },
+            enabled = enabled
+        )
+        if (settings.useLibass) {
+            SettingsActionRow(
+                title = stringResource(R.string.sub_libass_render_mode),
+                subtitle = if (settings.effectiveTunnelingEnabled)
+                    stringResource(R.string.sub_libass_render_mode_tunneled_sub)
+                else
+                    stringResource(R.string.sub_libass_render_mode_sub),
+                value = if (settings.effectiveTunnelingEnabled)
+                    libassRenderModeLabel(LibassRenderMode.OVERLAY)
+                else
+                    libassRenderModeLabel(settings.libassRenderMode),
+                onClick = { onOpenDialog(PlaybackDialog.LIBASS_RENDER_MODE) },
+                enabled = !settings.effectiveTunnelingEnabled
+            )
+            SettingsActionRow(
+                title = stringResource(R.string.sub_libass_render_scale),
+                subtitle = stringResource(R.string.sub_libass_render_scale_sub),
+                value = settings.libassRenderScale.label,
+                onClick = { onOpenDialog(PlaybackDialog.LIBASS_RENDER_SCALE) },
+                enabled = enabled
+            )
+        }
     }
 }
 

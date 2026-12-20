@@ -59,11 +59,23 @@ fun LayoutSettingsContent(
     val customPosterQrState by viewModel.customPosterQrState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val isTv = com.nuvio.tv.ui.monolith.isTvFormFactor()
-    val sections = visibleLayoutSections(
+    val allSections = visibleLayoutSections(
         essentialMode = essentialMode,
         focusedPosterHasOptions = uiState.focusedPosterHasOptions(),
         isTv = isTv
     )
+    val primarySections = remember(allSections, essentialMode) {
+        if (essentialMode) allSections
+        else allSections.filter { it == LayoutSection.HOME_LAYOUT || it == LayoutSection.CONTINUE_WATCHING }
+    }
+    val advancedSections = remember(allSections, essentialMode) {
+        if (essentialMode) emptyList()
+        else allSections.filter { it != LayoutSection.HOME_LAYOUT && it != LayoutSection.CONTINUE_WATCHING }
+    }
+    var showAdvancedLayout by rememberSaveable(essentialMode) { mutableStateOf(false) }
+    val sections = remember(primarySections, advancedSections, showAdvancedLayout) {
+        if (showAdvancedLayout) primarySections + advancedSections else primarySections
+    }
     var expandedSections by rememberSaveable(essentialMode) {
         mutableStateOf(if (essentialMode) listOf(LayoutSection.HOME_LAYOUT.name) else emptyList())
     }
@@ -94,8 +106,11 @@ fun LayoutSettingsContent(
             SettingsGroupCard(modifier = Modifier.fillMaxSize()) {
                 val listState = rememberLazyListState()
                 val jumpTarget = LocalSettingsJump.current?.target?.entry?.layout
-                LaunchedEffect(jumpTarget) {
-                    if (jumpTarget != null && jumpTarget.name !in expandedSections) expandedSections = expandedSections + jumpTarget.name
+                LaunchedEffect(jumpTarget, advancedSections) {
+                    if (jumpTarget != null) {
+                        if (jumpTarget in advancedSections) showAdvancedLayout = true
+                        if (jumpTarget.name !in expandedSections) expandedSections = expandedSections + jumpTarget.name
+                    }
                 }
                 SettingsJumpScroll(listState, SettingsCategory.LAYOUT, sections.indexOf(jumpTarget))
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -105,7 +120,7 @@ fun LayoutSettingsContent(
                         contentPadding = PaddingValues(bottom = 18.dp),
                         verticalArrangement = Arrangement.spacedBy(if (isV2Settings()) 4.dp else NuvioTheme.spacing.md)
                     ) {
-                        items(items = sections, key = { it.name }) { section ->
+                        items(items = primarySections, key = { it.name }) { section ->
                             val expanded = section.name in expandedSections
                             SettingsCollapsibleSection(
                                 title = stringResource(section.title),
@@ -119,7 +134,7 @@ fun LayoutSettingsContent(
                                         expandedSections + section.name
                                     }
                                 },
-                                focusRequester = if (section == sections.first()) initialFocusRequester else null,
+                                focusRequester = if (section == primarySections.first()) initialFocusRequester else null,
                                 modifier = Modifier.testTag(LayoutSettingsTestTags.section(section))
                             ) {
                                 LayoutSectionContent(
@@ -130,6 +145,44 @@ fun LayoutSettingsContent(
                                     customPosterQrFocusRequester = customPosterQrFocusRequester,
                                     streamBadgeQrFocusRequester = streamBadgeQrFocusRequester
                                 )
+                            }
+                        }
+                        if (advancedSections.isNotEmpty()) {
+                            item(key = "layout_advanced_toggle") {
+                                SettingsActionRow(
+                                    title = "Tùy biến giao diện chuyên sâu",
+                                    subtitle = "Nội dung trang chủ, sidebar, lịch, thẻ phim, poster & trang chi tiết",
+                                    value = if (showAdvancedLayout) "Thu gọn" else "Mở (${advancedSections.size})",
+                                    onClick = { showAdvancedLayout = !showAdvancedLayout }
+                                )
+                            }
+                        }
+                        if (showAdvancedLayout) {
+                            items(items = advancedSections, key = { it.name }) { section ->
+                                val expanded = section.name in expandedSections
+                                SettingsCollapsibleSection(
+                                    title = stringResource(section.title),
+                                    description = stringResource(section.description),
+                                    icon = section.icon,
+                                    expanded = expanded,
+                                    onToggle = {
+                                        expandedSections = if (expanded) {
+                                            expandedSections - section.name
+                                        } else {
+                                            expandedSections + section.name
+                                        }
+                                    },
+                                    modifier = Modifier.testTag(LayoutSettingsTestTags.section(section))
+                                ) {
+                                    LayoutSectionContent(
+                                        section = section,
+                                        uiState = uiState,
+                                        streamBadgeUiState = streamBadgeUiState,
+                                        viewModel = viewModel,
+                                        customPosterQrFocusRequester = customPosterQrFocusRequester,
+                                        streamBadgeQrFocusRequester = streamBadgeQrFocusRequester
+                                    )
+                                }
                             }
                         }
                     }

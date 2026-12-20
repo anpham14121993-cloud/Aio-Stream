@@ -74,6 +74,7 @@ internal fun PlaybackTtsSection() {
     val downloadStates by TtsModelManager.downloadStates.collectAsState()
     val previewState by TtsVoicePreviewPlayer.state.collectAsState()
     var activeDialogTarget by remember { mutableStateOf<PlaybackTtsVoiceTarget?>(null) }
+    var advancedTtsExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         TtsModelManager.refreshInstalled(context)
@@ -98,13 +99,6 @@ internal fun PlaybackTtsSection() {
         },
         checked = ttsSettings.enabled,
         onToggle = { prefs.setEnabled(!ttsSettings.enabled) }
-    )
-
-    SettingsToggleRow(
-        title = "Lồng tiếng 2 giọng (Nam / Nữ)",
-        subtitle = "Tự phân tích cao độ giọng gốc trong phim & thẻ [M]/[F]",
-        checked = ttsSettings.dualVoiceEnabled,
-        onToggle = { prefs.setDualVoiceEnabled(!ttsSettings.dualVoiceEnabled) }
     )
 
     if (!ttsSettings.dualVoiceEnabled) {
@@ -242,23 +236,35 @@ internal fun PlaybackTtsSection() {
         onToggle = { prefs.setHideSubtitlesOnTts(!ttsSettings.hideSubtitlesOnTts) }
     )
 
-    SettingsToggleRow(
-        title = "Giữ Passthrough âm thanh TV",
-        subtitle = if (ttsSettings.preserveTvPassthrough) {
-            "Giữ nguyên HDMI AC3/DTS/Atmos ra AVR/Soundbar (không giảm tiếng phim & không tách Nam/Nữ)"
-        } else {
-            "Tắt Passthrough để giải mã PCM: vừa giảm tiếng phim vừa tách giọng Nam/Nữ chính xác"
-        },
-        checked = ttsSettings.preserveTvPassthrough,
-        onToggle = { prefs.setPreserveTvPassthrough(!ttsSettings.preserveTvPassthrough) }
-    )
-
-    SettingsActionRow(
-        title = "Quản lý giọng đọc Offline (Piper ONNX)",
-        subtitle = "Nghe thử, tải hoặc xóa các gói giọng đọc AI tiếng Việt (~63.5 MB / giọng)",
-        value = "Đã tải ${installedIds.size}/${TtsVoiceCatalog.piperVoices.size}",
-        onClick = { activeDialogTarget = PlaybackTtsVoiceTarget.MANAGE_ONLY }
-    )
+    SettingsCollapsibleSection(
+        title = "Cài đặt giọng đọc nâng cao",
+        description = "2 giọng Nam/Nữ, giữ HDMI Passthrough & tải gói giọng Piper",
+        expanded = advancedTtsExpanded,
+        onToggle = { advancedTtsExpanded = !advancedTtsExpanded }
+    ) {
+        SettingsToggleRow(
+            title = "Lồng tiếng 2 giọng (Nam / Nữ)",
+            subtitle = "Tự phân tích cao độ giọng gốc trong phim & thẻ [M]/[F]",
+            checked = ttsSettings.dualVoiceEnabled,
+            onToggle = { prefs.setDualVoiceEnabled(!ttsSettings.dualVoiceEnabled) }
+        )
+        SettingsToggleRow(
+            title = "Giữ Passthrough âm thanh TV",
+            subtitle = if (ttsSettings.preserveTvPassthrough) {
+                "Giữ nguyên HDMI AC3/DTS/Atmos ra AVR/Soundbar (không giảm tiếng phim & không tách Nam/Nữ)"
+            } else {
+                "Tắt Passthrough để giải mã PCM: vừa giảm tiếng phim vừa tách giọng Nam/Nữ chính xác"
+            },
+            checked = ttsSettings.preserveTvPassthrough,
+            onToggle = { prefs.setPreserveTvPassthrough(!ttsSettings.preserveTvPassthrough) }
+        )
+        SettingsActionRow(
+            title = "Quản lý giọng đọc Offline (Piper ONNX)",
+            subtitle = "Nghe thử, tải hoặc xóa các gói giọng đọc AI tiếng Việt (~63.5 MB / giọng)",
+            value = "Đã tải ${installedIds.size}/${TtsVoiceCatalog.piperVoices.size}",
+            onClick = { activeDialogTarget = PlaybackTtsVoiceTarget.MANAGE_ONLY }
+        )
+    }
 
     activeDialogTarget?.let { target ->
         val dialogTitle = when (target) {

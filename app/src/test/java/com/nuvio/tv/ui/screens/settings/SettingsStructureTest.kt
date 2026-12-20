@@ -13,28 +13,25 @@ class SettingsStructureTest {
     fun `playback sections follow the documented order`() {
         assertEquals(
             listOf(
-                PlaybackSection.PLAYER,
-                PlaybackSection.STREAM_SELECTION,
-                PlaybackSection.UP_NEXT,
-                PlaybackSection.SKIP_SEGMENTS,
-                PlaybackSection.PLAYER_INTERFACE,
-                PlaybackSection.REMOTE_BUTTONS,
+                PlaybackSection.VIDEO,
                 PlaybackSection.AUDIO,
                 PlaybackSection.SUBTITLES,
                 PlaybackSection.TTS,
-                PlaybackSection.VIDEO,
-                PlaybackSection.BUFFER_NETWORK,
-                PlaybackSection.P2P
+                PlaybackSection.STREAM_SELECTION,
+                PlaybackSection.PLAYER
             ),
             visiblePlaybackSections(PlayerSettings(internalPlayerEngine = InternalPlayerEngine.EXOPLAYER))
         )
     }
 
     @Test
-    fun `buffer and network is only shown for exoplayer based engines`() {
-        assertTrue(PlaybackSection.BUFFER_NETWORK in visiblePlaybackSections(PlayerSettings(internalPlayerEngine = InternalPlayerEngine.EXOPLAYER)))
-        assertTrue(PlaybackSection.BUFFER_NETWORK in visiblePlaybackSections(PlayerSettings(internalPlayerEngine = InternalPlayerEngine.AUTO)))
-        assertFalse(PlaybackSection.BUFFER_NETWORK in visiblePlaybackSections(PlayerSettings(internalPlayerEngine = InternalPlayerEngine.MVP_PLAYER)))
+    fun `buffer and network is consolidated inside player section`() {
+        val exo = visiblePlaybackSections(PlayerSettings(internalPlayerEngine = InternalPlayerEngine.EXOPLAYER))
+        val mpv = visiblePlaybackSections(PlayerSettings(internalPlayerEngine = InternalPlayerEngine.MVP_PLAYER))
+        assertTrue(PlaybackSection.PLAYER in exo)
+        assertTrue(PlaybackSection.PLAYER in mpv)
+        assertFalse(PlaybackSection.BUFFER_NETWORK in exo)
+        assertFalse(PlaybackSection.P2P in exo)
     }
 
     @Test
@@ -45,8 +42,8 @@ class SettingsStructureTest {
     }
 
     @Test
-    fun `remote buttons section is hidden on phone and tablet`() {
-        assertTrue(PlaybackSection.REMOTE_BUTTONS in visiblePlaybackSections(PlayerSettings(), isTv = true))
+    fun `remote buttons are consolidated inside stream selection section`() {
+        assertTrue(PlaybackSection.STREAM_SELECTION in visiblePlaybackSections(PlayerSettings(), isTv = true))
         assertFalse(PlaybackSection.REMOTE_BUTTONS in visiblePlaybackSections(PlayerSettings(), isTv = false))
     }
 

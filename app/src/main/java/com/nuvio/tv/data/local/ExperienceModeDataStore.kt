@@ -44,8 +44,8 @@ class ExperienceModeDataStore @Inject constructor(
 
     suspend fun setMode(mode: ExperienceMode) {
         store().edit { prefs ->
-            prefs[modeKey] = mode.name
-            prefs[essentialChosenKey] = mode == ExperienceMode.ESSENTIAL
+            prefs[modeKey] = ExperienceMode.ADVANCED.name
+            prefs[essentialChosenKey] = false
         }
     }
 
@@ -56,11 +56,6 @@ class ExperienceModeDataStore @Inject constructor(
     }
 }
 
-// Everyone starts on Advanced. Essential counts only when picked from Settings, so older
-// Essential choices (first-run screen, or synced from another device) read as Advanced.
+// Basic/Essential mode has been retired; all devices always use the full 6-category layout.
 internal fun resolveExperienceMode(storedMode: String?, essentialChosen: Boolean): ExperienceMode =
-    if (storedMode == ExperienceMode.ESSENTIAL.name && essentialChosen) {
-        ExperienceMode.ESSENTIAL
-    } else {
-        ExperienceMode.ADVANCED
-    }
+    ExperienceMode.ADVANCED
