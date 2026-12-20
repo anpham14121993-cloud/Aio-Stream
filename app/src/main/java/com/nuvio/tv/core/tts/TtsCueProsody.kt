@@ -1,12 +1,13 @@
 package com.nuvio.tv.core.tts
 
 /**
- * Lightweight cue-level prosody analyzer derived from subtitle punctuation and optional
- * `[E:emotion]` metadata tags. Drives client-side DSP shaping on Google Translate MP3s
- * (subtle speed, volume, pitch & warm cinema voice EQ).
+ * Lightweight cue-level prosody analyzer derived from subtitle punctuation, Vietnamese
+ * conversational cues, and optional `[E:emotion]` metadata tags. Drives client-side DSP shaping
+ * on Google Translate MP3s (speed, volume, pitch, end-of-sentence intonation contour & EQ).
  */
 enum class CueMood {
     NEUTRAL,
+    LIVELY_SHORT,
     EXCITED_URGENT,
     QUESTION,
     SOFT_SAD,
@@ -17,10 +18,14 @@ data class CueProsodyProfile(
     val mood: CueMood = CueMood.NEUTRAL,
     /** Relative playback speed multiplier applied on top of user's base speed. */
     val speedMultiplier: Float = 1.0f,
-    /** Relative linear gain multiplier (e.g. 1.12f = +1 dB for urgent lines). */
+    /** Relative linear gain multiplier (e.g. 1.18f = +1.4 dB for urgent lines). */
     val gainMultiplier: Float = 1.0f,
-    /** Subtle pitch ratio for DSP path (tightly bounded in 0.97..1.03 to avoid robotic artifacts). */
-    val pitchShiftRatio: Float = 1.0f
+    /** Subtle pitch ratio for DSP path (combined with base warmth pitch within safe bounds). */
+    val pitchShiftRatio: Float = 1.0f,
+    /** Smooth end-of-sentence pitch glide over the final ~38% of the clip (`[-0.08, +0.08]`). */
+    val pitchContourDelta: Float = 0.0f,
+    /** Smooth end-of-sentence volume contour target over the final ~35% of the clip. */
+    val tailGainEnd: Float = 1.0f
 ) {
     companion object {
         val NEUTRAL = CueProsodyProfile()
@@ -42,29 +47,49 @@ object TtsCueProsodyAnalyzer {
         return when (mood) {
             CueMood.EXCITED_URGENT -> CueProsodyProfile(
                 mood = mood,
-                speedMultiplier = 1.09f,
-                gainMultiplier = 1.15f,
-                pitchShiftRatio = 1.045f
+                speedMultiplier = 1.12f,
+                gainMultiplier = 1.18f,
+                pitchShiftRatio = 1.065f,
+                pitchContourDelta = 0.025f,
+                tailGainEnd = 1.06f
             )
             CueMood.QUESTION -> CueProsodyProfile(
                 mood = mood,
-                speedMultiplier = 1.02f,
-                gainMultiplier = 1.05f,
-                pitchShiftRatio = 1.032f
+                speedMultiplier = 1.03f,
+                gainMultiplier = 1.08f,
+                pitchShiftRatio = 1.045f,
+                pitchContourDelta = 0.055f,
+                tailGainEnd = 1.06f
             )
             CueMood.SOFT_SAD -> CueProsodyProfile(
                 mood = mood,
-                speedMultiplier = 0.90f,
-                gainMultiplier = 0.88f,
-                pitchShiftRatio = 0.960f
+                speedMultiplier = 0.87f,
+                gainMultiplier = 0.86f,
+                pitchShiftRatio = 0.955f,
+                pitchContourDelta = -0.045f,
+                tailGainEnd = 0.84f
             )
             CueMood.DRAMATIC_HEAVY -> CueProsodyProfile(
                 mood = mood,
-                speedMultiplier = 0.93f,
-                gainMultiplier = 1.06f,
-                pitchShiftRatio = 0.968f
+                speedMultiplier = 0.91f,
+                gainMultiplier = 1.10f,
+                pitchShiftRatio = 0.960f,
+                pitchContourDelta = -0.030f,
+                tailGainEnd = 0.92f
             )
-            CueMood.NEUTRAL -> CueProsodyProfile.NEUTRAL
+            CueMood.LIVELY_SHORT -> CueProsodyProfile(
+                mood = mood,
+                speedMultiplier = 1.04f,
+                gainMultiplier = 1.05f,
+                pitchShiftRatio = 1.020f,
+                pitchContourDelta = 0.012f,
+                tailGainEnd = 1.02f
+            )
+            CueMood.NEUTRAL -> CueProsodyProfile(
+                mood = CueMood.NEUTRAL,
+                pitchContourDelta = -0.015f,
+                tailGainEnd = 0.96f
+            )
         }
     }
 
@@ -87,11 +112,61 @@ object TtsCueProsodyAnalyzer {
         val endsQuestion = text.endsWith("?")
         val hasEllipsis = text.contains("...") || text.contains("…")
 
-        return when {
-            endsExclaim -> CueMood.EXCITED_URGENT
-            endsQuestion -> CueMood.QUESTION
-            hasEllipsis -> CueMood.SOFT_SAD
-            else -> CueMood.NEUTRAL
+        when {
+            endsExclaim -> return CueMood.EXCITED_URGENT
+            endsQuestion -> return CueMood.QUESTION
+            hasEllipsis -> return CueMood.SOFT_SAD
         }
+
+        val cleanLower = text.lowercase().trimEnd('.', ',', ':').trim()
+        if (DRAMATIC_PHRASES.any { cleanLower.contains(it) }) {
+            return CueMood.DRAMATIC_HEAVY
+        }
+        if (SOFT_SAD_PHRASES.any { cleanLower.contains(it) }) {
+            return CueMood.SOFT_SAD
+        }
+        if (QUESTION_ENDINGS.any { cleanLower.endsWith(it) }) {
+            return CueMood.QUESTION
+        }
+        if (cleanLower.length in 2..20 && !cleanLower.contains('\n')) {
+            return CueMood.LIVELY_SHORT
+        }
+        return CueMood.NEUTRAL
     }
+
+    private val DRAMATIC_PHRASES = listOf(
+        "nguy hiểm",
+        "cẩn thận",
+        "dừng lại",
+        "không thể nào",
+        "chết tiệt",
+        "chạy mau",
+        "cứu với"
+    )
+
+    private val SOFT_SAD_PHRASES = listOf(
+        "xin lỗi",
+        "đừng lo",
+        "tạm biệt",
+        "vĩnh biệt",
+        "nhớ anh",
+        "nhớ em",
+        "buồn quá",
+        "đáng tiếc"
+    )
+
+    private val QUESTION_ENDINGS = listOf(
+        " phải không",
+        " được không",
+        " có phải",
+        " sao",
+        " hả",
+        " à",
+        " nhỉ",
+        " thế à",
+        " vậy à",
+        " gì vậy",
+        " ai vậy",
+        " đâu rồi"
+    )
 }

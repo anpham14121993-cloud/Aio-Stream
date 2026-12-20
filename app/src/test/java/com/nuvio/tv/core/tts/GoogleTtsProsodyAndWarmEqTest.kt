@@ -60,20 +60,88 @@ class GoogleTtsProsodyAndWarmEqTest {
         }
 
         val inputRms = 0.45 / sqrt(2.0)
-        val warmRms = rmsOfTone(200.0)
-        val harshRms = rmsOfTone(3000.0)
+        val warmRms = rmsOfTone(150.0)
+        val mudRms = rmsOfTone(520.0)
+        val clarityRms = rmsOfTone(2800.0)
+        val hissRms = rmsOfTone(9000.0)
         assertTrue(
-            "200 Hz warm band ($warmRms) must be boosted well above raw input ($inputRms)",
-            warmRms > inputRms * 1.30
+            "150 Hz warm band ($warmRms) should be gently boosted above raw input ($inputRms) without boominess",
+            warmRms > inputRms * 1.10 && warmRms < inputRms * 1.45
         )
         assertTrue(
-            "3000 Hz harsh band ($harshRms) must be clearly attenuated below raw input ($inputRms)",
-            harshRms < inputRms * 0.70
+            "2800 Hz clarity band ($clarityRms) must be clearly boosted above raw input ($inputRms)",
+            clarityRms > inputRms * 1.15
         )
         assertTrue(
-            "200 Hz warm band ($warmRms) should be >6 dB stronger than 3000 Hz harsh band ($harshRms)",
-            warmRms > harshRms * 2.0
+            "2800 Hz clarity band ($clarityRms) should cut above 520 Hz mud band ($mudRms)",
+            clarityRms > mudRms * 1.35
         )
+        assertTrue(
+            "2800 Hz clarity band ($clarityRms) should stay crisper than 9000 Hz hiss band ($hissRms)",
+            clarityRms > hissRms * 1.45
+        )
+    }
+
+    @Test
+    fun vietnamesePhraseProsodyAndContourDecodingWork() {
+        assertEquals(
+            CueMood.QUESTION,
+            TtsCueProsodyAnalyzer.analyze("Anh đi đâu rồi", expressiveEnabled = true).mood
+        )
+        assertEquals(
+            CueMood.SOFT_SAD,
+            TtsCueProsodyAnalyzer.analyze("Xin lỗi em", expressiveEnabled = true).mood
+        )
+        assertEquals(
+            CueMood.DRAMATIC_HEAVY,
+            TtsCueProsodyAnalyzer.analyze("Cẩn thận phía sau", expressiveEnabled = true).mood
+        )
+        assertEquals(
+            CueMood.LIVELY_SHORT,
+            TtsCueProsodyAnalyzer.analyze("Được rồi.", expressiveEnabled = true).mood
+        )
+
+        val sr = 24_000
+        val frames = sr / 2
+        val pcm = ByteBuffer.allocate(frames * 2).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until frames) {
+            val s = (sin(2.0 * PI * 300.0 * i / sr) * 16000.0).toInt().toShort()
+            pcm.putShort(s)
+        }
+        val bytes = pcm.array()
+
+        val rising = TtsWavPcmHelper.decodeRawPcm16To48kStereo(
+            pcmBytes = bytes,
+            dataOffset = 0,
+            dataLength = bytes.size,
+            sampleRate = sr,
+            channelCount = 1,
+            speedRatio = 1.0f,
+            pitchShiftRatio = 1.0f,
+            gainMultiplier = 1.05f,
+            applyWarmVoiceEq = true,
+            pitchContourDelta = 0.055f,
+            tailGainEnd = 1.06f
+        )
+        val falling = TtsWavPcmHelper.decodeRawPcm16To48kStereo(
+            pcmBytes = bytes,
+            dataOffset = 0,
+            dataLength = bytes.size,
+            sampleRate = sr,
+            channelCount = 1,
+            speedRatio = 1.0f,
+            pitchShiftRatio = 1.0f,
+            gainMultiplier = 0.90f,
+            applyWarmVoiceEq = true,
+            pitchContourDelta = -0.045f,
+            tailGainEnd = 0.84f
+        )
+        assertNotNull(rising)
+        assertNotNull(falling)
+        val risingFrames = rising!!.size / 4
+        val fallingFrames = falling!!.size / 4
+        assertTrue("Rising contour frames ($risingFrames) out of bounds", risingFrames in 20_000..28_000)
+        assertTrue("Falling contour frames ($fallingFrames) out of bounds", fallingFrames in 20_000..28_000)
     }
 
     @Test
@@ -83,7 +151,8 @@ class GoogleTtsProsodyAndWarmEqTest {
             "Chạy mau lên!" to null,
             "Anh đi đâu vậy?" to null,
             "Thôi được rồi..." to null,
-            "Hắn đang ở phía sau" to "tense"
+            "Hắn đang ở phía sau" to "tense",
+            "Được rồi." to null
         )
         val sr = 24_000
         val frames = sr / 2

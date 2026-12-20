@@ -941,7 +941,9 @@ class TtsSubtitleCoordinator(
                     cueEndMs = cueEndMs,
                     pitchShiftRatio = pitch,
                     gainMultiplier = if (expressive) activeProsody.gainMultiplier else 1.0f,
-                    applyWarmVoiceEq = expressive
+                    applyWarmVoiceEq = expressive,
+                    pitchContourDelta = if (expressive) activeProsody.pitchContourDelta else 0.0f,
+                    tailGainEnd = if (expressive) activeProsody.tailGainEnd else 1.0f
                 )
             }
             TtsBackendType.PIPER_ONNX -> TtsPlaybackItem(

@@ -168,40 +168,51 @@ object TtsAudioPostProcessor {
         }.array()
     }
 
-    const val GOOGLE_WARM_BASE_PITCH = 0.96f
+    const val GOOGLE_WARM_BASE_PITCH = 0.975f
 
     /**
-     * Warm cinema voice EQ + gentle leveling for thin/nasal online TTS voices (e.g. Google Translate).
-     * Runs in-place on a mono float PCM buffer:
-     * 1. 65 Hz 2nd-order Butterworth high-pass (cleans rumble/DC offset without starving warmth)
-     * 2. +5.5 dB low-shelf @ 300 Hz, S=0.80 (adds ~+3.5 to +4.7 dB chest warmth across 100-250 Hz)
-     * 3. -4.5 dB peaking EQ @ 3000 Hz, Q=0.90 (broadly tames robotic/nasal 2-4.5 kHz edge)
-     * 4. -3.5 dB high-shelf @ 6000 Hz, S=0.75 (softens digital sibilance/MP3 artifacts)
-     * 5. Optional cue-level prosody gain + smooth hyperbolic soft-clipper so output stays in [-1, 1].
+     * Broadcast-style warm + crisp voice EQ and dynamic end-of-sentence leveling for online TTS
+     * voices (e.g. Google Translate). Runs in-place on a mono float PCM buffer:
+     * 1. 75 Hz 2nd-order Butterworth high-pass (cleans rumble/boominess)
+     * 2. +3.6 dB low-shelf @ 250 Hz, S=0.80 (adds gentle +2.1 to +2.6 dB warmth across 100-200 Hz)
+     * 3. -1.8 dB peaking EQ @ 520 Hz, Q=1.15 (cleans boxy/muffled mid-lows)
+     * 4. +2.8 dB peaking EQ @ 2800 Hz, Q=1.15 (boosts consonant articulation & word clarity)
+     * 5. -2.4 dB high-shelf @ 7200 Hz, S=0.75 (tames digital MP3 hiss without dulling consonants)
+     * 6. Optional smooth end-of-sentence volume contour (`tailGainEnd`) + soft-knee limiter.
      */
     fun applyWarmVoiceEnhancement(
         samples: FloatArray,
         sampleRate: Int,
-        gainMultiplier: Float = 1.0f
+        gainMultiplier: Float = 1.0f,
+        tailGainEnd: Float = 1.0f
     ) {
         if (samples.isEmpty() || sampleRate < 8_000) return
         val sr = sampleRate.toDouble()
         val nyquist = sr * 0.45
 
-        val hpf = Biquad.highPass(sr, min(65.0, nyquist), 0.7071)
-        val warmShelf = Biquad.lowShelf(sr, min(300.0, nyquist), 5.5, 0.80)
-        val deHarsh = if (3000.0 < nyquist) {
-            Biquad.peakingEq(sr, 3000.0, -4.5, 0.90)
+        val hpf = Biquad.highPass(sr, min(75.0, nyquist), 0.7071)
+        val warmShelf = Biquad.lowShelf(sr, min(250.0, nyquist), 3.6, 0.80)
+        val mudCut = if (520.0 < nyquist) {
+            Biquad.peakingEq(sr, 520.0, -1.8, 1.15)
         } else {
             null
         }
-        val airSoften = if (6000.0 < nyquist) {
-            Biquad.highShelf(sr, 6000.0, -3.5, 0.75)
+        val clarityBoost = if (2800.0 < nyquist) {
+            Biquad.peakingEq(sr, 2800.0, 2.8, 1.15)
+        } else {
+            null
+        }
+        val airSoften = if (7200.0 < nyquist) {
+            Biquad.highShelf(sr, 7200.0, -2.4, 0.75)
         } else {
             null
         }
 
-        val effectiveGain = gainMultiplier.coerceIn(0.75f, 1.35f) * 0.92f
+        val effectiveGain = gainMultiplier.coerceIn(0.75f, 1.35f) * 0.94f
+        val clampedTail = tailGainEnd.coerceIn(0.80f, 1.15f)
+        val applyTailEnv = abs(clampedTail - 1.0f) > 0.01f && samples.size > 16
+        val lastIdxFloat = (samples.size - 1).coerceAtLeast(1).toFloat()
+
         for (i in samples.indices) {
             var y = samples[i].toDouble()
             if (!y.isFinite()) {
@@ -210,10 +221,24 @@ object TtsAudioPostProcessor {
             }
             y = hpf.process(y)
             y = warmShelf.process(y)
-            if (deHarsh != null) y = deHarsh.process(y)
+            if (mudCut != null) y = mudCut.process(y)
+            if (clarityBoost != null) y = clarityBoost.process(y)
             if (airSoften != null) y = airSoften.process(y)
 
-            val scaled = (y * effectiveGain).toFloat()
+            val env = if (applyTailEnv) {
+                val progress = i.toFloat() / lastIdxFloat
+                if (progress > 0.65f) {
+                    val t = (progress - 0.65f) / 0.35f
+                    val smooth = t * t * (3.0f - 2.0f * t)
+                    1.0f + (clampedTail - 1.0f) * smooth
+                } else {
+                    1.0f
+                }
+            } else {
+                1.0f
+            }
+
+            val scaled = (y * effectiveGain * env).toFloat()
             // Gentle soft-knee limiter only above 0.78 to preserve natural dynamics while preventing clipping.
             val absScaled = abs(scaled)
             samples[i] = if (absScaled > 0.78f) {

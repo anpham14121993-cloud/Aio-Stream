@@ -25,7 +25,9 @@ data class TtsPlaybackItem(
     val cueEndMs: Long = -1L,
     val pitchShiftRatio: Float = 1.0f,
     val gainMultiplier: Float = 1.0f,
-    val applyWarmVoiceEq: Boolean = false
+    val applyWarmVoiceEq: Boolean = false,
+    val pitchContourDelta: Float = 0.0f,
+    val tailGainEnd: Float = 1.0f
 )
 
 /**
@@ -222,6 +224,8 @@ class TtsAudioPlayerQueue(
                     pitchShiftRatio = next.pitchShiftRatio,
                     gainMultiplier = next.gainMultiplier,
                     applyWarmVoiceEq = next.applyWarmVoiceEq,
+                    pitchContourDelta = next.pitchContourDelta,
+                    tailGainEnd = next.tailGainEnd,
                     onCompleted = {
                         postOnPlayerThread {
                             if (activeWavToken === wavToken) {

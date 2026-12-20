@@ -228,7 +228,9 @@ internal object TtsWavPcmHelper {
         speedRatio: Float = 1.0f,
         pitchShiftRatio: Float = 1.0f,
         gainMultiplier: Float = 1.0f,
-        applyWarmVoiceEq: Boolean = false
+        applyWarmVoiceEq: Boolean = false,
+        pitchContourDelta: Float = 0.0f,
+        tailGainEnd: Float = 1.0f
     ): ByteArray? {
         val header = parseWavHeader(wavBytes) ?: return null
         return decodeRawPcm16To48kStereo(
@@ -240,7 +242,9 @@ internal object TtsWavPcmHelper {
             speedRatio = speedRatio,
             pitchShiftRatio = pitchShiftRatio,
             gainMultiplier = gainMultiplier,
-            applyWarmVoiceEq = applyWarmVoiceEq
+            applyWarmVoiceEq = applyWarmVoiceEq,
+            pitchContourDelta = pitchContourDelta,
+            tailGainEnd = tailGainEnd
         )
     }
 
@@ -253,7 +257,9 @@ internal object TtsWavPcmHelper {
         speedRatio: Float = 1.0f,
         pitchShiftRatio: Float = 1.0f,
         gainMultiplier: Float = 1.0f,
-        applyWarmVoiceEq: Boolean = false
+        applyWarmVoiceEq: Boolean = false,
+        pitchContourDelta: Float = 0.0f,
+        tailGainEnd: Float = 1.0f
     ): ByteArray? {
         if (channelCount != 1 && channelCount != 2) return null
         if (sampleRate !in 8000..192_000) return null
@@ -262,10 +268,14 @@ internal object TtsWavPcmHelper {
 
         val clampedPitch = pitchShiftRatio.coerceIn(0.92f, 1.08f)
         val clampedGain = gainMultiplier.coerceIn(0.75f, 1.35f)
+        val clampedContour = pitchContourDelta.coerceIn(-0.08f, 0.08f)
+        val clampedTailGain = tailGainEnd.coerceIn(0.80f, 1.15f)
         val needsDsp = applyWarmVoiceEq ||
             abs(speedRatio - 1.0f) > 0.03f ||
             abs(clampedPitch - 1.0f) > 0.005f ||
-            abs(clampedGain - 1.0f) > 0.01f
+            abs(clampedGain - 1.0f) > 0.01f ||
+            abs(clampedContour) > 0.003f ||
+            abs(clampedTailGain - 1.0f) > 0.01f
 
         if (!needsDsp) {
             return resampleRawPcm16To48kStereo(
@@ -298,7 +308,8 @@ internal object TtsWavPcmHelper {
             TtsAudioPostProcessor.applyWarmVoiceEnhancement(
                 samples = monoFloat,
                 sampleRate = sampleRate,
-                gainMultiplier = clampedGain
+                gainMultiplier = clampedGain,
+                tailGainEnd = clampedTailGain
             )
         } else if (abs(clampedGain - 1.0f) > 0.01f) {
             for (i in monoFloat.indices) {
@@ -318,10 +329,46 @@ internal object TtsWavPcmHelper {
         val dstFrames = ((stretched.size.toLong() * TARGET_FALLBACK_RATE) / effectiveSrcRate.toLong())
             .toInt()
             .coerceAtLeast(1)
+        val lastIdx = stretched.lastIndex
+
+        if (abs(clampedContour) > 0.003f && stretched.size > 32) {
+            val baseStep = effectiveSrcRate.toDouble() / TARGET_FALLBACK_RATE.toDouble()
+            val lastIdxD = lastIdx.toDouble().coerceAtLeast(1.0)
+            val maxOutFrames = ((dstFrames * 12L) / 10L + 32L).toInt()
+            val out = ByteArray(maxOutFrames * 4)
+            var pos = 0.0
+            var outOff = 0
+            var outFrames = 0
+            while (pos < lastIdxD && outFrames < maxOutFrames) {
+                val idx0 = pos.toInt().coerceAtMost(lastIdx)
+                val idx1 = if (idx0 < lastIdx) idx0 + 1 else lastIdx
+                val frac = (pos - idx0).toFloat()
+                val sampleFloat = stretched[idx0] + (stretched[idx1] - stretched[idx0]) * frac
+                val pcm16 = (sampleFloat * 32767.0f).toInt().coerceIn(-32768, 32767)
+                val lo = (pcm16 and 0xFF).toByte()
+                val hi = ((pcm16 ushr 8) and 0xFF).toByte()
+                out[outOff++] = lo
+                out[outOff++] = hi
+                out[outOff++] = lo
+                out[outOff++] = hi
+
+                val progress = pos / lastIdxD
+                val contourFactor = if (progress > 0.62) {
+                    val t = (progress - 0.62) / 0.38
+                    val smooth = t * t * (3.0 - 2.0 * t)
+                    1.0 + clampedContour.toDouble() * smooth
+                } else {
+                    1.0
+                }
+                pos += baseStep * contourFactor
+                outFrames++
+            }
+            return out.copyOf(outOff)
+        }
+
         val out = ByteArray(dstFrames * 4)
         val stepFp = ((effectiveSrcRate.toLong() shl 32) + (TARGET_FALLBACK_RATE / 2L)) / TARGET_FALLBACK_RATE.toLong()
         var posFp = 0L
-        val lastIdx = stretched.lastIndex
         var outOff = 0
         for (i in 0 until dstFrames) {
             val idx0 = (posFp ushr 32).toInt().coerceAtMost(lastIdx)
@@ -353,7 +400,9 @@ internal object TtsWavPcmHelper {
         speedRatio: Float = 1.0f,
         pitchShiftRatio: Float = 1.0f,
         gainMultiplier: Float = 1.0f,
-        applyWarmVoiceEq: Boolean = false
+        applyWarmVoiceEq: Boolean = false,
+        pitchContourDelta: Float = 0.0f,
+        tailGainEnd: Float = 1.0f
     ): ByteArray? {
         val isMp3 = file.name.endsWith(".mp3", ignoreCase = true)
         val decoderNames: List<String?> = if (isMp3) {
@@ -369,7 +418,9 @@ internal object TtsWavPcmHelper {
                 speedRatio = speedRatio,
                 pitchShiftRatio = pitchShiftRatio,
                 gainMultiplier = gainMultiplier,
-                applyWarmVoiceEq = applyWarmVoiceEq
+                applyWarmVoiceEq = applyWarmVoiceEq,
+                pitchContourDelta = pitchContourDelta,
+                tailGainEnd = tailGainEnd
             )
             if (result.pcm != null) {
                 lastCompressedDecodeError = null
@@ -399,7 +450,9 @@ internal object TtsWavPcmHelper {
         speedRatio: Float,
         pitchShiftRatio: Float,
         gainMultiplier: Float,
-        applyWarmVoiceEq: Boolean
+        applyWarmVoiceEq: Boolean,
+        pitchContourDelta: Float,
+        tailGainEnd: Float
     ): CompressedDecodeResult {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -544,7 +597,9 @@ internal object TtsWavPcmHelper {
                 speedRatio = speedRatio,
                 pitchShiftRatio = pitchShiftRatio,
                 gainMultiplier = gainMultiplier,
-                applyWarmVoiceEq = applyWarmVoiceEq
+                applyWarmVoiceEq = applyWarmVoiceEq,
+                pitchContourDelta = pitchContourDelta,
+                tailGainEnd = tailGainEnd
             )
             return if (decoded != null) {
                 CompressedDecodeResult(pcm = decoded, mime = mime)
@@ -895,6 +950,8 @@ internal class PersistentTtsAudioStream(
         pitchShiftRatio: Float = 1.0f,
         gainMultiplier: Float = 1.0f,
         applyWarmVoiceEq: Boolean = false,
+        pitchContourDelta: Float = 0.0f,
+        tailGainEnd: Float = 1.0f,
         onCompleted: () -> Unit,
         onError: (String) -> Unit
     ): Boolean {
@@ -906,7 +963,9 @@ internal class PersistentTtsAudioStream(
                 speedRatio = speedRatio,
                 pitchShiftRatio = pitchShiftRatio,
                 gainMultiplier = gainMultiplier,
-                applyWarmVoiceEq = applyWarmVoiceEq
+                applyWarmVoiceEq = applyWarmVoiceEq,
+                pitchContourDelta = pitchContourDelta,
+                tailGainEnd = tailGainEnd
             )
         } else {
             TtsWavPcmHelper.decodeCompressedAudioTo48kStereoPcm16(
@@ -914,7 +973,9 @@ internal class PersistentTtsAudioStream(
                 speedRatio = speedRatio,
                 pitchShiftRatio = pitchShiftRatio,
                 gainMultiplier = gainMultiplier,
-                applyWarmVoiceEq = applyWarmVoiceEq
+                applyWarmVoiceEq = applyWarmVoiceEq,
+                pitchContourDelta = pitchContourDelta,
+                tailGainEnd = tailGainEnd
             )
         } ?: return false
         if (pcm48k.isEmpty()) return false
