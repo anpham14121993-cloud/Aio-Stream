@@ -7,6 +7,8 @@ import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -48,6 +50,13 @@ object TtsAudioPostProcessor {
     const val EQ_AIR_SHELF_SLOPE = 0.75
     const val WARM_HEADROOM_GAIN = 0.93f
     const val SOFT_LIMITER_KNEE = 0.78f
+
+    // Light feed-forward vocal compressor constants (placed after EQ, before 0.93f headroom).
+    const val COMPRESSOR_THRESHOLD_DB = -18.0
+    const val COMPRESSOR_RATIO = 2.0
+    const val COMPRESSOR_ATTACK_MS = 10.0
+    const val COMPRESSOR_RELEASE_MS = 120.0
+    const val COMPRESSOR_MAKEUP_GAIN_DB = 2.5
 
     enum class PauseDelimiter(val baseMs: Int) {
         NONE(0),
@@ -501,6 +510,13 @@ object TtsAudioPostProcessor {
             0
         }
 
+        // Feed-forward compressor state (2:1, -18 dB threshold, ~10 ms attack / ~120 ms release).
+        val compAttackCoeff = exp(-1.0 / (sr * (COMPRESSOR_ATTACK_MS / 1000.0)))
+        val compReleaseCoeff = exp(-1.0 / (sr * (COMPRESSOR_RELEASE_MS / 1000.0)))
+        val compMakeupLinear = 10.0.pow(COMPRESSOR_MAKEUP_GAIN_DB / 20.0)
+        val compSlope = 1.0 - (1.0 / COMPRESSOR_RATIO)
+        var compEnv = 0.0
+
         for (i in samples.indices) {
             var y = samples[i].toDouble()
             if (!y.isFinite()) {
@@ -513,6 +529,20 @@ object TtsAudioPostProcessor {
             if (clarityBoost != null) y = clarityBoost.process(y)
             if (deHarsh != null) y = deHarsh.process(y)
             if (airSoften != null) y = airSoften.process(y)
+
+            // Light compressor after EQ, strictly before headroom (0.93f) and existing limiter.
+            val level = abs(y)
+            val compCoeff = if (level > compEnv) compAttackCoeff else compReleaseCoeff
+            compEnv = compCoeff * compEnv + (1.0 - compCoeff) * level
+            val envDb = 20.0 * log10(max(compEnv, 1e-6))
+            val compGain = if (envDb > COMPRESSOR_THRESHOLD_DB) {
+                val excessDb = envDb - COMPRESSOR_THRESHOLD_DB
+                val reductionDb = excessDb * compSlope
+                10.0.pow(-reductionDb / 20.0)
+            } else {
+                1.0
+            }
+            y *= compGain * compMakeupLinear
 
             val attackEnv = if (i < attackSamples) {
                 val t = i.toFloat() / attackSamples.toFloat()

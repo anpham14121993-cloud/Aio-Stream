@@ -45,9 +45,9 @@ class GoogleTtsProsodyAndWarmEqTest {
         val sampleRate = 24_000
         val count = sampleRate // 1 second
 
-        fun rmsOfTone(freqHz: Double): Double {
+        fun rmsOfTone(freqHz: Double, amplitude: Double): Double {
             val buf = FloatArray(count) { i ->
-                (0.45 * sin(2.0 * PI * freqHz * i / sampleRate)).toFloat()
+                (amplitude * sin(2.0 * PI * freqHz * i / sampleRate)).toFloat()
             }
             TtsAudioPostProcessor.applyWarmVoiceEnhancement(buf, sampleRate, gainMultiplier = 1.0f)
             var sumSq = 0.0
@@ -59,19 +59,21 @@ class GoogleTtsProsodyAndWarmEqTest {
             return sqrt(sumSq / count)
         }
 
-        val inputRms = 0.45 / sqrt(2.0)
-        val warmRms = rmsOfTone(150.0)
-        val mudRms = rmsOfTone(500.0)
-        val clarityRms = rmsOfTone(2500.0)
-        val harshRms = rmsOfTone(4200.0)
-        val hissRms = rmsOfTone(9000.0)
+        // Probe EQ curve below the -18 dB compressor threshold so ratios reflect pure EQ shaping.
+        val probeAmp = 0.08
+        val ref1000Rms = rmsOfTone(1000.0, probeAmp)
+        val warmRms = rmsOfTone(150.0, probeAmp)
+        val mudRms = rmsOfTone(500.0, probeAmp)
+        val clarityRms = rmsOfTone(2500.0, probeAmp)
+        val harshRms = rmsOfTone(4200.0, probeAmp)
+        val hissRms = rmsOfTone(9000.0, probeAmp)
         assertTrue(
-            "150 Hz warm band ($warmRms) should reflect +3.2dB shelf cleanly above input ($inputRms)",
-            warmRms > inputRms * 1.14 && warmRms < inputRms * 1.35
+            "150 Hz warm band ($warmRms) should stay boosted above 1 kHz reference ($ref1000Rms)",
+            warmRms > ref1000Rms * 1.18
         )
         assertTrue(
-            "2500 Hz clarity band ($clarityRms) should stay preserved near/above input ($inputRms)",
-            clarityRms > inputRms * 0.90
+            "2500 Hz clarity band ($clarityRms) should stay slightly above 1 kHz reference ($ref1000Rms)",
+            clarityRms > ref1000Rms * 1.01
         )
         assertTrue(
             "2500 Hz clarity band ($clarityRms) should cut above 500 Hz mud band ($mudRms)",
@@ -82,12 +84,43 @@ class GoogleTtsProsodyAndWarmEqTest {
             clarityRms > hissRms * 1.22
         )
         assertTrue(
-            "4200 Hz harsh band ($harshRms) should be tamed below raw input ($inputRms)",
-            harshRms < inputRms * 0.78
+            "4200 Hz harsh band ($harshRms) should be tamed below 1 kHz reference ($ref1000Rms)",
+            harshRms < ref1000Rms * 0.85
         )
         assertTrue(
             "150 Hz warm band ($warmRms) should be clearly warmer than 4200 Hz harsh band ($harshRms)",
             warmRms > harshRms * 1.55
+        )
+
+        // Ensure loud signals pass through compressor + limiter without clipping.
+        val loudRms = rmsOfTone(1000.0, 0.75)
+        assertTrue("Loud processed output must remain finite and positive", loudRms > 0.1)
+    }
+
+    @Test
+    fun lightCompressorCompressesLoudPeaksMoreThanQuietSignal() {
+        val sr = 24_000
+        val count = sr
+        fun gainRatio(amplitude: Double): Double {
+            val buf = FloatArray(count) { i ->
+                (amplitude * sin(2.0 * PI * 1000.0 * i / sr)).toFloat()
+            }
+            val inRms = amplitude / sqrt(2.0)
+            TtsAudioPostProcessor.applyWarmVoiceEnhancement(buf, sr, gainMultiplier = 1.0f)
+            var sumSq = 0.0
+            for (s in buf) {
+                assertTrue("Sample must be finite", s.isFinite())
+                assertTrue("Sample must not clip", abs(s) <= 1.0f)
+                sumSq += s.toDouble() * s.toDouble()
+            }
+            return sqrt(sumSq / count) / inRms
+        }
+
+        val quietRatio = gainRatio(0.08) // below -18 dB threshold
+        val loudRatio = gainRatio(0.60)  // well above -18 dB threshold
+        assertTrue(
+            "Loud signal ratio ($loudRatio) should be compressed well below quiet ratio ($quietRatio)",
+            loudRatio < quietRatio * 0.65
         )
     }
 
