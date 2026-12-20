@@ -243,14 +243,20 @@ class GoogleTtsProsodyAndWarmEqTest {
             "Cô giáo đặt quyển sách dày lên bàn rồi bắt đầu giảng bài mới"
         )
         val profiles = sentences.map { TtsCueProsodyAnalyzer.analyze(it, expressiveEnabled = true) }
+        val repeat = TtsCueProsodyAnalyzer.analyze(sentences[0], expressiveEnabled = true)
+        assertEquals("Same sentence seed must produce identical speed", profiles[0].speedMultiplier, repeat.speedMultiplier, 0.0f)
+        assertEquals("Same sentence seed must produce identical gain", profiles[0].gainMultiplier, repeat.gainMultiplier, 0.0f)
+        assertEquals("Same sentence seed must produce identical pitch", profiles[0].pitchShiftRatio, repeat.pitchShiftRatio, 0.0f)
+        assertEquals("Same sentence seed must produce identical postPause", profiles[0].postPauseMs, repeat.postPauseMs)
+
         assertTrue("All long plain sentences should be NEUTRAL", profiles.all { it.mood == CueMood.NEUTRAL })
         assertTrue("Pitch ratio must stay locked at 1.0f for NEUTRAL", profiles.all { it.pitchShiftRatio == 1.0f })
         assertTrue("Pitch contour must remain unchanged at -0.010f", profiles.all { it.pitchContourDelta == -0.010f })
         assertTrue("Speed should vary subtly", profiles.map { it.speedMultiplier }.distinct().size >= 2)
         assertTrue("Gain should vary subtly", profiles.map { it.gainMultiplier }.distinct().size >= 2)
         assertTrue("Post-pause should vary subtly", profiles.map { it.postPauseMs }.distinct().size >= 2)
-        assertTrue("Speed must stay gentle", profiles.all { it.speedMultiplier in 0.94f..1.05f })
-        assertTrue("Gain must stay gentle", profiles.all { it.gainMultiplier in 0.94f..1.06f })
+        assertTrue("Speed must stay within ±1.5%", profiles.all { it.speedMultiplier in 0.985f..1.015f })
+        assertTrue("Gain must stay within ±0.5 dB", profiles.all { it.gainMultiplier in 0.943f..1.060f })
         assertTrue("Post-pause must stay natural", profiles.all { it.postPauseMs in 110..160 })
     }
 

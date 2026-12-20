@@ -1,5 +1,6 @@
 package com.nuvio.tv.core.tts
 
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
@@ -41,6 +42,9 @@ data class CueProsodyProfile(
 }
 
 object TtsCueProsodyAnalyzer {
+    // Subtle deterministic per-sentence variation constants (zero pitch change).
+    const val SENTENCE_SPEED_VARIATION_MAX = 0.0125f // ±1.25% (within ±1–1.5%)
+    const val SENTENCE_GAIN_VARIATION_MAX_DB = 0.5f  // ±0.5 dB
 
     fun analyze(
         speakableText: String,
@@ -59,21 +63,17 @@ object TtsCueProsodyAnalyzer {
             hasEllipsis = hasEllipsis
         )
 
-        // Deterministic subtle non-pitch variation from text hash (zero Random, fully reproducible).
-        val h1 = mixHash(trimmed.hashCode())
+        // Deterministic FNV-1a seeded variation from text content (same sentence => same result).
+        val h1 = fnv1aMixed(trimmed)
         val h2 = mixHash(h1 xor 0x517cc1b7)
         val h3 = mixHash(h2 xor 0x27d4eb2d.toInt())
         val u = unitSigned(h1)
         val v = unitSigned(h2)
         val w = unitSigned(h3)
 
-        val lengthSpeedAdjust = when {
-            trimmed.length > 70 -> -0.015f
-            trimmed.length in 2..22 -> 0.008f
-            else -> 0.0f
-        }
-        val speedDelta = u * 0.022f + lengthSpeedAdjust
-        val gainDelta = v * 0.035f
+        val speedFactor = 1.0f + u * SENTENCE_SPEED_VARIATION_MAX
+        val gainDbDelta = v * SENTENCE_GAIN_VARIATION_MAX_DB
+        val gainFactor = 10.0.pow(gainDbDelta.toDouble() / 20.0).toFloat()
 
         val base = when (mood) {
             CueMood.EXCITED_URGENT -> CueProsodyProfile(
@@ -149,15 +149,20 @@ object TtsCueProsodyAnalyzer {
             CueMood.SOFT_SAD, CueMood.DRAMATIC_HEAVY -> 20
         }
 
-        val minSpeed = if (mood == CueMood.EXCITED_URGENT) 1.05f else 0.86f
-        val maxSpeed = if (mood == CueMood.SOFT_SAD) 0.95f else 1.14f
-        val minGain = if (mood == CueMood.EXCITED_URGENT) 1.08f else 0.84f
-
         return base.copy(
-            speedMultiplier = (base.speedMultiplier + speedDelta).coerceIn(minSpeed, maxSpeed),
-            gainMultiplier = (base.gainMultiplier + gainDelta).coerceIn(minGain, 1.22f),
+            speedMultiplier = (base.speedMultiplier * speedFactor).coerceIn(0.86f, 1.14f),
+            gainMultiplier = (base.gainMultiplier * gainFactor).coerceIn(0.84f, 1.24f),
             postPauseMs = (base.postPauseMs + (w * pauseJitter).roundToInt()).coerceIn(60, 300)
         )
+    }
+
+    private fun fnv1aMixed(text: String): Int {
+        var h = 0x811c9dc5.toInt()
+        for (ch in text) {
+            h = h xor ch.code
+            h *= 0x01000193
+        }
+        return mixHash(h)
     }
 
     private fun mixHash(x: Int): Int {
