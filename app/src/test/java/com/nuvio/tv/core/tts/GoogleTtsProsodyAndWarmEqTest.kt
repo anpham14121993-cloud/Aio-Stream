@@ -66,8 +66,8 @@ class GoogleTtsProsodyAndWarmEqTest {
         val harshRms = rmsOfTone(4200.0)
         val hissRms = rmsOfTone(9000.0)
         assertTrue(
-            "150 Hz warm band ($warmRms) should be cleanly boosted above raw input ($inputRms) without boominess",
-            warmRms > inputRms * 1.25 && warmRms < inputRms * 1.50
+            "150 Hz warm band ($warmRms) should reflect +3.2dB shelf cleanly above input ($inputRms)",
+            warmRms > inputRms * 1.14 && warmRms < inputRms * 1.35
         )
         assertTrue(
             "2500 Hz clarity band ($clarityRms) should stay preserved near/above input ($inputRms)",
@@ -75,19 +75,19 @@ class GoogleTtsProsodyAndWarmEqTest {
         )
         assertTrue(
             "2500 Hz clarity band ($clarityRms) should cut above 500 Hz mud band ($mudRms)",
-            clarityRms > mudRms * 1.15
+            clarityRms > mudRms * 1.18
         )
         assertTrue(
             "2500 Hz clarity band ($clarityRms) should stay crisper than 9000 Hz hiss band ($hissRms)",
-            clarityRms > hissRms * 1.35
+            clarityRms > hissRms * 1.22
         )
         assertTrue(
             "4200 Hz harsh band ($harshRms) should be tamed below raw input ($inputRms)",
-            harshRms < inputRms * 0.80
+            harshRms < inputRms * 0.78
         )
         assertTrue(
             "150 Hz warm band ($warmRms) should be clearly warmer than 4200 Hz harsh band ($harshRms)",
-            warmRms > harshRms * 1.75
+            warmRms > harshRms * 1.55
         )
     }
 
