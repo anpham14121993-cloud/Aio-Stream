@@ -46,6 +46,9 @@ internal class DolbyVisionMatroskaTransformer(
     )
     private var lastTransformedLength = 0
     private var hdr10ToDv81RpuNal: ByteArray? = null
+    private var currentHdrStaticInfo: ByteArray? = null
+    private var staticSeiProbeComplete = false
+    private var staticSeiProbeAttempts = 0
     private val hdr10StaticRpuCache = Hdr10StaticVs10RpuCache(activeVs10Config)
     private val hdr10PlusSmoother = Hdr10PlusVs10RpuSmoother(liveConfig = activeVs10Config)
     private var loggedDynamicHdr10Plus = false
@@ -271,6 +274,9 @@ internal class DolbyVisionMatroskaTransformer(
             return null
         }
         hdr10ToDv81RpuNal = nal
+        currentHdrStaticInfo = staticInfoCopy
+        staticSeiProbeComplete = Hdr10StaticSeiParser.hasCompleteMetadata(staticInfoCopy)
+        staticSeiProbeAttempts = 0
         trackDeclaredCodecs = null
         trackDeclaredProfile = null
         trackIsDeclaredDv = false
@@ -371,6 +377,33 @@ internal class DolbyVisionMatroskaTransformer(
         if (!config.shouldConvert(profile)) {
             val syntheticRpu = if (profile == null) hdr10ToDv81RpuNal else null
             if (syntheticRpu != null) {
+                if (!staticSeiProbeComplete && staticSeiProbeAttempts < STATIC_SEI_PROBE_LIMIT) {
+                    staticSeiProbeAttempts++
+                    val seiMeta = Hdr10StaticSeiParser.extractLengthDelimited(
+                        sample, sampleLength, nalUnitLengthFieldLength
+                    )
+                    if (seiMeta != null) {
+                        val merged = Hdr10StaticSeiParser.mergeIntoCta861StaticInfo(currentHdrStaticInfo, seiMeta)
+                        if (merged != null) {
+                            currentHdrStaticInfo = merged
+                            hdr10StaticRpuCache.updateStaticInfo(merged)
+                            hdr10PlusSmoother.updateStaticInfo(merged)
+                            if (!loggedDynamicHdr10Plus) {
+                                val tag = Hdr10StaticSeiParser.formatDiagnosticTag(merged)
+                                config.stats.recordVs10Status(
+                                    if (tag != null) "HDR10 → DV 8.1 ($tag)" else "HDR10 → DV 8.1"
+                                )
+                            }
+                            android.util.Log.i(
+                                TAG,
+                                "AIO_VS10: MKV in-band SEI metadata detected (master=${seiMeta.maxMasteringNits}n, cll=${seiMeta.maxCll}, fall=${seiMeta.maxFall})"
+                            )
+                        }
+                        if (Hdr10StaticSeiParser.hasCompleteMetadata(currentHdrStaticInfo)) {
+                            staticSeiProbeComplete = true
+                        }
+                    }
+                }
                 val dynLum = Hdr10PlusSeiParser.extractLengthDelimited(sample, sampleLength, nalUnitLengthFieldLength)
                 val rpuToAppend = if (dynLum != null) {
                     if (!loggedDynamicHdr10Plus) {
@@ -825,6 +858,7 @@ internal class DolbyVisionMatroskaTransformer(
         const val DV5_DETECTION_SAMPLE_LIMIT = 15
         // Bound the diagnostics RPU probe (see probeRpuMetadata).
         const val METADATA_PROBE_ATTEMPT_LIMIT = 30
+        const val STATIC_SEI_PROBE_LIMIT = 16
         const val TAG = "DolbyVisionMkvXform"
 
         // Consecutive conversion failures before per-frame

@@ -56,6 +56,18 @@ internal class Hdr10PlusVs10RpuSmoother(
     }
 
     /**
+     * Updates container/in-band SEI static metadata while preserving temporal EMA continuity.
+     * Clears [lastBuiltTrim] so the next emitted RPU sets `scene_refresh_flag = 1`.
+     */
+    fun updateStaticInfo(hdrStaticInfo: ByteArray?) {
+        if (!staticInfo.contentEquals(hdrStaticInfo)) {
+            staticInfo = hdrStaticInfo?.copyOf()
+            cachedRpuNal = null
+            lastBuiltTrim = null
+        }
+    }
+
+    /**
      * Smooths [lum] at media timestamp [timeUs] (microseconds, or [Long.MIN_VALUE] if unset)
      * and returns a verified Profile 8.1 UNSPEC62 NAL (or [fallbackStaticRpu] if verification fails).
      */

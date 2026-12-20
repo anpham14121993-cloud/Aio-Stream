@@ -70,6 +70,14 @@ internal class Hdr10StaticVs10RpuCache(
         cachedRpuNal = initialVerifiedNal
     }
 
+    /** Updates container/in-band SEI static metadata and invalidates the cached RPU on change. */
+    fun updateStaticInfo(hdrStaticInfo: ByteArray?) {
+        if (!staticInfo.contentEquals(hdrStaticInfo)) {
+            staticInfo = hdrStaticInfo?.copyOf()
+            cachedRpuNal = null
+        }
+    }
+
     fun resolve(fallbackStaticRpu: ByteArray): ByteArray {
         val snap = liveConfig.current
         val effectiveTrim = if (snap.applyHdr10) {

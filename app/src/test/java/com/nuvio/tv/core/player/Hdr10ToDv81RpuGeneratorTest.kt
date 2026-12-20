@@ -587,6 +587,190 @@ class Hdr10ToDv81RpuGeneratorTest {
         assertTrue("Bundled fMP4 HLS extractor must be wrapped", wrappedFmp4 !== fmp4Bundled)
     }
 
+    @Test
+    fun `Hdr10StaticSeiParser round-trips MDCV and CLLI in Annex-B, length-delimited, and combined RBSP-escaped SEI`() {
+        val mdcvNal = Hdr10SeiInjector.buildMdcvSeiNal(
+            sourceMinPq = Hdr10ToDv81RpuGenerator.nitsToPq12(0.005),
+            sourceMaxPq = Hdr10ToDv81RpuGenerator.nitsToPq12(4000.0)
+        )
+        val clliNal = Hdr10SeiInjector.buildClliSeiNal(maxCll = 1500, maxFall = 135)!!
+        val dummyVcl = byteArrayOf(0x26, 0x01, 0xAA.toByte(), 0xBB.toByte()) // IDR_W_RADL (type 19)
+
+        // 1. Separate Annex-B PREFIX_SEI NALs
+        val annexB = byteArrayOf(0, 0, 0, 1) + mdcvNal + byteArrayOf(0, 0, 0, 1) + clliNal + byteArrayOf(0, 0, 0, 1) + dummyVcl
+        val parsedAnnexB = Hdr10StaticSeiParser.extractAnnexB(annexB, annexB.size)
+        assertNotNull("Annex-B MDCV+CLLI must parse", parsedAnnexB)
+        assertTrue("Expected ~4000 nits master, got ${parsedAnnexB!!.maxMasteringNits}", abs(parsedAnnexB.maxMasteringNits - 4000) <= 25)
+        assertTrue("Expected ~50 min (0.005 nits), got ${parsedAnnexB.minMastering0001Nits}", abs(parsedAnnexB.minMastering0001Nits - 50) <= 5)
+        assertEquals(1500, parsedAnnexB.maxCll)
+        assertEquals(135, parsedAnnexB.maxFall)
+
+        // 2. Separate length-delimited PREFIX_SEI NALs
+        val ld = wrapLengthDelimitedNal(mdcvNal) + wrapLengthDelimitedNal(clliNal) + wrapLengthDelimitedNal(dummyVcl)
+        val parsedLd = Hdr10StaticSeiParser.extractLengthDelimited(ld, ld.size, 4)
+        assertNotNull("Length-delimited MDCV+CLLI must parse", parsedLd)
+        assertTrue(abs(parsedLd!!.maxMasteringNits - 4000) <= 25)
+        assertEquals(1500, parsedLd.maxCll)
+        assertEquals(135, parsedLd.maxFall)
+
+        // 3. Single combined PREFIX_SEI NAL containing both MDCV (with 00 00 03 escaping) and CLLI
+        val rawMdcvRbsp = ByteArray(26)
+        rawMdcvRbsp[0] = 137.toByte()
+        rawMdcvRbsp[1] = 24.toByte()
+        // max lum = 1000.0000 nits = 10_000_000 (0x00989680), min lum = 0.0001 nits = 1 (0x00000001)
+        rawMdcvRbsp[18] = 0x00; rawMdcvRbsp[19] = 0x98.toByte(); rawMdcvRbsp[20] = 0x96.toByte(); rawMdcvRbsp[21] = 0x80.toByte()
+        rawMdcvRbsp[22] = 0x00; rawMdcvRbsp[23] = 0x00; rawMdcvRbsp[24] = 0x00; rawMdcvRbsp[25] = 0x01
+        val rawClliRbsp = byteArrayOf(144.toByte(), 4, 0x03, 0xE8.toByte(), 0x00, 0x64) // MaxCLL=1000, MaxFALL=100
+        val unescaped = rawMdcvRbsp + rawClliRbsp + byteArrayOf(0x80.toByte())
+        val escaped = java.io.ByteArrayOutputStream()
+        var zeros = 0
+        for (b in unescaped) {
+            val v = b.toInt() and 0xFF
+            if (zeros >= 2 && v <= 0x03) {
+                escaped.write(0x03)
+                zeros = 0
+            }
+            escaped.write(v)
+            zeros = if (v == 0) zeros + 1 else 0
+        }
+        val combinedSei = byteArrayOf(0x4E, 0x01) + escaped.toByteArray()
+        val combinedSample = wrapLengthDelimitedNal(combinedSei) + wrapLengthDelimitedNal(dummyVcl)
+        val parsedCombined = Hdr10StaticSeiParser.extractLengthDelimited(combinedSample, combinedSample.size, 4)
+        assertNotNull("Combined escaped PREFIX_SEI must parse", parsedCombined)
+        assertEquals(1000, parsedCombined!!.maxMasteringNits)
+        assertEquals(1, parsedCombined.minMastering0001Nits)
+        assertEquals(1000, parsedCombined.maxCll)
+        assertEquals(100, parsedCombined.maxFall)
+
+        // Round-trip into 25-byte CTA-861.3 static info
+        val mergedCta = Hdr10StaticSeiParser.mergeIntoCta861StaticInfo(null, parsedCombined)
+        assertNotNull(mergedCta)
+        val roundTrip = Hdr10ToDv81RpuGenerator.parseHdrStaticInfo(mergedCta)
+        assertNotNull(roundTrip)
+        assertEquals(1000, roundTrip!!.maxMasteringNits)
+        assertEquals(1, roundTrip.minMastering0001Nits)
+        assertEquals(1000, roundTrip.maxCll)
+        assertEquals(100, roundTrip.maxFall)
+        assertNull("Re-merging identical metadata must return null", Hdr10StaticSeiParser.mergeIntoCta861StaticInfo(mergedCta, parsedCombined))
+    }
+
+    @Test
+    fun `Hdr10StaticSeiParser fills missing CLLI without overwriting valid container mastering metadata`() {
+        val partialContainer = buildCta861HdrStaticInfo(
+            maxMasterNits = 4000,
+            minMaster0001Nits = 50,
+            maxCll = 0,
+            maxFall = 0
+        )
+        assertFalse(Hdr10StaticSeiParser.hasCompleteMetadata(partialContainer))
+
+        val seiMeta = Hdr10ToDv81RpuGenerator.Hdr10StaticMeta(
+            maxMasteringNits = 1000, // container's 4000 should win
+            minMastering0001Nits = 1,
+            maxCll = 1600,
+            maxFall = 110
+        )
+        val merged = Hdr10StaticSeiParser.mergeIntoCta861StaticInfo(partialContainer, seiMeta)
+        assertNotNull(merged)
+        assertTrue(Hdr10StaticSeiParser.hasCompleteMetadata(merged))
+        val parsed = Hdr10ToDv81RpuGenerator.parseHdrStaticInfo(merged)!!
+        assertEquals(4000, parsed.maxMasteringNits)
+        assertEquals(50, parsed.minMastering0001Nits)
+        assertEquals(1600, parsed.maxCll)
+        assertEquals(110, parsed.maxFall)
+    }
+
+    @Test
+    fun `DolbyVisionExtractorsFactory updates HLS Annex-B VS10 RPU from in-band MDCV and CLLI SEI when hdrStaticInfo is null`() {
+        class FakeTsExtractor : Extractor {
+            lateinit var output: ExtractorOutput
+            override fun init(output: ExtractorOutput) { this.output = output }
+            override fun sniff(input: ExtractorInput) = true
+            override fun read(input: ExtractorInput, seekPosition: PositionHolder) = Extractor.RESULT_END_OF_INPUT
+            override fun seek(position: Long, timeUs: Long) {}
+            override fun release() {}
+        }
+
+        val stats = DolbyVisionStatsSession()
+        val fakeTs = FakeTsExtractor()
+        val factory = DolbyVisionExtractorsFactory(
+            delegate = ExtractorsFactory { arrayOf(fakeTs) },
+            config = DolbyVisionConversionConfig(active = false, stats = stats),
+            vs10Mode = Vs10Mode.HDR_ONLY,
+            vs10Preset = Vs10Preset.CINEMA // targetPeakNits = 1000 so CLLI=1500/FALL=135 clearly differs from fallback avg=80
+        )
+
+        val emittedSamples = ArrayList<ByteArray>()
+        var emittedFormat: Format? = null
+        val sinkTrack = object : TrackOutput {
+            private val buf = java.io.ByteArrayOutputStream()
+            override fun format(format: Format) { emittedFormat = format }
+            override fun sampleData(input: DataReader, length: Int, allowEndOfInput: Boolean, sampleDataPart: Int) = 0
+            override fun sampleData(data: ParsableByteArray, length: Int, sampleDataPart: Int) {
+                val arr = ByteArray(length)
+                data.readBytes(arr, 0, length)
+                buf.write(arr)
+            }
+            override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: TrackOutput.CryptoData?) {
+                val bytes = buf.toByteArray()
+                emittedSamples.add(bytes.copyOfRange(0, size.coerceAtMost(bytes.size)))
+                buf.reset()
+            }
+        }
+        val sinkOutput = object : ExtractorOutput {
+            override fun track(id: Int, type: Int) = sinkTrack
+            override fun endTracks() {}
+            override fun seekMap(seekMap: SeekMap) {}
+        }
+
+        val wrapped = factory.createExtractors()[0]
+        wrapped.init(sinkOutput)
+        val videoTrack = fakeTs.output.track(1, C.TRACK_TYPE_VIDEO)
+
+        // Typical HLS .m3u8 HEVC HDR10 format: BT.2020 + ST2084, but hdrStaticInfo = null
+        val hlsFormat = Format.Builder()
+            .setSampleMimeType(MimeTypes.VIDEO_H265)
+            .setColorInfo(
+                ColorInfo.Builder()
+                    .setColorSpace(C.COLOR_SPACE_BT2020)
+                    .setColorRange(C.COLOR_RANGE_LIMITED)
+                    .setColorTransfer(C.COLOR_TRANSFER_ST2084)
+                    .build()
+            )
+            .build()
+        videoTrack.format(hlsFormat)
+        assertEquals(MimeTypes.VIDEO_DOLBY_VISION, emittedFormat?.sampleMimeType)
+        assertEquals(Hdr10ToDv81RpuGenerator.DV81_CODEC_STRING, emittedFormat?.codecs)
+
+        val mdcvNal = Hdr10SeiInjector.buildMdcvSeiNal(
+            sourceMinPq = Hdr10ToDv81RpuGenerator.nitsToPq12(0.005),
+            sourceMaxPq = Hdr10ToDv81RpuGenerator.nitsToPq12(4000.0)
+        )
+        val clliNal = Hdr10SeiInjector.buildClliSeiNal(maxCll = 1500, maxFall = 135)!!
+        val dummyVcl = byteArrayOf(0x26, 0x01, 0x11, 0x22, 0x33, 0x44)
+        val keyframe = byteArrayOf(0, 0, 0, 1) + mdcvNal + byteArrayOf(0, 0, 0, 1) + clliNal + byteArrayOf(0, 0, 0, 1) + dummyVcl
+
+        videoTrack.sampleData(ParsableByteArray(keyframe), keyframe.size, TrackOutput.SAMPLE_DATA_PART_MAIN)
+        videoTrack.sampleMetadata(0L, C.BUFFER_FLAG_KEY_FRAME, keyframe.size, 0, null)
+
+        assertEquals(1, emittedSamples.size)
+        val outSample = emittedSamples[0]
+        val rpuSpan = HevcDvRpuStripper.findRpuNalAnnexB(outSample, outSample.size)
+        assertNotNull("Output Annex-B sample must carry appended Profile 8.1 RPU", rpuSpan)
+        val rpuNal = outSample.copyOfRange(rpuSpan!!.first, rpuSpan.first + rpuSpan.second)
+        val dm = Hdr10ToDv81RpuGenerator.verifyAndInspectRpu(rpuNal)
+        assertNotNull("Appended RPU must parse cleanly", dm)
+        assertEquals(8, dm!!.profile)
+        assertEquals(1000, dm.l6!!.maxMasteringNits) // min(4000 master, 1000 CINEMA ceiling)
+        assertEquals(135, dm.l6!!.maxFall)
+        val expectedAvgPq = Hdr10ToDv81RpuGenerator.nitsToPq12(135.0)
+        assertTrue(
+            "Expected L1 avgPq ~$expectedAvgPq (135 nits from in-band CLLI), got ${dm.l1AvgPq}",
+            abs(dm.l1AvgPq!! - expectedAvgPq) <= 10
+        )
+        assertEquals("HDR10 → DV 8.1 (CLL 1500)", stats.getVs10Status())
+    }
+
     private fun assertValidUnSpec62Rpu(nal: ByteArray, expectedProfile: Int, label: String) {
         assertEquals("$label: NAL header byte 0 (UNSPEC62)", 0x7C, nal[0].toInt() and 0xFF)
         assertEquals("$label: NAL header byte 1", 0x01, nal[1].toInt() and 0xFF)

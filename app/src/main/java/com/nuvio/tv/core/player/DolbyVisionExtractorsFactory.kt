@@ -698,6 +698,9 @@ private class NativeOptimizedVideoTrackOutput(
     private var injectingHdr10ToDv81 = false
     private var rewritingNativeDvVs10 = false
     private var hdr10ToDv81RpuNal: ByteArray? = null
+    private var currentHdrStaticInfo: ByteArray? = null
+    private var staticSeiProbeComplete = false
+    private var staticSeiProbeAttempts = 0
     private val hdr10StaticRpuCache = Hdr10StaticVs10RpuCache(vs10LiveConfig)
     private val hdr10PlusSmoother = Hdr10PlusVs10RpuSmoother(liveConfig = vs10LiveConfig)
     private var loggedDynamicHdr10Plus = false
@@ -744,6 +747,9 @@ private class NativeOptimizedVideoTrackOutput(
         rewritingNativeDvVs10 = false
         hdr10ToDv81RpuNal = null
         val staticInfoCopy = format.colorInfo?.hdrStaticInfo?.copyOf()
+        currentHdrStaticInfo = staticInfoCopy
+        staticSeiProbeComplete = Hdr10StaticSeiParser.hasCompleteMetadata(staticInfoCopy)
+        staticSeiProbeAttempts = 0
         hdr10PlusSmoother.reset(staticInfoCopy)
         loggedDynamicHdr10Plus = false
         nalLengthFieldLength = parseNalLengthFieldLength(format)
@@ -984,6 +990,35 @@ private class NativeOptimizedVideoTrackOutput(
         val outputLen: Int
 
         if (syntheticRpu != null) {
+            if (!staticSeiProbeComplete && staticSeiProbeAttempts < STATIC_SEI_PROBE_LIMIT) {
+                staticSeiProbeAttempts++
+                val seiMeta = if (isAnnexB) {
+                    Hdr10StaticSeiParser.extractAnnexB(pendingBuf, sampleEnd)
+                } else {
+                    Hdr10StaticSeiParser.extractLengthDelimited(pendingBuf, sampleEnd, nalLengthFieldLength)
+                }
+                if (seiMeta != null) {
+                    val merged = Hdr10StaticSeiParser.mergeIntoCta861StaticInfo(currentHdrStaticInfo, seiMeta)
+                    if (merged != null) {
+                        currentHdrStaticInfo = merged
+                        hdr10StaticRpuCache.updateStaticInfo(merged)
+                        hdr10PlusSmoother.updateStaticInfo(merged)
+                        if (!loggedDynamicHdr10Plus) {
+                            val tag = Hdr10StaticSeiParser.formatDiagnosticTag(merged)
+                            config.stats.recordVs10Status(
+                                if (tag != null) "HDR10 → DV 8.1 ($tag)" else "HDR10 → DV 8.1"
+                            )
+                        }
+                        android.util.Log.i(
+                            "AioVs10Rpu",
+                            "AIO_VS10: $nalFormat in-band SEI metadata detected (master=${seiMeta.maxMasteringNits}n, cll=${seiMeta.maxCll}, fall=${seiMeta.maxFall})"
+                        )
+                    }
+                    if (Hdr10StaticSeiParser.hasCompleteMetadata(currentHdrStaticInfo)) {
+                        staticSeiProbeComplete = true
+                    }
+                }
+            }
             val dynLum = if (isAnnexB) {
                 Hdr10PlusSeiParser.extractAnnexB(pendingBuf, sampleEnd)
             } else {
@@ -1109,6 +1144,7 @@ private class NativeOptimizedVideoTrackOutput(
         // Bound the diagnostics RPU probe so a mis-signalled stream that
         // never yields an RPU can't walk NALs on every sample indefinitely.
         const val METADATA_PROBE_ATTEMPT_LIMIT = 30
+        const val STATIC_SEI_PROBE_LIMIT = 16
 
         fun parseDvProfile(codecs: String?): Int? {
             if (codecs.isNullOrBlank()) return null
