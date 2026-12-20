@@ -303,6 +303,8 @@ object TtsVoicePreviewPlayer {
                     speedRatio = clampedSpeed,
                     pitchShiftRatio = if (applyWarmVoiceEq) TtsAudioPostProcessor.GOOGLE_WARM_BASE_PITCH else 1.0f,
                     applyWarmVoiceEq = applyWarmVoiceEq,
+                    internalPauseDeltaMs = if (applyWarmVoiceEq) 35 else 0,
+                    headSoftAttackMs = if (applyWarmVoiceEq) 65 else 0,
                     onCompleted = {
                         playerHandler.post {
                             if (activePcmToken === pcmToken) {

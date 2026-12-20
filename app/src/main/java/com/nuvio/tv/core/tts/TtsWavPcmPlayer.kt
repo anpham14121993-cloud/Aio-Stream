@@ -230,7 +230,9 @@ internal object TtsWavPcmHelper {
         gainMultiplier: Float = 1.0f,
         applyWarmVoiceEq: Boolean = false,
         pitchContourDelta: Float = 0.0f,
-        tailGainEnd: Float = 1.0f
+        tailGainEnd: Float = 1.0f,
+        internalPauseDeltaMs: Int = 0,
+        headSoftAttackMs: Int = 0
     ): ByteArray? {
         val header = parseWavHeader(wavBytes) ?: return null
         return decodeRawPcm16To48kStereo(
@@ -244,7 +246,9 @@ internal object TtsWavPcmHelper {
             gainMultiplier = gainMultiplier,
             applyWarmVoiceEq = applyWarmVoiceEq,
             pitchContourDelta = pitchContourDelta,
-            tailGainEnd = tailGainEnd
+            tailGainEnd = tailGainEnd,
+            internalPauseDeltaMs = internalPauseDeltaMs,
+            headSoftAttackMs = headSoftAttackMs
         )
     }
 
@@ -259,7 +263,9 @@ internal object TtsWavPcmHelper {
         gainMultiplier: Float = 1.0f,
         applyWarmVoiceEq: Boolean = false,
         pitchContourDelta: Float = 0.0f,
-        tailGainEnd: Float = 1.0f
+        tailGainEnd: Float = 1.0f,
+        internalPauseDeltaMs: Int = 0,
+        headSoftAttackMs: Int = 0
     ): ByteArray? {
         if (channelCount != 1 && channelCount != 2) return null
         if (sampleRate !in 8000..192_000) return null
@@ -275,7 +281,9 @@ internal object TtsWavPcmHelper {
             abs(clampedPitch - 1.0f) > 0.005f ||
             abs(clampedGain - 1.0f) > 0.01f ||
             abs(clampedContour) > 0.003f ||
-            abs(clampedTailGain - 1.0f) > 0.01f
+            abs(clampedTailGain - 1.0f) > 0.01f ||
+            internalPauseDeltaMs != 0 ||
+            headSoftAttackMs > 0
 
         if (!needsDsp) {
             return resampleRawPcm16To48kStereo(
@@ -304,24 +312,31 @@ internal object TtsWavPcmHelper {
             }
         }
 
+        val shaped = if (applyWarmVoiceEq && internalPauseDeltaMs != 0) {
+            TtsAudioPostProcessor.shapeNaturalPauses(monoFloat, sampleRate, internalPauseDeltaMs)
+        } else {
+            monoFloat
+        }
+
         if (applyWarmVoiceEq) {
             TtsAudioPostProcessor.applyWarmVoiceEnhancement(
-                samples = monoFloat,
+                samples = shaped,
                 sampleRate = sampleRate,
                 gainMultiplier = clampedGain,
-                tailGainEnd = clampedTailGain
+                tailGainEnd = clampedTailGain,
+                headSoftAttackMs = headSoftAttackMs
             )
         } else if (abs(clampedGain - 1.0f) > 0.01f) {
-            for (i in monoFloat.indices) {
-                monoFloat[i] = (monoFloat[i] * clampedGain).coerceIn(-1.0f, 1.0f)
+            for (i in shaped.indices) {
+                shaped[i] = (shaped[i] * clampedGain).coerceIn(-1.0f, 1.0f)
             }
         }
 
         val wsolaSpeed = (speedRatio / clampedPitch).coerceIn(0.65f, 2.0f)
         val stretched = if (abs(wsolaSpeed - 1.0f) > 0.015f) {
-            WsolaTimeStretcher.timeStretch(monoFloat, sampleRate, wsolaSpeed)
+            WsolaTimeStretcher.timeStretch(shaped, sampleRate, wsolaSpeed)
         } else {
-            monoFloat
+            shaped
         }
         if (stretched.isEmpty()) return ByteArray(0)
 
@@ -402,7 +417,9 @@ internal object TtsWavPcmHelper {
         gainMultiplier: Float = 1.0f,
         applyWarmVoiceEq: Boolean = false,
         pitchContourDelta: Float = 0.0f,
-        tailGainEnd: Float = 1.0f
+        tailGainEnd: Float = 1.0f,
+        internalPauseDeltaMs: Int = 0,
+        headSoftAttackMs: Int = 0
     ): ByteArray? {
         val isMp3 = file.name.endsWith(".mp3", ignoreCase = true)
         val decoderNames: List<String?> = if (isMp3) {
@@ -420,7 +437,9 @@ internal object TtsWavPcmHelper {
                 gainMultiplier = gainMultiplier,
                 applyWarmVoiceEq = applyWarmVoiceEq,
                 pitchContourDelta = pitchContourDelta,
-                tailGainEnd = tailGainEnd
+                tailGainEnd = tailGainEnd,
+                internalPauseDeltaMs = internalPauseDeltaMs,
+                headSoftAttackMs = headSoftAttackMs
             )
             if (result.pcm != null) {
                 lastCompressedDecodeError = null
@@ -452,7 +471,9 @@ internal object TtsWavPcmHelper {
         gainMultiplier: Float,
         applyWarmVoiceEq: Boolean,
         pitchContourDelta: Float,
-        tailGainEnd: Float
+        tailGainEnd: Float,
+        internalPauseDeltaMs: Int,
+        headSoftAttackMs: Int
     ): CompressedDecodeResult {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
@@ -599,7 +620,9 @@ internal object TtsWavPcmHelper {
                 gainMultiplier = gainMultiplier,
                 applyWarmVoiceEq = applyWarmVoiceEq,
                 pitchContourDelta = pitchContourDelta,
-                tailGainEnd = tailGainEnd
+                tailGainEnd = tailGainEnd,
+                internalPauseDeltaMs = internalPauseDeltaMs,
+                headSoftAttackMs = headSoftAttackMs
             )
             return if (decoded != null) {
                 CompressedDecodeResult(pcm = decoded, mime = mime)
@@ -918,6 +941,7 @@ internal class PersistentTtsAudioStream(
     private data class QueuedPcmClip(
         val pcm48kStereo: ByteArray,
         val generation: Long,
+        val postPauseMs: Int = DEFAULT_INTER_CLIP_PAUSE_MS,
         val onCompleted: () -> Unit,
         val onError: (String) -> Unit
     )
@@ -952,6 +976,9 @@ internal class PersistentTtsAudioStream(
         applyWarmVoiceEq: Boolean = false,
         pitchContourDelta: Float = 0.0f,
         tailGainEnd: Float = 1.0f,
+        internalPauseDeltaMs: Int = 0,
+        headSoftAttackMs: Int = 0,
+        postPauseMs: Int = DEFAULT_INTER_CLIP_PAUSE_MS,
         onCompleted: () -> Unit,
         onError: (String) -> Unit
     ): Boolean {
@@ -965,7 +992,9 @@ internal class PersistentTtsAudioStream(
                 gainMultiplier = gainMultiplier,
                 applyWarmVoiceEq = applyWarmVoiceEq,
                 pitchContourDelta = pitchContourDelta,
-                tailGainEnd = tailGainEnd
+                tailGainEnd = tailGainEnd,
+                internalPauseDeltaMs = internalPauseDeltaMs,
+                headSoftAttackMs = headSoftAttackMs
             )
         } else {
             TtsWavPcmHelper.decodeCompressedAudioTo48kStereoPcm16(
@@ -975,7 +1004,9 @@ internal class PersistentTtsAudioStream(
                 gainMultiplier = gainMultiplier,
                 applyWarmVoiceEq = applyWarmVoiceEq,
                 pitchContourDelta = pitchContourDelta,
-                tailGainEnd = tailGainEnd
+                tailGainEnd = tailGainEnd,
+                internalPauseDeltaMs = internalPauseDeltaMs,
+                headSoftAttackMs = headSoftAttackMs
             )
         } ?: return false
         if (pcm48k.isEmpty()) return false
@@ -988,6 +1019,7 @@ internal class PersistentTtsAudioStream(
             pendingClip = QueuedPcmClip(
                 pcm48kStereo = pcm48k,
                 generation = generation.get(),
+                postPauseMs = postPauseMs,
                 onCompleted = onCompleted,
                 onError = onError
             )
@@ -1215,8 +1247,9 @@ internal class PersistentTtsAudioStream(
 
         if (released || clip.generation != generation.get()) return
 
-        // Write a crisp 48ms silence separator before waking the next clip.
-        writeSilenceBytes(activeTrack, silenceChunk, INTER_CLIP_SILENCE_BYTES, clip.generation, interruptOnPending = false)
+        // Write natural breathing pause before waking the next clip.
+        val interPauseBytes = (((clip.postPauseMs.coerceIn(36, 320).toLong() * TARGET_RATE) / 1000L).toInt()) * 4
+        writeSilenceBytes(activeTrack, silenceChunk, interPauseBytes, clip.generation, interruptOnPending = false)
 
         // Dispatch completion on owner queue BEFORE writing the longer HDMI drain tail if idle.
         clip.onCompleted()
@@ -1256,7 +1289,7 @@ internal class PersistentTtsAudioStream(
     private companion object {
         const val TARGET_RATE = 48_000
         const val WRITE_CHUNK_BYTES = 4_096
-        const val INTER_CLIP_SILENCE_BYTES = 9_216 // ~48ms @ 48kHz stereo
+        const val DEFAULT_INTER_CLIP_PAUSE_MS = 48
         const val IDLE_TAIL_SILENCE_BYTES = 46_080 // ~240ms @ 48kHz stereo
     }
 }

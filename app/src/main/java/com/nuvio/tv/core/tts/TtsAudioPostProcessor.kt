@@ -181,11 +181,148 @@ object TtsAudioPostProcessor {
      * 6. -3.0 dB high-shelf @ 6500 Hz, S=0.75 (smooths MP3 sibilance)
      * 7. Optional smooth end-of-sentence volume contour (`tailGainEnd`) + soft-knee limiter.
      */
+    /**
+     * Shapes Google TTS phrasing pauses without changing pitch:
+     * 1. Trims inconsistent MP3 leading/trailing dead air to crisp 24 ms / 32 ms pads.
+     * 2. Detects internal quiet valleys (>= 80 ms, mean |x| <= 0.007) strictly between active
+     *    speech regions and extends (`> 0`) or tightens (`< 0`) them cleanly with 6 ms fades/crossfade.
+     */
+    fun shapeNaturalPauses(
+        samples: FloatArray,
+        sampleRate: Int,
+        internalPauseDeltaMs: Int
+    ): FloatArray {
+        if (samples.isEmpty() || sampleRate < 8_000) return samples
+        val frameSize = max((sampleRate * 10) / 1000, 64)
+        if (samples.size <= frameSize * 4) return samples
+
+        // 1. Consistent leading/trailing dead-air trim (24ms head, 32ms tail, 8ms cosine fades).
+        val edgeThresh = 0.006f
+        var firstActive = -1
+        var lastActive = -1
+        var pos = 0
+        while (pos < samples.size) {
+            val end = min(pos + frameSize, samples.size)
+            var sum = 0.0f
+            for (i in pos until end) sum += abs(samples[i])
+            if (sum / (end - pos).toFloat() > edgeThresh) {
+                if (firstActive < 0) firstActive = pos
+                lastActive = end
+            }
+            pos = end
+        }
+        val trimmed = if (firstActive >= 0 && lastActive > firstActive) {
+            val headPad = (sampleRate * 24) / 1000
+            val tailPad = (sampleRate * 32) / 1000
+            val s = max(0, firstActive - headPad)
+            val e = min(samples.size, lastActive + tailPad)
+            val slice = samples.copyOfRange(s, e)
+            val fadeSamples = min((sampleRate * 8) / 1000, slice.size / 4)
+            if (fadeSamples > 1) {
+                for (i in 0 until fadeSamples) {
+                    val f = 0.5f * (1.0f - cos(PI * i / fadeSamples).toFloat())
+                    slice[i] *= f
+                    slice[slice.lastIndex - i] *= f
+                }
+            }
+            slice
+        } else {
+            samples
+        }
+
+        if (internalPauseDeltaMs == 0 || trimmed.size <= (sampleRate * 250) / 1000) {
+            return trimmed
+        }
+
+        // 2. Scan internal quiet valleys (>= 80ms contiguous) strictly between active speech.
+        val numFrames = trimmed.size / frameSize
+        if (numFrames < 10) return trimmed
+        val isQuiet = BooleanArray(numFrames)
+        val valleyThresh = 0.007f
+        var firstSpeechFrame = -1
+        var lastSpeechFrame = -1
+        for (f in 0 until numFrames) {
+            val fStart = f * frameSize
+            val fEnd = min(fStart + frameSize, trimmed.size)
+            var sum = 0.0f
+            for (i in fStart until fEnd) sum += abs(trimmed[i])
+            val quiet = (sum / (fEnd - fStart).toFloat()) <= valleyThresh
+            isQuiet[f] = quiet
+            if (!quiet) {
+                if (firstSpeechFrame < 0) firstSpeechFrame = f
+                lastSpeechFrame = f
+            }
+        }
+        if (firstSpeechFrame < 0 || lastSpeechFrame - firstSpeechFrame < 10) {
+            return trimmed
+        }
+
+        val minValleyFrames = 8 // 80ms @ 10ms/frame
+        val fadeLen = max((sampleRate * 6) / 1000, 16)
+        val out = ArrayList<Float>(trimmed.size + max(0, (sampleRate * internalPauseDeltaMs) / 1000) * 3)
+        var readPos = 0
+        var f = firstSpeechFrame
+        while (f <= lastSpeechFrame) {
+            if (!isQuiet[f]) {
+                f++
+                continue
+            }
+            val vStartFrame = f
+            while (f <= lastSpeechFrame && isQuiet[f]) f++
+            val vEndFrame = f // exclusive
+            val vLenFrames = vEndFrame - vStartFrame
+            if (vLenFrames < minValleyFrames) continue
+
+            val vStartSample = vStartFrame * frameSize
+            val vEndSample = min(vEndFrame * frameSize, trimmed.size)
+            val gapSamples = vEndSample - vStartSample
+            val gapMs = (gapSamples * 1000) / sampleRate
+            val targetMs = (gapMs + internalPauseDeltaMs).coerceIn(65, 520)
+            val deltaSamples = ((targetMs - gapMs) * sampleRate) / 1000
+            if (deltaSamples == 0) continue
+
+            val mid = vStartSample + gapSamples / 2
+            if (deltaSamples > 0) {
+                // Copy up to midpoint, gently fade out tail, insert zeros, gently fade in head.
+                for (i in readPos until mid) out.add(trimmed[i])
+                val outTailFade = min(fadeLen, out.size)
+                for (i in 0 until outTailFade) {
+                    val idx = out.size - outTailFade + i
+                    val gain = 1.0f - (i.toFloat() / outTailFade.toFloat())
+                    out[idx] = out[idx] * gain
+                }
+                repeat(deltaSamples) { out.add(0.0f) }
+                readPos = mid
+            } else {
+                // Tighten by removing (-deltaSamples) around midpoint with a 6ms crossfade.
+                val removeSamples = min(-deltaSamples, gapSamples - fadeLen * 2)
+                if (removeSamples <= 0) continue
+                val cutStart = mid - removeSamples / 2
+                val cutEnd = cutStart + removeSamples
+                val xfade = min(fadeLen, min(cutStart - readPos, trimmed.size - cutEnd))
+                val preEnd = cutStart - xfade
+                for (i in readPos until preEnd) out.add(trimmed[i])
+                for (i in 0 until xfade) {
+                    val t = i.toFloat() / max(1, xfade).toFloat()
+                    out.add(trimmed[preEnd + i] * (1.0f - t) + trimmed[cutEnd - xfade + i] * t)
+                }
+                readPos = cutEnd
+            }
+        }
+        if (readPos == 0) return trimmed
+        for (i in readPos until trimmed.size) out.add(trimmed[i])
+
+        val result = FloatArray(out.size)
+        for (i in out.indices) result[i] = out[i]
+        return result
+    }
+
     fun applyWarmVoiceEnhancement(
         samples: FloatArray,
         sampleRate: Int,
         gainMultiplier: Float = 1.0f,
-        tailGainEnd: Float = 1.0f
+        tailGainEnd: Float = 1.0f,
+        headSoftAttackMs: Int = 0
     ) {
         if (samples.isEmpty() || sampleRate < 8_000) return
         val sr = sampleRate.toDouble()
@@ -218,6 +355,11 @@ object TtsAudioPostProcessor {
         val clampedTail = tailGainEnd.coerceIn(0.80f, 1.15f)
         val applyTailEnv = abs(clampedTail - 1.0f) > 0.01f && samples.size > 16
         val lastIdxFloat = (samples.size - 1).coerceAtLeast(1).toFloat()
+        val attackSamples = if (headSoftAttackMs > 0 && samples.size > 16) {
+            min(samples.size / 4, (sampleRate * headSoftAttackMs.coerceIn(0, 140)) / 1000)
+        } else {
+            0
+        }
 
         for (i in samples.indices) {
             var y = samples[i].toDouble()
@@ -232,7 +374,15 @@ object TtsAudioPostProcessor {
             if (deHarsh != null) y = deHarsh.process(y)
             if (airSoften != null) y = airSoften.process(y)
 
-            val env = if (applyTailEnv) {
+            val attackEnv = if (i < attackSamples) {
+                val t = i.toFloat() / attackSamples.toFloat()
+                val smooth = t * t * (3.0f - 2.0f * t)
+                0.90f + 0.10f * smooth
+            } else {
+                1.0f
+            }
+
+            val tailEnv = if (applyTailEnv) {
                 val progress = i.toFloat() / lastIdxFloat
                 if (progress > 0.65f) {
                     val t = (progress - 0.65f) / 0.35f
@@ -245,7 +395,7 @@ object TtsAudioPostProcessor {
                 1.0f
             }
 
-            val scaled = (y * effectiveGain * env).toFloat()
+            val scaled = (y * effectiveGain * attackEnv * tailEnv).toFloat()
             // Gentle soft-knee limiter only above 0.78 to preserve natural dynamics while preventing clipping.
             val absScaled = abs(scaled)
             samples[i] = if (absScaled > 0.78f) {

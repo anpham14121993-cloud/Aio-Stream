@@ -68,7 +68,8 @@ class GoogleTranslateTtsEngine(private val context: Context) {
         val cleanText = text.trim()
         if (cleanText.isEmpty()) return@withContext null
 
-        val key = targetCacheKey ?: sha256Short("gt|$cleanText")
+        val speechText = prepareForNaturalSpeech(cleanText)
+        val key = targetCacheKey ?: sha256Short("gt2|$speechText")
         val outFile = File(cacheDir, "gt_$key.mp3")
         if (outFile.exists() && outFile.length() > 256L) {
             runCatching { outFile.setLastModified(System.currentTimeMillis()) }
@@ -83,7 +84,7 @@ class GoogleTranslateTtsEngine(private val context: Context) {
                 return@withLock outFile
             }
 
-            val chunks = splitIntoChunks(cleanText, MAX_CHUNK_CHARS)
+            val chunks = splitIntoChunks(speechText, MAX_CHUNK_CHARS)
             if (chunks.isEmpty()) return@withLock null
 
             val mergedAudio = ByteArrayOutputStream(chunks.size * 8192)
@@ -247,39 +248,55 @@ class GoogleTranslateTtsEngine(private val context: Context) {
     }
 
     internal fun splitIntoChunks(text: String, maxChars: Int): List<String> {
-        val words = text.split(WHITESPACE_REGEX).filter { it.isNotEmpty() }
-        if (words.isEmpty()) return emptyList()
+        val clean = WHITESPACE_REGEX.replace(text.trim(), " ")
+        if (clean.isEmpty()) return emptyList()
+        if (clean.length <= maxChars) return listOf(clean)
 
         val chunks = ArrayList<String>()
-        val current = StringBuilder()
+        var start = 0
+        while (start < clean.length) {
+            while (start < clean.length && clean[start].isWhitespace()) start++
+            if (start >= clean.length) break
 
-        fun flush() {
-            if (current.isNotEmpty()) {
-                chunks.add(current.toString())
-                current.setLength(0)
+            val maxEnd = minOf(start + maxChars, clean.length)
+            if (maxEnd == clean.length) {
+                val tail = clean.substring(start).trim()
+                if (tail.isNotEmpty()) chunks.add(tail)
+                break
             }
-        }
 
-        for (word in words) {
-            if (word.length > maxChars) {
-                flush()
-                var start = 0
-                while (start < word.length) {
-                    val end = minOf(start + maxChars, word.length)
-                    chunks.add(word.substring(start, end))
-                    start = end
+            val minPreferred = start + maxChars / 2
+            var splitAt = -1
+            for (idx in maxEnd downTo minPreferred) {
+                val ch = clean[idx - 1]
+                if (ch == '.' || ch == '!' || ch == '?' || ch == ';') {
+                    splitAt = idx
+                    break
                 }
-                continue
             }
-
-            val needed = if (current.isEmpty()) word.length else current.length + 1 + word.length
-            if (needed > maxChars) {
-                flush()
+            if (splitAt < 0) {
+                for (idx in maxEnd downTo minPreferred) {
+                    if (clean[idx - 1] == ',') {
+                        splitAt = idx
+                        break
+                    }
+                }
             }
-            if (current.isNotEmpty()) current.append(' ')
-            current.append(word)
+            if (splitAt < 0) {
+                for (idx in maxEnd downTo start + 1) {
+                    if (clean[idx - 1].isWhitespace()) {
+                        splitAt = idx
+                        break
+                    }
+                }
+            }
+            if (splitAt <= start) {
+                splitAt = maxEnd
+            }
+            val part = clean.substring(start, splitAt).trim()
+            if (part.isNotEmpty()) chunks.add(part)
+            start = splitAt
         }
-        flush()
         return chunks
     }
 
@@ -296,6 +313,30 @@ class GoogleTranslateTtsEngine(private val context: Context) {
 
     companion object {
         private val WHITESPACE_REGEX = Regex("""\s+""")
+        private val CLAUSE_CONJUNCTIONS_TWO_WORD = setOf(
+            "nhưng mà",
+            "tuy nhiên",
+            "bởi vì",
+            "vì vậy",
+            "cho nên",
+            "nếu như",
+            "mặc dù",
+            "trước khi",
+            "sau khi",
+            "trong khi",
+            "hay là",
+            "hoặc là",
+            "thế nhưng",
+            "hóa ra",
+            "thật ra",
+            "dù sao",
+            "thế nên",
+            "vì thế"
+        )
+        private val CLAUSE_CONJUNCTIONS_ONE_WORD = setOf("nhưng")
+        private val LIGHT_CLAUSE_MARKERS = setOf(
+            "mà", "thì", "để", "khi", "nếu", "vì", "nên", "và", "rồi"
+        )
         private val HEX_CHARS = charArrayOf(
             '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'
         )
@@ -307,5 +348,111 @@ class GoogleTranslateTtsEngine(private val context: Context) {
         private const val MAX_CACHE_BYTES = 24L * 1024L * 1024L
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+
+        internal fun prepareForNaturalSpeech(text: String): String {
+            val raw = text.trim()
+            if (raw.isEmpty()) return ""
+
+            var cleaned = raw
+                .replace(" , ", ", ")
+                .replace(" . ", ". ")
+                .replace(" ! ", "! ")
+                .replace(" ? ", "? ")
+                .replace(" ; ", "; ")
+                .replace(" : ", ": ")
+                .replace(" ,", ",")
+                .replace(" .", ".")
+                .replace(" !", "!")
+                .replace(" ?", "?")
+            while (", ," in cleaned || ",," in cleaned) {
+                cleaned = cleaned.replace(", ,", ",").replace(",,", ",")
+            }
+            cleaned = WHITESPACE_REGEX.replace(cleaned, " ").trim()
+            if (cleaned.isEmpty()) return ""
+
+            // Split into text spans while preserving existing punctuation delimiters.
+            val out = StringBuilder(cleaned.length + 16)
+            var spanStart = 0
+            var i = 0
+            while (i <= cleaned.length) {
+                val atEnd = i == cleaned.length
+                val ch = if (!atEnd) cleaned[i] else '\u0000'
+                val isDelim = ch == '.' || ch == ',' || ch == ';' || ch == ':' || ch == '!' || ch == '?'
+                if (atEnd || isDelim) {
+                    val span = cleaned.substring(spanStart, i).trim()
+                    if (span.isNotEmpty()) {
+                        if (out.isNotEmpty() && out.last() != ' ') out.append(' ')
+                        out.append(insertNaturalClauseCommas(span))
+                    }
+                    if (isDelim) {
+                        out.append(ch)
+                    }
+                    spanStart = i + 1
+                }
+                i++
+            }
+            return WHITESPACE_REGEX.replace(out.toString(), " ").trim()
+        }
+
+        private fun insertNaturalClauseCommas(span: String): String {
+            val words = span.split(WHITESPACE_REGEX).filter { it.isNotEmpty() }
+            if (words.size < 9) return span
+
+            val lowerWords = words.map { it.lowercase() }
+            val result = ArrayList<String>(words.size + 4)
+            var segStart = 0
+
+            while (segStart < words.size) {
+                val remaining = words.size - segStart
+                if (remaining < 9) {
+                    for (k in segStart until words.size) result.add(words[k])
+                    break
+                }
+
+                var splitIdx = -1
+                val searchFrom = segStart + 3
+                val searchTo = words.size - 3
+                for (idx in searchFrom until searchTo) {
+                    val w1 = lowerWords[idx]
+                    val w2 = if (idx + 1 < words.size) "$w1 ${lowerWords[idx + 1]}" else ""
+                    val matchesTwoWord = w2 in CLAUSE_CONJUNCTIONS_TWO_WORD
+                    val matchesOneWord = w1 in CLAUSE_CONJUNCTIONS_ONE_WORD
+                    if (matchesTwoWord || matchesOneWord) {
+                        splitIdx = idx
+                        break
+                    }
+                }
+
+                if (splitIdx < 0 && remaining >= 14) {
+                    val midLow = segStart + ((remaining * 35) / 100).coerceAtLeast(3)
+                    val midHigh = (segStart + ((remaining * 70) / 100)).coerceAtMost(words.size - 3)
+                    for (idx in midLow..midHigh) {
+                        if (lowerWords[idx] in LIGHT_CLAUSE_MARKERS) {
+                            splitIdx = idx
+                            break
+                        }
+                    }
+                    if (splitIdx < 0) {
+                        splitIdx = segStart + remaining / 2
+                    }
+                }
+
+                if (splitIdx > segStart) {
+                    for (k in segStart until splitIdx) {
+                        result.add(words[k])
+                    }
+                    val lastIdx = result.lastIndex
+                    if (lastIdx >= 0 && !result[lastIdx].endsWith(',')) {
+                        result[lastIdx] = "${result[lastIdx]},"
+                    }
+                    segStart = splitIdx
+                } else {
+                    for (k in segStart until words.size) result.add(words[k])
+                    break
+                }
+            }
+
+            return result.joinToString(" ")
+        }
     }
 }

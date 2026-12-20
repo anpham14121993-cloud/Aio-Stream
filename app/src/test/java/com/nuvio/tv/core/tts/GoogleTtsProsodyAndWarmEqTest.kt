@@ -174,6 +174,7 @@ class GoogleTtsProsodyAndWarmEqTest {
 
         for ((text, tag) in samples) {
             val profile = TtsCueProsodyAnalyzer.analyze(text, emotionTag = tag, expressiveEnabled = true)
+            assertEquals(0.968f, TtsAudioPostProcessor.GOOGLE_WARM_BASE_PITCH, 0.0001f)
             val combinedPitch = (TtsAudioPostProcessor.GOOGLE_WARM_BASE_PITCH * profile.pitchShiftRatio)
                 .coerceIn(0.92f, 1.08f)
             val rawCombined = TtsAudioPostProcessor.GOOGLE_WARM_BASE_PITCH * profile.pitchShiftRatio
@@ -200,6 +201,87 @@ class GoogleTtsProsodyAndWarmEqTest {
                 outFrames in (expectedFrames - 4_500)..(expectedFrames + 4_500)
             )
         }
+    }
+
+    @Test
+    fun naturalPhrasingAddsClauseCommasWithoutTouchingShortSentences() {
+        val longLine = "Nếu anh không nói cho tôi biết sự thật ngay bây giờ nhưng tôi vẫn chờ anh ở đây"
+        val phrased = GoogleTranslateTtsEngine.prepareForNaturalSpeech(longLine)
+        assertTrue("Expected natural comma before 'nhưng' in: $phrased", phrased.contains("giờ, nhưng"))
+
+        val shortLine = "Chúng ta đi thôi."
+        assertEquals(shortLine, GoogleTranslateTtsEngine.prepareForNaturalSpeech(shortLine))
+
+        val punctuated = "Anh đến rồi, mời ngồi."
+        assertEquals(punctuated, GoogleTranslateTtsEngine.prepareForNaturalSpeech(punctuated))
+    }
+
+    @Test
+    fun normalizerPreservesEllipsisFlagAndAddsTurnTakingPause() {
+        val ellipsisParsed = VietnameseTextNormalizer.parseAndCleanCue("Thôi được rồi...")
+        assertTrue("hasEllipsis must be preserved before '...' becomes comma", ellipsisParsed.hasEllipsis)
+        val ellipsisProsody = TtsCueProsodyAnalyzer.analyze(
+            speakableText = ellipsisParsed.speakableText,
+            emotionTag = ellipsisParsed.emotion,
+            expressiveEnabled = true,
+            hasEllipsis = ellipsisParsed.hasEllipsis
+        )
+        assertEquals(CueMood.SOFT_SAD, ellipsisProsody.mood)
+        assertTrue(ellipsisProsody.postPauseMs >= 200)
+        assertTrue(ellipsisProsody.internalPauseDeltaMs >= 70)
+
+        val turnTaking = VietnameseTextNormalizer.parseAndCleanCue("- Xin chào\n- Chào anh")
+        assertEquals("Xin chào. Chào anh", turnTaking.speakableText)
+    }
+
+    @Test
+    fun neutralCuesShowDeterministicNonPitchVariationWhilePitchStaysLocked() {
+        val sentences = listOf(
+            "Hôm nay trời khá mát và có nhiều mây trên bầu trời thành phố",
+            "Anh ấy quay lại căn phòng cũ để tìm chiếc chìa khóa màu bạc",
+            "Bọn họ quyết định chờ thêm một lúc nữa trước khi rời khỏi nhà ga",
+            "Cô giáo đặt quyển sách dày lên bàn rồi bắt đầu giảng bài mới"
+        )
+        val profiles = sentences.map { TtsCueProsodyAnalyzer.analyze(it, expressiveEnabled = true) }
+        assertTrue("All long plain sentences should be NEUTRAL", profiles.all { it.mood == CueMood.NEUTRAL })
+        assertTrue("Pitch ratio must stay locked at 1.0f for NEUTRAL", profiles.all { it.pitchShiftRatio == 1.0f })
+        assertTrue("Pitch contour must remain unchanged at -0.010f", profiles.all { it.pitchContourDelta == -0.010f })
+        assertTrue("Speed should vary subtly", profiles.map { it.speedMultiplier }.distinct().size >= 2)
+        assertTrue("Gain should vary subtly", profiles.map { it.gainMultiplier }.distinct().size >= 2)
+        assertTrue("Post-pause should vary subtly", profiles.map { it.postPauseMs }.distinct().size >= 2)
+        assertTrue("Speed must stay gentle", profiles.all { it.speedMultiplier in 0.94f..1.05f })
+        assertTrue("Gain must stay gentle", profiles.all { it.gainMultiplier in 0.94f..1.06f })
+        assertTrue("Post-pause must stay natural", profiles.all { it.postPauseMs in 110..160 })
+    }
+
+    @Test
+    fun shapeNaturalPausesExtendsAndTightensInternalValleysCleanly() {
+        val sr = 24_000
+        val speechLen = (sr * 250) / 1000 // 250ms
+        val valleyLen = (sr * 140) / 1000 // 140ms silence valley
+        val total = speechLen + valleyLen + speechLen
+        val signal = FloatArray(total) { i ->
+            when {
+                i < speechLen || i >= speechLen + valleyLen -> (0.35 * sin(2.0 * PI * 280.0 * i / sr)).toFloat()
+                else -> 0.0f
+            }
+        }
+
+        val extended = TtsAudioPostProcessor.shapeNaturalPauses(signal, sr, internalPauseDeltaMs = 80)
+        val expectedExtended = total + (sr * 80) / 1000
+        assertTrue(
+            "Extended length (${extended.size}) should be close to $expectedExtended",
+            abs(extended.size - expectedExtended) <= (sr * 25) / 1000
+        )
+        assertTrue("Extended audio must be finite and bounded", extended.all { it.isFinite() && abs(it) <= 1.0f })
+
+        val tightened = TtsAudioPostProcessor.shapeNaturalPauses(signal, sr, internalPauseDeltaMs = -25)
+        val expectedTightened = total - (sr * 25) / 1000
+        assertTrue(
+            "Tightened length (${tightened.size}) should be close to $expectedTightened",
+            abs(tightened.size - expectedTightened) <= (sr * 25) / 1000
+        )
+        assertTrue("Tightened audio must be finite and bounded", tightened.all { it.isFinite() && abs(it) <= 1.0f })
     }
 
     @Test

@@ -6,7 +6,8 @@ data class ParsedSubtitleCueText(
     val speakableText: String,
     val tagGender: SpeakerGender = SpeakerGender.UNSPECIFIED,
     val delayMs: Long = 0L,
-    val emotion: String? = null
+    val emotion: String? = null,
+    val hasEllipsis: Boolean = false
 )
 
 /**
@@ -104,12 +105,14 @@ object VietnameseTextNormalizer {
             return ParsedSubtitleCueText("", tagGender, delayMs, emotion)
         }
 
+        val hadEllipsis = cleaned.contains("...") || cleaned.contains("…")
         val normalized = normalizeForSpeech(cleaned)
         return ParsedSubtitleCueText(
             speakableText = normalized,
             tagGender = tagGender,
             delayMs = delayMs,
-            emotion = emotion
+            emotion = emotion,
+            hasEllipsis = hadEllipsis
         )
     }
 
@@ -129,12 +132,40 @@ object VietnameseTextNormalizer {
             text = STAGE_NOTES_REGEX.replace(text, " ")
         }
         text = MUSIC_SYMBOLS_REGEX.replace(text, " ")
-        if (text.any { it == '-' || it == '–' || it == '—' }) {
-            text = SPEAKER_DASH_PREFIX_REGEX.replace(text, ", ")
+
+        val rawLines = text.replace('\r', '\n').split('\n')
+        val joined = StringBuilder(text.length + 8)
+        var prevLineText = ""
+        var prevWordCount = 0
+        for (rawLine in rawLines) {
+            var line = rawLine.trim()
+            if (line.isEmpty()) continue
+            val hadDash = line.startsWith('-') || line.startsWith('–') || line.startsWith('—')
+            if (hadDash) {
+                line = line.trimStart('-', '–', '—', ' ', '\t')
+            }
+            if (line.isEmpty()) continue
+
+            if (joined.isNotEmpty()) {
+                val prevEnd = prevLineText.lastOrNull()
+                val prevHasPunct = prevEnd == '.' || prevEnd == '!' || prevEnd == '?' ||
+                    prevEnd == ',' || prevEnd == ';' || prevEnd == ':' || prevEnd == '…'
+                val startsUpper = line.firstOrNull()?.isUpperCase() == true
+                when {
+                    prevHasPunct -> joined.append(' ')
+                    hadDash -> joined.append(". ")
+                    prevWordCount >= 4 && startsUpper -> joined.append(", ")
+                    else -> joined.append(' ')
+                }
+            }
+            joined.append(line)
+            prevLineText = line
+            prevWordCount = line.split(' ').count { it.isNotBlank() }
         }
-        text = text.replace('\n', ' ').replace('\r', ' ')
+
+        text = joined.toString()
         text = text.replace("…", "...").replace('“', '"').replace('”', '"')
-        text = MULTI_WHITESPACE_REGEX.replace(text, " ").trim().trimStart(',', ' ')
+        text = MULTI_WHITESPACE_REGEX.replace(text, " ").trim().trimStart(',', '.', ' ')
 
         val hasAlphanumeric = text.any { it.isLetterOrDigit() }
         return if (hasAlphanumeric) text else ""

@@ -27,7 +27,10 @@ data class TtsPlaybackItem(
     val gainMultiplier: Float = 1.0f,
     val applyWarmVoiceEq: Boolean = false,
     val pitchContourDelta: Float = 0.0f,
-    val tailGainEnd: Float = 1.0f
+    val tailGainEnd: Float = 1.0f,
+    val internalPauseDeltaMs: Int = 0,
+    val postPauseMs: Int = 48,
+    val headSoftAttackMs: Int = 0
 )
 
 /**
@@ -210,6 +213,11 @@ class TtsAudioPlayerQueue(
                 pendingCount = pendingCount,
                 latenessMs = latenessMs
             )
+            val effectivePostPauseMs = when {
+                pendingCount >= 2 || latenessMs > 1200L -> 48
+                pendingCount == 1 || latenessMs > 500L -> kotlin.math.min(next.postPauseMs, 95)
+                else -> next.postPauseMs
+            }
 
             // Prefer persistent 48 kHz stereo AudioTrack for BOTH PCM WAV (Piper) and MP3 (Google Online)
             // to eliminate per-sentence MediaPlayer.prepare() IPC overhead and OEM TV HAL track-reopen mutes;
@@ -226,6 +234,9 @@ class TtsAudioPlayerQueue(
                     applyWarmVoiceEq = next.applyWarmVoiceEq,
                     pitchContourDelta = next.pitchContourDelta,
                     tailGainEnd = next.tailGainEnd,
+                    internalPauseDeltaMs = next.internalPauseDeltaMs,
+                    headSoftAttackMs = next.headSoftAttackMs,
+                    postPauseMs = effectivePostPauseMs,
                     onCompleted = {
                         postOnPlayerThread {
                             if (activeWavToken === wavToken) {

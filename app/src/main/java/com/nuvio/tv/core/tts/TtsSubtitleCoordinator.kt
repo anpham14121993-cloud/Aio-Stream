@@ -85,7 +85,8 @@ class TtsSubtitleCoordinator(
         val resolvedGender: SpeakerGender,
         val usedPitchHint: Boolean,
         val speakableText: String,
-        val emotionTag: String? = null
+        val emotionTag: String? = null,
+        val hasEllipsis: Boolean = false
     )
 
     private data class PrefetchFailureState(
@@ -103,6 +104,7 @@ class TtsSubtitleCoordinator(
         val ttsVolumePercent: Int,
         val force: Boolean,
         val emotionTag: String? = null,
+        val hasEllipsis: Boolean = false,
         val onlinePrefetchDeferred: Deferred<SynthesizedClipResult?>? = null
     )
 
@@ -542,6 +544,7 @@ class TtsSubtitleCoordinator(
             ttsVolumePercent = settings.ttsVolumePercent,
             force = force,
             emotionTag = parsed.emotion,
+            hasEllipsis = parsed.hasEllipsis,
             onlinePrefetchDeferred = onlinePrefetch
         )
 
@@ -626,6 +629,7 @@ class TtsSubtitleCoordinator(
                                 backend = result.backend,
                                 speakableText = nextItem.text,
                                 emotionTag = nextItem.emotionTag,
+                                hasEllipsis = nextItem.hasEllipsis,
                                 settings = latestSettings,
                                 cueStartMs = nextItem.positionMs,
                                 cueEndMs = nextItem.positionMs + 2200L
@@ -792,7 +796,7 @@ class TtsSubtitleCoordinator(
                 ) {
                     prefetchedClips.remove(key)
                     val nextCueStartMs = cues.getOrNull(i + 1)?.startTimeMs
-                    getOrStartPrefetch(cue, key, parsed.speakableText, desiredVoiceId, desiredGender, nextCueStartMs, parsed.emotion, settings)
+                    getOrStartPrefetch(cue, key, parsed.speakableText, desiredVoiceId, desiredGender, nextCueStartMs, parsed.emotion, parsed.hasEllipsis, settings)
                 }
             }
         }
@@ -823,7 +827,7 @@ class TtsSubtitleCoordinator(
             val desiredGender = resolveGenderForSpan(settings, parsed.tagGender, cue.startTimeMs, cue.endTimeMs)
             val desiredVoiceId = resolveVoiceId(settings, desiredGender)
             val nextCueStartMs = cues.getOrNull(idx + 1)?.startTimeMs
-            getOrStartPrefetch(cue, key, parsed.speakableText, desiredVoiceId, desiredGender, nextCueStartMs, parsed.emotion, settings)
+            getOrStartPrefetch(cue, key, parsed.speakableText, desiredVoiceId, desiredGender, nextCueStartMs, parsed.emotion, parsed.hasEllipsis, settings)
         }
     }
 
@@ -842,6 +846,7 @@ class TtsSubtitleCoordinator(
                     backend = ready.backend,
                     speakableText = ready.speakableText,
                     emotionTag = ready.emotionTag,
+                    hasEllipsis = ready.hasEllipsis,
                     settings = settings,
                     cueStartMs = cue.startTimeMs,
                     cueEndMs = cue.endTimeMs
@@ -861,7 +866,7 @@ class TtsSubtitleCoordinator(
         if (trackUrgentForPiper) {
             urgentSynthWaiters.incrementAndGet()
         }
-        val deferred = getOrStartPrefetch(cue, key, parsed.speakableText, voiceId, gender, nextCueStartMs, parsed.emotion, settings)
+        val deferred = getOrStartPrefetch(cue, key, parsed.speakableText, voiceId, gender, nextCueStartMs, parsed.emotion, parsed.hasEllipsis, settings)
 
         scope.launch {
             val result = try {
@@ -888,6 +893,7 @@ class TtsSubtitleCoordinator(
                             backend = result.backend,
                             speakableText = parsed.speakableText,
                             emotionTag = parsed.emotion,
+                            hasEllipsis = parsed.hasEllipsis,
                             settings = latestSettings,
                             cueStartMs = cue.startTimeMs,
                             cueEndMs = cue.endTimeMs
@@ -909,6 +915,7 @@ class TtsSubtitleCoordinator(
         backend: TtsBackendType,
         speakableText: String,
         emotionTag: String?,
+        hasEllipsis: Boolean = false,
         settings: TtsSettingsState,
         cueStartMs: Long,
         cueEndMs: Long
@@ -920,7 +927,8 @@ class TtsSubtitleCoordinator(
                 val activeProsody = TtsCueProsodyAnalyzer.analyze(
                     speakableText = speakableText,
                     emotionTag = emotionTag,
-                    expressiveEnabled = expressive
+                    expressiveEnabled = expressive,
+                    hasEllipsis = hasEllipsis
                 )
                 val speed = if (expressive) {
                     (base * activeProsody.speedMultiplier).coerceIn(0.7f, 2.0f)
@@ -943,7 +951,10 @@ class TtsSubtitleCoordinator(
                     gainMultiplier = if (expressive) activeProsody.gainMultiplier else 1.0f,
                     applyWarmVoiceEq = expressive,
                     pitchContourDelta = if (expressive) activeProsody.pitchContourDelta else 0.0f,
-                    tailGainEnd = if (expressive) activeProsody.tailGainEnd else 1.0f
+                    tailGainEnd = if (expressive) activeProsody.tailGainEnd else 1.0f,
+                    internalPauseDeltaMs = if (expressive) activeProsody.internalPauseDeltaMs else 0,
+                    postPauseMs = if (expressive) activeProsody.postPauseMs else 48,
+                    headSoftAttackMs = if (expressive) activeProsody.headSoftAttackMs else 0
                 )
             }
             TtsBackendType.PIPER_ONNX -> TtsPlaybackItem(
@@ -964,6 +975,7 @@ class TtsSubtitleCoordinator(
         gender: SpeakerGender,
         nextCueStartMs: Long?,
         emotionTag: String?,
+        hasEllipsis: Boolean,
         settings: TtsSettingsState
     ): Deferred<SynthesizedClipResult?> {
         inFlightPrefetches[key]?.let { existing ->
@@ -1013,7 +1025,8 @@ class TtsSubtitleCoordinator(
                         resolvedGender = gender,
                         usedPitchHint = settings.dualVoiceEnabled,
                         speakableText = text,
-                        emotionTag = emotionTag
+                        emotionTag = emotionTag,
+                        hasEllipsis = hasEllipsis
                     )
                 } else if (!shouldAbortPrefetch()) {
                     recordPrefetchFailure(key)
