@@ -285,6 +285,38 @@ class GoogleTtsProsodyAndWarmEqTest {
     }
 
     @Test
+    fun punctuationPauseDurationsStayWithin15PercentAndJoinCleanly() {
+        val cases = listOf(
+            TtsAudioPostProcessor.PauseDelimiter.COMMA to (170..230),
+            TtsAudioPostProcessor.PauseDelimiter.NEWLINE to (255..345),
+            TtsAudioPostProcessor.PauseDelimiter.PERIOD to (340..460),
+            TtsAudioPostProcessor.PauseDelimiter.ELLIPSIS to (510..690)
+        )
+        for ((delim, range) in cases) {
+            val first = TtsAudioPostProcessor.computePauseDurationMs(delim, "Câu mẫu kiểm tra", 0)
+            val repeat = TtsAudioPostProcessor.computePauseDurationMs(delim, "Câu mẫu kiểm tra", 0)
+            assertEquals("Same seed must produce identical pause for $delim", first, repeat)
+            for (idx in 0 until 20) {
+                val ms = TtsAudioPostProcessor.computePauseDurationMs(delim, "Câu mẫu $idx", idx)
+                assertTrue("Pause $ms ms for $delim out of ±15% range $range", ms in range)
+            }
+        }
+        assertEquals(0, TtsAudioPostProcessor.computePauseDurationMs(TtsAudioPostProcessor.PauseDelimiter.NONE, "x", 0))
+
+        val sr = 24_000
+        val seg = FloatArray((sr * 120) / 1000) { i -> (0.3f * sin(2.0 * PI * 300.0 * i / sr)).toFloat() }
+        val joined = TtsAudioPostProcessor.joinSegmentsWithPauses(listOf(seg, seg), listOf(200), sr)
+        val expected = seg.size * 2 + (sr * 200) / 1000
+        assertTrue("Joined length (${joined.size}) should match ~${expected}", abs(joined.size - expected) <= (sr * 15) / 1000)
+        assertTrue("Joined audio must be finite and bounded", joined.all { it.isFinite() && abs(it) <= 1.0f })
+
+        val parsed = VietnameseTextNormalizer.parseAndCleanCue("Chào anh...\nAnh khỏe không?")
+        val segs = GoogleTranslateTtsEngine.segmentByPunctuation(parsed.phrasedText)
+        assertEquals(2, segs.size)
+        assertEquals(TtsAudioPostProcessor.PauseDelimiter.ELLIPSIS, segs[0].delimiterAfter)
+    }
+
+    @Test
     fun decodeRawPcmWithWarmEqAndPitchShiftPreservesDurationAndBounds() {
         val sr = 24_000
         val frames = sr / 2 // 500ms

@@ -10,6 +10,7 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -17,9 +18,128 @@ import kotlin.math.sqrt
  * TTS PCM post-processing (`Ll26.e` silence trim + `Lqo4.t` normalization, soft-clipping & WAV export).
  */
 object TtsAudioPostProcessor {
+    // Punctuation-based silence gap constants (ms) and deterministic jitter fraction (±15%).
+    const val PAUSE_COMMA_MS = 200
+    const val PAUSE_NEWLINE_MS = 300
+    const val PAUSE_PERIOD_MS = 400
+    const val PAUSE_ELLIPSIS_MS = 600
+    const val PAUSE_JITTER_FRACTION = 0.15f
+    const val PAUSE_SEGMENT_EDGE_PAD_MS = 12
+    const val PAUSE_SEGMENT_FADE_MS = 8
+
+    enum class PauseDelimiter(val baseMs: Int) {
+        NONE(0),
+        COMMA(PAUSE_COMMA_MS),
+        NEWLINE(PAUSE_NEWLINE_MS),
+        PERIOD(PAUSE_PERIOD_MS),
+        ELLIPSIS(PAUSE_ELLIPSIS_MS)
+    }
+
     private const val SILENCE_THRESHOLD = 0.0052f
     private const val TARGET_PEAK = 0.85f
     private const val MAX_NORM_GAIN = 3.2f
+
+    /**
+     * Computes a deterministic pause duration in ms for [delimiter] using [seedKey] and
+     * [segmentIndex], jittered within `±PAUSE_JITTER_FRACTION` (±15%).
+     */
+    fun computePauseDurationMs(
+        delimiter: PauseDelimiter,
+        seedKey: String,
+        segmentIndex: Int
+    ): Int {
+        if (delimiter == PauseDelimiter.NONE || delimiter.baseMs <= 0) return 0
+        var h = 0x811c9dc5.toInt()
+        val combined = "$seedKey#$segmentIndex"
+        for (ch in combined) {
+            h = h xor ch.code
+            h *= 0x01000193
+        }
+        h = h xor (h ushr 16)
+        h *= 0x7feb352d
+        h = h xor (h ushr 15)
+        val u = ((h and 0xFFFF).toFloat() / 32767.5f) - 1.0f // [-1f, +1f]
+        val jittered = delimiter.baseMs * (1.0f + u * PAUSE_JITTER_FRACTION)
+        val minMs = kotlin.math.ceil(delimiter.baseMs * (1.0f - PAUSE_JITTER_FRACTION)).toInt()
+        val maxMs = kotlin.math.floor(delimiter.baseMs * (1.0f + PAUSE_JITTER_FRACTION)).toInt()
+        return jittered.roundToInt().coerceIn(minMs, maxMs)
+    }
+
+    /**
+     * Concatenates audio [segments] with exact silent gaps from [pausesMs] between them (zero
+     * pitch change). Each segment's dead leading/trailing silence is trimmed to
+     * [PAUSE_SEGMENT_EDGE_PAD_MS] with [PAUSE_SEGMENT_FADE_MS] half-cosine fades.
+     */
+    fun joinSegmentsWithPauses(
+        segments: List<FloatArray>,
+        pausesMs: List<Int>,
+        sampleRate: Int
+    ): FloatArray {
+        if (segments.isEmpty()) return FloatArray(0)
+        if (sampleRate < 8_000) return segments.first()
+
+        val trimmedList = ArrayList<FloatArray>(segments.size)
+        val frameSize = max((sampleRate * 10) / 1000, 64)
+        val edgePad = (sampleRate * PAUSE_SEGMENT_EDGE_PAD_MS) / 1000
+        val fadeSamplesBase = (sampleRate * PAUSE_SEGMENT_FADE_MS) / 1000
+
+        for (seg in segments) {
+            if (seg.isEmpty()) {
+                trimmedList.add(seg)
+                continue
+            }
+            var firstActive = -1
+            var lastActive = -1
+            var pos = 0
+            while (pos < seg.size) {
+                val end = min(pos + frameSize, seg.size)
+                var sum = 0.0f
+                for (i in pos until end) sum += abs(seg[i])
+                if (sum / (end - pos).toFloat() > SILENCE_THRESHOLD) {
+                    if (firstActive < 0) firstActive = pos
+                    lastActive = end
+                }
+                pos = end
+            }
+            val slice = if (firstActive >= 0 && lastActive > firstActive) {
+                val s = max(0, firstActive - edgePad)
+                val e = min(seg.size, lastActive + edgePad)
+                seg.copyOfRange(s, e)
+            } else {
+                seg.copyOf()
+            }
+            val fadeLen = min(fadeSamplesBase, slice.size / 4)
+            if (fadeLen > 1) {
+                for (i in 0 until fadeLen) {
+                    val f = 0.5f * (1.0f - cos(PI * i / fadeLen).toFloat())
+                    slice[i] *= f
+                    slice[slice.lastIndex - i] *= f
+                }
+            }
+            trimmedList.add(slice)
+        }
+
+        var totalSamples = 0
+        for (i in trimmedList.indices) {
+            totalSamples += trimmedList[i].size
+            if (i < trimmedList.lastIndex) {
+                val pauseMs = pausesMs.getOrElse(i) { 0 }.coerceAtLeast(0)
+                totalSamples += ((pauseMs.toLong() * sampleRate) / 1000L).toInt()
+            }
+        }
+        val merged = FloatArray(totalSamples)
+        var writePos = 0
+        for (i in trimmedList.indices) {
+            val seg = trimmedList[i]
+            System.arraycopy(seg, 0, merged, writePos, seg.size)
+            writePos += seg.size
+            if (i < trimmedList.lastIndex) {
+                val pauseMs = pausesMs.getOrElse(i) { 0 }.coerceAtLeast(0)
+                writePos += ((pauseMs.toLong() * sampleRate) / 1000L).toInt()
+            }
+        }
+        return merged
+    }
 
     /**
      * Trims leading/trailing silence beyond `0.0052f` average amplitude in 10ms windows,

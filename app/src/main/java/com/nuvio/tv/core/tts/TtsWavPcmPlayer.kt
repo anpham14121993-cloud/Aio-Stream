@@ -403,6 +403,187 @@ internal object TtsWavPcmHelper {
     }
 
     /**
+     * Decodes a compressed audio file (e.g. Google TTS `.mp3`) into mono float PCM and its
+     * native sample rate for segment-level pause insertion & phrase pacing.
+     */
+    internal fun decodeCompressedAudioToMonoFloat(file: File): Pair<FloatArray, Int>? {
+        val isMp3 = file.name.endsWith(".mp3", ignoreCase = true)
+        val decoderNames: List<String?> = if (isMp3) {
+            listOf(null, "c2.android.mp3.decoder", "OMX.google.mp3.decoder")
+        } else {
+            listOf(null)
+        }
+        var lastError: String? = null
+        for (decoderName in decoderNames) {
+            val res = decodeCompressedAudioToRawPcm(file, decoderName)
+            if (res.rawPcm != null && res.rawPcm.isNotEmpty()) {
+                val srcFrames = res.rawPcm.size / (res.channelCount * 2)
+                if (srcFrames > 0) {
+                    val mono = FloatArray(srcFrames)
+                    if (res.channelCount == 1) {
+                        var off = 0
+                        for (i in 0 until srcFrames) {
+                            mono[i] = readLeShort(res.rawPcm, off) * (1.0f / 32768.0f)
+                            off += 2
+                        }
+                    } else {
+                        var off = 0
+                        for (i in 0 until srcFrames) {
+                            val l = readLeShort(res.rawPcm, off).toFloat()
+                            val r = readLeShort(res.rawPcm, off + 2).toFloat()
+                            mono[i] = (l + r) * (0.5f / 32768.0f)
+                            off += 4
+                        }
+                    }
+                    lastCompressedDecodeError = null
+                    return mono to res.sampleRate
+                }
+            }
+            if (!res.error.isNullOrBlank()) lastError = res.error
+            if (decoderName == null && !isMp3 && res.mime != "audio/mpeg") break
+        }
+        lastCompressedDecodeError = lastError ?: "decode failed"
+        return null
+    }
+
+    private data class RawCompressedDecodeResult(
+        val rawPcm: ByteArray? = null,
+        val sampleRate: Int = 24_000,
+        val channelCount: Int = 1,
+        val mime: String? = null,
+        val error: String? = null
+    )
+
+    private fun decodeCompressedAudioToRawPcm(
+        file: File,
+        forcedDecoderName: String?
+    ): RawCompressedDecodeResult {
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        var resolvedMime: String? = null
+        try {
+            try {
+                java.io.FileInputStream(file).use { fis -> extractor.setDataSource(fis.fd) }
+            } catch (_: Throwable) {
+                extractor.setDataSource(file.absolutePath)
+            }
+            var audioTrackIdx = -1
+            var trackFormat: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val fmt = extractor.getTrackFormat(i)
+                val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("audio/")) {
+                    audioTrackIdx = i
+                    trackFormat = fmt
+                    resolvedMime = mime
+                    break
+                }
+            }
+            if (audioTrackIdx < 0 || trackFormat == null) {
+                return RawCompressedDecodeResult(error = "no audio track")
+            }
+            val mime = trackFormat.getString(MediaFormat.KEY_MIME)
+                ?: return RawCompressedDecodeResult(error = "no mime")
+            resolvedMime = mime
+            extractor.selectTrack(audioTrackIdx)
+
+            var sampleRate = if (trackFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                trackFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            } else {
+                24_000
+            }
+            var channelCount = if (trackFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                trackFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            } else {
+                1
+            }
+
+            val decoder = if (forcedDecoderName != null) {
+                MediaCodec.createByCodecName(forcedDecoderName)
+            } else {
+                MediaCodec.createDecoderByType(mime)
+            }
+            codec = decoder
+            decoder.configure(trackFormat, null, null, 0)
+            decoder.start()
+
+            val pcmOut = ByteArrayOutputStream(32 * 1024)
+            val bufferInfo = MediaCodec.BufferInfo()
+            var scratch = ByteArray(8 * 1024)
+            var inputDone = false
+            var outputDone = false
+            var loops = 0
+            while (!outputDone && loops < MAX_CODEC_DEQUEUE_LOOPS) {
+                loops++
+                if (!inputDone) {
+                    val inIdx = decoder.dequeueInputBuffer(5_000L)
+                    if (inIdx >= 0) {
+                        val inBuf = decoder.getInputBuffer(inIdx)
+                        if (inBuf != null) {
+                            val sampleSize = extractor.readSampleData(inBuf, 0)
+                            if (sampleSize < 0) {
+                                decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                decoder.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime.coerceAtLeast(0L), 0)
+                                extractor.advance()
+                            }
+                        }
+                    }
+                }
+                val outIdx = decoder.dequeueOutputBuffer(bufferInfo, 5_000L)
+                when {
+                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        val outFmt = decoder.outputFormat
+                        if (outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                            val enc = outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                            if (enc != AudioFormat.ENCODING_PCM_16BIT) {
+                                return RawCompressedDecodeResult(mime = mime, error = "pcm_enc=$enc")
+                            }
+                        }
+                        if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) sampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                        if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) channelCount = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    }
+                    outIdx >= 0 -> {
+                        val size = bufferInfo.size
+                        if (size > 0) {
+                            val outBuf = decoder.getOutputBuffer(outIdx)
+                            if (outBuf != null) {
+                                if (scratch.size < size) scratch = ByteArray(size)
+                                outBuf.position(bufferInfo.offset)
+                                outBuf.limit(bufferInfo.offset + size)
+                                outBuf.get(scratch, 0, size)
+                                if (pcmOut.size() + size > MAX_DECODED_COMPRESSED_PCM_BYTES) {
+                                    decoder.releaseOutputBuffer(outIdx, false)
+                                    return RawCompressedDecodeResult(mime = mime, error = "pcm overflow")
+                                }
+                                pcmOut.write(scratch, 0, size)
+                            }
+                        }
+                        decoder.releaseOutputBuffer(outIdx, false)
+                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true
+                    }
+                }
+            }
+            if (!outputDone) return RawCompressedDecodeResult(mime = mime, error = "timeout")
+            if (pcmOut.size() <= 0) return RawCompressedDecodeResult(mime = mime, error = "empty pcm")
+            if (channelCount != 1 && channelCount != 2) return RawCompressedDecodeResult(mime = mime, error = "channels=$channelCount")
+            return RawCompressedDecodeResult(
+                rawPcm = pcmOut.toByteArray(),
+                sampleRate = sampleRate,
+                channelCount = channelCount,
+                mime = mime
+            )
+        } catch (t: Throwable) {
+            return RawCompressedDecodeResult(mime = resolvedMime, error = "${t.javaClass.simpleName}: ${t.message}")
+        } finally {
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
+            runCatching { extractor.release() }
+        }
+    }
+
+    /**
      * Decodes a short compressed audio clip (e.g. Google Translate `.mp3`) via
      * [MediaExtractor] + [MediaCodec] directly into 48 kHz stereo PCM16 so [PersistentTtsAudioStream]
      * can play it with optional Warm Cinema Voice EQ and subtle cue-level pitch/speed prosody.

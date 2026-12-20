@@ -526,7 +526,7 @@ class TtsSubtitleCoordinator(
 
         val onlinePrefetch = if (isGoogleOnlineActive(settings)) {
             scope.async {
-                googleEngine.synthesizeToMp3(parsed.speakableText)?.let {
+                googleEngine.synthesizeToMp3(parsed.phrasedText)?.let {
                     SynthesizedClipResult(it, TtsBackendType.GOOGLE_TRANSLATE)
                 }
             }
@@ -796,7 +796,7 @@ class TtsSubtitleCoordinator(
                 ) {
                     prefetchedClips.remove(key)
                     val nextCueStartMs = cues.getOrNull(i + 1)?.startTimeMs
-                    getOrStartPrefetch(cue, key, parsed.speakableText, desiredVoiceId, desiredGender, nextCueStartMs, parsed.emotion, parsed.hasEllipsis, settings)
+                    getOrStartPrefetch(cue, key, parsed.speakableText, desiredVoiceId, desiredGender, nextCueStartMs, parsed.emotion, parsed.hasEllipsis, settings, parsed.phrasedText)
                 }
             }
         }
@@ -827,7 +827,7 @@ class TtsSubtitleCoordinator(
             val desiredGender = resolveGenderForSpan(settings, parsed.tagGender, cue.startTimeMs, cue.endTimeMs)
             val desiredVoiceId = resolveVoiceId(settings, desiredGender)
             val nextCueStartMs = cues.getOrNull(idx + 1)?.startTimeMs
-            getOrStartPrefetch(cue, key, parsed.speakableText, desiredVoiceId, desiredGender, nextCueStartMs, parsed.emotion, parsed.hasEllipsis, settings)
+            getOrStartPrefetch(cue, key, parsed.speakableText, desiredVoiceId, desiredGender, nextCueStartMs, parsed.emotion, parsed.hasEllipsis, settings, parsed.phrasedText)
         }
     }
 
@@ -866,7 +866,7 @@ class TtsSubtitleCoordinator(
         if (trackUrgentForPiper) {
             urgentSynthWaiters.incrementAndGet()
         }
-        val deferred = getOrStartPrefetch(cue, key, parsed.speakableText, voiceId, gender, nextCueStartMs, parsed.emotion, parsed.hasEllipsis, settings)
+        val deferred = getOrStartPrefetch(cue, key, parsed.speakableText, voiceId, gender, nextCueStartMs, parsed.emotion, parsed.hasEllipsis, settings, parsed.phrasedText)
 
         scope.launch {
             val result = try {
@@ -941,6 +941,7 @@ class TtsSubtitleCoordinator(
                 } else {
                     1.0f
                 }
+                val hasPrebuiltPauses = audioFile.name.endsWith(".wav", ignoreCase = true)
                 TtsPlaybackItem(
                     cueKey = cueKey,
                     audioFile = audioFile,
@@ -952,7 +953,7 @@ class TtsSubtitleCoordinator(
                     applyWarmVoiceEq = expressive,
                     pitchContourDelta = if (expressive) activeProsody.pitchContourDelta else 0.0f,
                     tailGainEnd = if (expressive) activeProsody.tailGainEnd else 1.0f,
-                    internalPauseDeltaMs = if (expressive) activeProsody.internalPauseDeltaMs else 0,
+                    internalPauseDeltaMs = if (expressive && !hasPrebuiltPauses) activeProsody.internalPauseDeltaMs else 0,
                     postPauseMs = if (expressive) activeProsody.postPauseMs else 48,
                     headSoftAttackMs = if (expressive) activeProsody.headSoftAttackMs else 0
                 )
@@ -976,7 +977,8 @@ class TtsSubtitleCoordinator(
         nextCueStartMs: Long?,
         emotionTag: String?,
         hasEllipsis: Boolean,
-        settings: TtsSettingsState
+        settings: TtsSettingsState,
+        googlePhrasedText: String = text
     ): Deferred<SynthesizedClipResult?> {
         inFlightPrefetches[key]?.let { existing ->
             if (existing.isActive || existing.isCompleted) return existing
@@ -1011,7 +1013,8 @@ class TtsSubtitleCoordinator(
                     ttsVolumePercent = settings.ttsVolumePercent,
                     targetWindowMs = slotMs,
                     nativeSpeedBoost = nativeBoost,
-                    shouldAbort = shouldAbortPrefetch
+                    shouldAbort = shouldAbortPrefetch,
+                    googleText = googlePhrasedText
                 )
                 if (result != null) {
                     prefetchFailures.remove(key)
@@ -1078,7 +1081,8 @@ class TtsSubtitleCoordinator(
         ttsVolumePercent: Int,
         targetWindowMs: Long?,
         nativeSpeedBoost: Float = 1.0f,
-        shouldAbort: () -> Boolean = { false }
+        shouldAbort: () -> Boolean = { false },
+        googleText: String = text
     ): SynthesizedClipResult? {
         if (shouldAbort()) return null
         val voice = TtsVoiceCatalog.findVoice(voiceId)
@@ -1101,7 +1105,7 @@ class TtsSubtitleCoordinator(
             val result = synthesizeWithBackend(
                 backend = backend,
                 voice = voice,
-                text = text,
+                text = if (backend == TtsBackendType.GOOGLE_TRANSLATE) googleText else text,
                 speechSpeed = speechSpeed,
                 ttsVolumePercent = ttsVolumePercent,
                 targetWindowMs = targetWindowMs,

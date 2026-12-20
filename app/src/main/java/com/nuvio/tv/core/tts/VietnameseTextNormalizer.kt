@@ -7,7 +7,8 @@ data class ParsedSubtitleCueText(
     val tagGender: SpeakerGender = SpeakerGender.UNSPECIFIED,
     val delayMs: Long = 0L,
     val emotion: String? = null,
-    val hasEllipsis: Boolean = false
+    val hasEllipsis: Boolean = false,
+    val phrasedText: String = speakableText
 )
 
 /**
@@ -107,13 +108,51 @@ object VietnameseTextNormalizer {
 
         val hadEllipsis = cleaned.contains("...") || cleaned.contains("…")
         val normalized = normalizeForSpeech(cleaned)
+        val phrased = buildPhrasedText(body)
         return ParsedSubtitleCueText(
             speakableText = normalized,
             tagGender = tagGender,
             delayMs = delayMs,
             emotion = emotion,
-            hasEllipsis = hadEllipsis
+            hasEllipsis = hadEllipsis,
+            phrasedText = phrased.ifBlank { normalized }
         )
+    }
+
+    /**
+     * Builds a spoken phrasing variant preserving `\n` subtitle line breaks and `...` ellipses
+     * so downstream silence-pause assembly can insert exact pauses (comma/newline/period/ellipsis).
+     */
+    private fun buildPhrasedText(rawBody: String): String {
+        var text = if (Normalizer.isNormalized(rawBody, Normalizer.Form.NFC)) {
+            rawBody
+        } else {
+            Normalizer.normalize(rawBody, Normalizer.Form.NFC)
+        }
+        if ('{' in text) text = ASS_OVERRIDE_REGEX.replace(text, " ")
+        if ('<' in text) text = HTML_TAG_REGEX.replace(text, " ")
+        if (text.any { it == '[' || it == '(' || it == '{' || it == '【' || it == '（' }) {
+            text = STAGE_NOTES_REGEX.replace(text, " ")
+        }
+        text = MUSIC_SYMBOLS_REGEX.replace(text, " ")
+        text = text.replace("…", "...").replace('“', '"').replace('”', '"')
+
+        val outLines = ArrayList<String>(4)
+        for (rawLine in text.replace('\r', '\n').split('\n')) {
+            var line = rawLine.trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith('-') || line.startsWith('–') || line.startsWith('—')) {
+                line = line.trimStart('-', '–', '—', ' ', '\t')
+            }
+            if (line.isEmpty() || !line.any { it.isLetterOrDigit() }) continue
+            val sentinel = "\u0007"
+            val protected = line.replace("...", sentinel)
+            val normalizedLine = normalizeForSpeech(protected).replace(sentinel, "...")
+            if (normalizedLine.any { it.isLetterOrDigit() }) {
+                outLines.add(normalizedLine.trim())
+            }
+        }
+        return outLines.joinToString("\n")
     }
 
     fun cleanSubtitleFormatting(rawText: String): String {

@@ -68,7 +68,15 @@ class GoogleTranslateTtsEngine(private val context: Context) {
         val cleanText = text.trim()
         if (cleanText.isEmpty()) return@withContext null
 
-        val speechText = prepareForNaturalSpeech(cleanText)
+        val segments = segmentByPunctuation(cleanText)
+        if (segments.isEmpty()) return@withContext null
+
+        if (segments.size > 1) {
+            val phrased = synthesizeSegmentsWithPauses(segments, cleanText, targetCacheKey)
+            if (phrased != null) return@withContext phrased
+        }
+
+        val speechText = prepareForNaturalSpeech(cleanText.replace('\n', ' '))
         val key = targetCacheKey ?: sha256Short("gt2|$speechText")
         val outFile = File(cacheDir, "gt_$key.mp3")
         if (outFile.exists() && outFile.length() > 256L) {
@@ -127,6 +135,112 @@ class GoogleTranslateTtsEngine(private val context: Context) {
                 tmpFile.delete()
                 null
             }
+        }
+    }
+
+    private suspend fun synthesizeSegmentsWithPauses(
+        segments: List<SpeechSegment>,
+        seedKey: String,
+        targetCacheKey: String?
+    ): File? {
+        val cacheKey = targetCacheKey ?: buildSegmentCacheKey(segments)
+        val outWav = File(cacheDir, "gt_phrased_$cacheKey.wav")
+        if (outWav.exists() && outWav.length() > 256L) {
+            runCatching { outWav.setLastModified(System.currentTimeMillis()) }
+            return outWav
+        }
+
+        val lock = stripedLocks[(cacheKey.hashCode() and 0x7FFF_FFFF) % stripedLocks.size]
+        return lock.withLock {
+            currentCoroutineContext().ensureActive()
+            if (outWav.exists() && outWav.length() > 256L) {
+                runCatching { outWav.setLastModified(System.currentTimeMillis()) }
+                return@withLock outWav
+            }
+
+            val segFiles = coroutineScope {
+                segments.map { seg ->
+                    async { fetchOrCacheRawSegmentMp3(seg.text) }
+                }.awaitAll()
+            }
+            if (segFiles.any { it == null }) return@withLock null
+
+            val decodedSegments = ArrayList<FloatArray>(segments.size)
+            var sampleRate = 24_000
+            for (i in segFiles.indices) {
+                val decoded = TtsWavPcmHelper.decodeCompressedAudioToMonoFloat(segFiles[i]!!)
+                    ?: return@withLock null
+                if (i == 0) {
+                    sampleRate = decoded.second
+                }
+                val pcm = if (kotlin.math.abs(segments[i].speedFactor - 1.0f) > 0.005f) {
+                    WsolaTimeStretcher.timeStretch(decoded.first, decoded.second, segments[i].speedFactor)
+                } else {
+                    decoded.first
+                }
+                decodedSegments.add(pcm)
+            }
+
+            val pausesMs = ArrayList<Int>(maxOf(0, segments.size - 1))
+            for (i in 0 until segments.lastIndex) {
+                pausesMs.add(
+                    TtsAudioPostProcessor.computePauseDurationMs(
+                        delimiter = segments[i].delimiterAfter,
+                        seedKey = seedKey,
+                        segmentIndex = i
+                    )
+                )
+            }
+
+            val assembled = TtsAudioPostProcessor.joinSegmentsWithPauses(
+                segments = decodedSegments,
+                pausesMs = pausesMs,
+                sampleRate = sampleRate
+            )
+            if (assembled.isEmpty()) return@withLock null
+            val ok = TtsAudioPostProcessor.writeNormalizedWav(
+                samples = assembled,
+                sampleRate = sampleRate,
+                ttsVolumePercent = 100,
+                outFile = outWav
+            )
+            if (ok) {
+                if (writeCounter.incrementAndGet() % PRUNE_INTERVAL_WRITES == 0) {
+                    pruneDiskCacheLocked()
+                }
+                outWav
+            } else {
+                null
+            }
+        }
+    }
+
+    private suspend fun fetchOrCacheRawSegmentMp3(segmentText: String): File? {
+        val clean = segmentText.trim()
+        if (clean.isEmpty()) return null
+        val key = sha256Short("gt_seg|$clean")
+        val segFile = File(cacheDir, "gt_seg_$key.mp3")
+        if (segFile.exists() && segFile.length() > 128L) {
+            runCatching { segFile.setLastModified(System.currentTimeMillis()) }
+            return segFile
+        }
+        val bytes = fetchChunkWithRetry(clean) ?: return null
+        if (bytes.size <= 128) return null
+        val tmpFile = File(cacheDir, "gt_seg_$key.mp3.tmp")
+        return try {
+            FileOutputStream(tmpFile).use { fos -> fos.write(bytes) }
+            if (segFile.exists()) segFile.delete()
+            if (!tmpFile.renameTo(segFile)) {
+                tmpFile.delete()
+                return null
+            }
+            segFile
+        } catch (ce: CancellationException) {
+            tmpFile.delete()
+            throw ce
+        } catch (_: Throwable) {
+            tmpFile.delete()
+            null
         }
     }
 
@@ -224,7 +338,9 @@ class GoogleTranslateTtsEngine(private val context: Context) {
                     if (now - file.lastModified() > 60_000L) {
                         file.delete()
                     }
-                } else if (file.name.startsWith("gt_") && file.name.endsWith(".mp3")) {
+                } else if (file.name.startsWith("gt_") &&
+                    (file.name.endsWith(".mp3") || file.name.endsWith(".wav"))
+                ) {
                     mp3Files.add(file)
                     totalBytes += file.length()
                 }
@@ -348,6 +464,76 @@ class GoogleTranslateTtsEngine(private val context: Context) {
         private const val MAX_CACHE_BYTES = 24L * 1024L * 1024L
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+
+        internal data class SpeechSegment(
+            val text: String,
+            val delimiterAfter: TtsAudioPostProcessor.PauseDelimiter,
+            val speedFactor: Float = 1.0f
+        )
+
+        internal fun buildSegmentCacheKey(segments: List<SpeechSegment>): String {
+            val payload = segments.joinToString("|") {
+                "${it.text}@${it.delimiterAfter.name}@${it.speedFactor}"
+            }
+            val digest = MessageDigest.getInstance("SHA-256").digest("gt_p1|$payload".toByteArray())
+            val hex = CharArray(24)
+            for (i in 0 until 12) {
+                val v = digest[i].toInt() and 0xFF
+                hex[i * 2] = HEX_CHARS[v ushr 4]
+                hex[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+            }
+            return String(hex)
+        }
+
+        /**
+         * Splits text on ellipses (`...` / `…`), subtitle newlines (`\n`), and sentence breaks
+         * (`.`, `!`, `?`, `;`) so exact silence gaps can be inserted between decoded audio segments.
+         */
+        internal fun segmentByPunctuation(text: String): List<SpeechSegment> {
+            val normalized = text.replace('\r', '\n').replace("…", "...").trim()
+            if (normalized.isEmpty()) return emptyList()
+
+            val segments = ArrayList<SpeechSegment>(4)
+            val buf = StringBuilder(normalized.length)
+
+            fun flush(delim: TtsAudioPostProcessor.PauseDelimiter) {
+                val part = WHITESPACE_REGEX.replace(buf.toString(), " ").trim()
+                buf.setLength(0)
+                if (part.any { it.isLetterOrDigit() }) {
+                    segments.add(SpeechSegment(part, delim))
+                } else if (segments.isNotEmpty() && delim.baseMs > segments[segments.lastIndex].delimiterAfter.baseMs) {
+                    val last = segments.lastIndex
+                    segments[last] = segments[last].copy(delimiterAfter = delim)
+                }
+            }
+
+            var i = 0
+            while (i < normalized.length) {
+                val ch = normalized[i]
+                when {
+                    ch == '.' && i + 2 < normalized.length && normalized[i + 1] == '.' && normalized[i + 2] == '.' -> {
+                        flush(TtsAudioPostProcessor.PauseDelimiter.ELLIPSIS)
+                        i += 3
+                        continue
+                    }
+                    ch == '\n' -> {
+                        flush(TtsAudioPostProcessor.PauseDelimiter.NEWLINE)
+                    }
+                    ch == '.' || ch == '!' || ch == '?' || ch == ';' -> {
+                        buf.append(ch)
+                        flush(TtsAudioPostProcessor.PauseDelimiter.PERIOD)
+                    }
+                    else -> buf.append(ch)
+                }
+                i++
+            }
+            flush(TtsAudioPostProcessor.PauseDelimiter.NONE)
+            if (segments.isNotEmpty()) {
+                val last = segments.lastIndex
+                segments[last] = segments[last].copy(delimiterAfter = TtsAudioPostProcessor.PauseDelimiter.NONE)
+            }
+            return segments
+        }
 
         internal fun prepareForNaturalSpeech(text: String): String {
             val raw = text.trim()
