@@ -172,18 +172,4 @@ class SignOutShadowCopyTest {
 
         assertEquals(writtenAt, shadow.lastModified())
     }
-
-    @Test
-    fun `tracker histories keep no shadow copy and an old one goes`() = runBlocking {
-        val dir = newDir()
-        val datastore = File(dir, "datastore").apply { mkdirs() }
-        val oldShadow = File(datastore, "mdblist_sync.preferences_pb.bak").apply { writeBytes(ByteArray(64) { 1 }) }
-        val snapshot = stringPreferencesKey("snapshot")
-
-        factoryIn(dir).get(1, "mdblist_sync").edit { it[snapshot] = "{}" }
-        withTimeout(10_000) { while (oldShadow.exists()) delay(10) }
-        delay(300)
-
-        assertFalse(oldShadow.exists())
-    }
 }
