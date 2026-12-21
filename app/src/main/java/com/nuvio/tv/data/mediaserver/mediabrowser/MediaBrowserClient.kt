@@ -148,7 +148,8 @@ internal class MediaBrowserClient(
         val (status, reply) = try {
             send(bytesHttp, request) { response ->
                 val read = if (response.code in 200..299) {
-                    readBoundedBytes(response.body.source(), response.body.contentLength(), maxBytes)
+                    response.body?.let { readBoundedBytes(it.source(), it.contentLength(), maxBytes) }
+                        ?: (ByteArray(0) to false)
                 } else {
                     ByteArray(0) to false
                 }
@@ -176,7 +177,7 @@ internal class MediaBrowserClient(
         if (response.code == 206) {
             response.header("Content-Range")?.substringAfterLast('/')?.trim()?.toLongOrNull()
         } else {
-            response.body.contentLength().takeIf { it >= 0 }
+            response.body?.contentLength()?.takeIf { it >= 0 }
         }
 
     private suspend fun send(request: Request): ApiResponse =

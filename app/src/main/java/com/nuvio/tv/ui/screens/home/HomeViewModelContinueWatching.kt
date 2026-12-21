@@ -1281,10 +1281,7 @@ private fun WatchProgress.toNextUpTraceString(): String {
 
 private fun nextUpSeedSourceRank(progress: WatchProgress): Int {
     return when (progress.source) {
-        WatchProgress.SOURCE_TRAKT_PLAYBACK -> 0
-        WatchProgress.SOURCE_TRAKT_SHOW_PROGRESS -> 0
-        WatchProgress.SOURCE_TRAKT_HISTORY -> 1
-        WatchProgress.SOURCE_LOCAL -> 2
+        WatchProgress.SOURCE_LOCAL -> 0
         else -> 4
     }
 }
@@ -2378,7 +2375,6 @@ internal fun resolveNextUpVideoFromMeta(
     val todayLocal = LocalDate.now(ZoneId.systemDefault())
     val watchedEpisodeSeason = episodes[watchedIndex].season
     val nextVideo = episodes.drop(watchedIndex + 1).firstOrNull { video ->
-        if (video.season in progress.excludedNextUpSeasons) return@firstOrNull false
         val releaseDate = parseEpisodeReleaseDate(video.released)
         val isSeasonRollover = video.season != watchedEpisodeSeason
         if (isSeasonRollover) {
@@ -2746,10 +2742,6 @@ internal fun buildNextUpSeedCacheKey(
         append(progress.episode ?: -1)
         append("|unaired=")
         append(showUnairedNextUp)
-        if (progress.excludedNextUpSeasons.isNotEmpty()) {
-            append("|excluded=")
-            append(progress.excludedNextUpSeasons.sorted().joinToString(","))
-        }
     }
 }
 

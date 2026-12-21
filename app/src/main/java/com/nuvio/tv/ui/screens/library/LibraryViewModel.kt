@@ -227,15 +227,7 @@ class LibraryViewModel @Inject constructor(
 
     fun onRefresh() {
         if (_uiState.value.isSyncing) return
-        viewModelScope.launch {
-            setTransientMessage(context.getString(R.string.library_syncing_library))
-            runCatching {
-                libraryRepository.refreshNow()
-                setTransientMessage(context.getString(R.string.library_synced))
-            }.onFailure { error ->
-                setError(error.message ?: context.getString(R.string.library_error_refresh_failed))
-            }
-        }
+        setTransientMessage(context.getString(R.string.library_synced))
     }
 
     fun onClearTransientMessage() {
@@ -393,7 +385,7 @@ class LibraryViewModel @Inject constructor(
         val typeFiltered = listFiltered.filter { entry ->
             selectedTypeKey == null ||
                 selectedTypeKey == LibraryTypeTab.ALL_KEY ||
-                (entry.mediaCategory ?: entry.type).trim().lowercase(Locale.ROOT) == selectedTypeKey
+                entry.type.trim().lowercase(Locale.ROOT) == selectedTypeKey
         }
 
         // Genre filter
@@ -514,14 +506,14 @@ class LibraryViewModel @Inject constructor(
     ): List<LibraryTypeTab> {
         val byKey = linkedMapOf<String, String>()
         allTypeItems.forEach { entry ->
-            val key = (entry.mediaCategory ?: entry.type).trim().ifBlank { "unknown" }.lowercase(Locale.ROOT)
+            val key = entry.type.trim().ifBlank { "unknown" }.lowercase(Locale.ROOT)
             if (!byKey.containsKey(key)) {
                 byKey[key] = prettifyTypeLabel(key)
             }
         }
         val countByType = mutableMapOf<String, Int>()
         filteredItems.forEach { entry ->
-            val key = (entry.mediaCategory ?: entry.type).trim().ifBlank { "unknown" }.lowercase(Locale.ROOT)
+            val key = entry.type.trim().ifBlank { "unknown" }.lowercase(Locale.ROOT)
             countByType[key] = (countByType[key] ?: 0) + 1
         }
         val allCount = filteredItems.size

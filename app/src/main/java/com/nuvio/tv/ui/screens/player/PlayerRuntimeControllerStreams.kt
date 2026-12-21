@@ -103,6 +103,13 @@ private fun PlayerRuntimeController.publishSourceBadges(
     }
 }
 
+private fun List<Stream>.filterByAddon(addonName: String?): List<Stream> =
+    if (addonName == null) {
+        this
+    } else {
+        filter { it.addonName == addonName }
+    }
+
 /**
  * Schedules badge matching for episode streams in the background.
  */

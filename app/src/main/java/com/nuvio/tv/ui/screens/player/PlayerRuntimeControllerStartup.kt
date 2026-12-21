@@ -6,6 +6,8 @@ import android.os.SystemClock
 import android.util.Log
 import com.nuvio.tv.core.logging.redactLinksForLog
 import com.nuvio.tv.R
+import com.nuvio.tv.data.local.toTrackPreference
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
@@ -87,6 +89,86 @@ internal fun PlayerRuntimeController.startInitialPlaybackIfNeeded() {
         headers = currentHeaders,
         loadSavedProgress = !navigationArgs.startFromBeginning
     )
+}
+
+internal fun PlayerRuntimeController.preparePlaybackBeforeStart(
+    url: String,
+    headers: Map<String, String>,
+    loadSavedProgress: Boolean
+) {
+    val playbackRequest = PlayerMediaSourceFactory.normalizePlaybackRequest(url, headers)
+    val playbackUrl = playbackRequest.url
+    val playbackHeaders = playbackRequest.headers
+    if (playbackUrl != currentStreamUrl || playbackHeaders != currentHeaders) {
+        currentStreamUrl = playbackUrl
+        currentHeaders = playbackHeaders
+        _uiState.update { it.copy(currentStreamUrl = playbackUrl) }
+    }
+
+    logSwitchTrace(
+        stage = "prepare-playback-before-start",
+        message = "urlHash=${playbackUrl.hashCode().toUInt().toString(16)} loadSavedProgress=$loadSavedProgress " +
+            "clearPendingSwitchPref=true"
+    )
+    val clickElapsedMs = launchStartedAtElapsedMs
+        ?.let { (SystemClock.elapsedRealtime() - it).coerceAtLeast(0L) }
+        ?: -1L
+    queuePlaybackRawEventLine(
+        "PREPARE_PLAYBACK: clickElapsedMs=$clickElapsedMs host=${playbackUrl.safeStartupHost()} " +
+            "loadSavedProgress=$loadSavedProgress currentSeason=${currentSeason ?: -1} " +
+            "currentEpisode=${currentEpisode ?: -1} streamName=${_uiState.value.currentStreamName ?: "n/a"}"
+    )
+    clearPendingEngineSwitchTrackPreference()
+    playbackPreparationJob?.cancel()
+
+    savedProgressDeferred?.cancel()
+    savedProgressDeferred = if (loadSavedProgress) {
+        scope.async { loadSavedProgressSuspend(currentSeason, currentEpisode) }
+    } else {
+        null
+    }
+
+    playbackPreparationJob = scope.launch {
+        setLoadingStatus(
+            phase = "preparing_metadata",
+            message = context.getString(com.nuvio.tv.R.string.player_loading_preparing)
+        )
+        if (persistedTrackPreference == null) {
+            contentId?.let { id ->
+                val loaded = trackPreferenceDataStore.load(id)?.toTrackPreference()
+                logSwitchTrace(
+                    stage = "track-pref-load",
+                    message = "contentId=$id loadedAudio=${loaded?.audio?.language}/${loaded?.audio?.name} " +
+                        "loadedSubtitle=${loaded?.subtitle?.javaClass?.simpleName ?: "none"}"
+                )
+                persistedTrackPreference = loaded
+                loadedTrackPreference = loaded?.let { id to it }
+            }
+            currentVideoId?.takeIf { it.isNotBlank() }?.let { vid ->
+                val savedDelayMs = trackPreferenceDataStore.loadSubtitleDelayMs(vid)
+                if (savedDelayMs != null && savedDelayMs != 0) {
+                    subtitleDelayUs.set(savedDelayMs.toLong() * 1000L)
+                    _uiState.update { it.copy(subtitleDelayMs = savedDelayMs) }
+                }
+            }
+        }
+        contentId?.takeIf { it.isNotBlank() }?.let { id ->
+            trackPreferenceDataStore.loadPlaybackSpeed(id)?.let { speed ->
+                _uiState.update { it.copy(playbackSpeed = speed) }
+            }
+        }
+        if (loadSavedProgress) {
+            recordLoadingDiagnosticEvent(
+                phase = "loading_saved_progress",
+                message = context.getString(com.nuvio.tv.R.string.player_loading_preparing)
+            )
+        }
+        recordLoadingDiagnosticEvent(
+            phase = "initializing_player",
+            message = context.getString(com.nuvio.tv.R.string.player_loading_building)
+        )
+        initializePlayer(playbackUrl, playbackHeaders)
+    }
 }
 
 internal fun PlayerRuntimeController.currentHostActivity(): Activity? {

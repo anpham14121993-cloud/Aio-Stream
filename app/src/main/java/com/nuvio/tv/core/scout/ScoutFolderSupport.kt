@@ -146,7 +146,7 @@ class ScoutFolderSupport @Inject constructor(
             combine(
                 store.profile.map { profile -> profile.ratings.mapValues { it.value.rating } },
                 watchProgress.get().tasteHistory.map { items -> items.size },
-                library.get().libraryItems.map { items -> items.map { it.id to it.listKeys } }
+                library.get().libraryItems.map { items -> items.map { it.id } }
             ) { ratings, watched, lists -> Triple(ratings, watched, lists) }
                 .distinctUntilChanged()
                 .drop(1)

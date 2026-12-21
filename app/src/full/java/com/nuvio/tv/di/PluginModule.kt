@@ -1,6 +1,7 @@
 package com.nuvio.tv.di
 
 import android.content.Context
+import com.nuvio.tv.core.network.IPv4FirstDns
 import com.nuvio.tv.core.network.NoDelaySocketFactory
 import com.nuvio.tv.core.proxy.JsAddonScriptRunner
 import com.nuvio.tv.core.proxy.LocalJsAddonHandler
