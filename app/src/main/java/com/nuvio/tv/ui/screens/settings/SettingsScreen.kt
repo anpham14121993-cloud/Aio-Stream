@@ -1235,7 +1235,6 @@ private fun SettingsDetailPane(
             tmdbFocusRequester = integrationTmdbFocusRequester,
             scoutFocusRequester = integrationScoutFocusRequester,
             onNavigateToAddons = onNavigateToAddons,
-            onNavigateToCatalogOrder = onNavigateToCatalogOrder,
             onNavigateToScoutTaste = onNavigateToScoutTaste,
             onNavigateToScoutRoute = onNavigateToScoutRoute,
             autoFocusEnabled = allowDetailAutofocus,

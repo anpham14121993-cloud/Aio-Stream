@@ -3974,7 +3974,6 @@ private fun PlayerControlsOverlay(
     }
 }
 
-@Composable
 /** A tap moves 10 s; a key repeat means the key is held and the cursor glides. */
 private fun scrubEvent(event: KeyEvent, forward: Boolean): PlayerEvent =
     if (event.repeatCount == 0) PlayerEvent.OnPreviewSeekBy(PlayerScrubRates.tapDeltaMs(forward))

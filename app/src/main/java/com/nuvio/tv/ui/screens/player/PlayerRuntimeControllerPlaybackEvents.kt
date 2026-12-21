@@ -2445,7 +2445,7 @@ internal fun PlayerRuntimeController.buildStreamInfoData(): StreamInfoData {
             selectedSubtitle != null -> context.getString(R.string.stream_info_subtitle_source_embedded)
             else -> null
         },
-        playerEngine = context.getString(R.string.playback_engine_exoplayer),
+        playerEngine = "ExoPlayer",
         serverPlayback = serverPlaybackSummary()
     )
 }

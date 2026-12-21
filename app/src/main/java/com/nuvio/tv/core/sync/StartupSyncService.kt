@@ -237,10 +237,6 @@ class StartupSyncService @Inject constructor(
                         }
                 }
                 "provider_credentials" -> Unit
-                        .onFailure { error ->
-                            Log.e(TAG, "Realtime provider credential pull failed profile=$profileId", error.forLog())
-                        }
-                }
                 "collections" -> {
                     collectionSyncService.pullFromRemote()
                         .onSuccess { applied ->
@@ -549,14 +545,6 @@ class StartupSyncService @Inject constructor(
                     Log.e(TAG, "Failed to pull profile settings blob, keeping local settings", e.forLog())
                 }
         }
-
-        providerCredentialSyncService.syncFromRemote(profileId)
-            .onSuccess { applied ->
-                Log.d(TAG, "Provider credential sync completed for profile $profileId applied=$applied")
-            }
-            .onFailure { error ->
-                Log.e(TAG, "Failed to sync provider credentials, keeping local credentials", error.forLog())
-            }
 
         coroutineScope {
             val libraryJob = async {

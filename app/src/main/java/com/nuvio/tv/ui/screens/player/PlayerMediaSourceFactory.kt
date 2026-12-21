@@ -1469,6 +1469,11 @@ internal class PlayerMediaSourceFactory(
             return inferMimeTypeFromPath(finalUrl)
         }
 
+        private fun OkHttpClient.withHeadersKeptOnRedirect(headers: Map<String, String>): OkHttpClient {
+            if (headers.isEmpty()) return this
+            return newBuilder().keepHeadersOnRedirect(headers).build()
+        }
+
         private const val MANIFEST_SNIFF_BYTES = 512
 
         private fun inferMimeTypeFromResponseHeaders(headers: Map<String, String>?): String? {
