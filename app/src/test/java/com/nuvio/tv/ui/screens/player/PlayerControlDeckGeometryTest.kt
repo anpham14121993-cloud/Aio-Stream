@@ -78,7 +78,7 @@ class PlayerControlDeckGeometryTest {
     }
     @Test fun `one region containing all actions wraps without overlap or lost identities`() {
         val l=all.fold(PlayerControlLayout.default()) { value,a -> value.withGroup(a,PlayerControlGroup.RIGHT).withVisibility(a,true) }
-        val p=plan(l);assertEquals(all.size,p.cells.size);assertEquals(110,p.height)
+        val p=plan(l);assertEquals(all.size,p.cells.size);assertEquals(80,p.height)
         for (c in p.cells) assertTrue(c.x>=0 && c.x+c.width<=320)
         assertEquals(all.size,p.cells.map { it.action }.distinct().size)
     }
@@ -107,7 +107,7 @@ class PlayerControlDeckGeometryTest {
     @Test fun `repeated moves and visibility switches never alter the action identity set`() {
         var l=PlayerControlLayout.default()
         repeat(120) { i ->
-            val a=PlayerControlAction.entries[i%16]
+            val a=PlayerControlAction.entries[i%PlayerControlAction.entries.size]
             l=l.withGroup(a,PlayerControlGroup.entries[i%3]).withVisibility(a,i%2==0).move(a,1)
             val runtime=plan(l);val preview=plan(l,ghost=true)
             assertEquals(all,preview.cells.map { it.action }.toSet());assertEquals(runtime.cells,preview.cells.filterNot { it.hidden })
