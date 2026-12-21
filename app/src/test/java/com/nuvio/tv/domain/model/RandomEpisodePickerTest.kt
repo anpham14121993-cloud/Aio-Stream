@@ -35,20 +35,6 @@ class RandomEpisodePickerTest {
     }
 
     @Test
-    fun `completion follows the tracking source threshold`() {
-        val picker = picker(
-            episodes = listOf(episode(1), episode(2)),
-            progress = mapOf(
-                (1 to 1) to progress(1, 80f).copy(source = WatchProgress.SOURCE_SIMKL_PLAYBACK),
-                (1 to 2) to progress(2, 80f)
-            )
-        )
-
-        assertEquals(1, picker.count(false))
-        assertEquals(episode(2), picker.pick(false))
-    }
-
-    @Test
     fun `every episode appears before repeats and cycle boundary avoids immediate repeat`() {
         val episodes = (1..20).map(::episode)
         val picker = picker(episodes)

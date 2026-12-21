@@ -56,7 +56,6 @@ class LayoutSettingsHomeContentSyncTest {
             context = context,
             layoutPreferenceDataStore = store,
             streamBadgeSettingsDataStore = mockk(relaxed = true),
-            traktSettingsDataStore = mockk(relaxed = true),
             trailerSettingsDataStore = mockk(relaxed = true),
             addonRepository = mockk(relaxed = true),
             metaRepository = mockk(relaxed = true),

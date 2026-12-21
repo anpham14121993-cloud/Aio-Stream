@@ -307,23 +307,6 @@ class WatchProgressPreferencesStorageTest {
     }
 
     @Test
-    fun `clear preserving non trakt ids filters both buckets`() = runTest {
-        val entries = legacyEntries().toMutableMap().apply {
-            this["custom:recent"] = progress("custom:recent", lastWatched = 2_000L)
-            this["custom:archive"] = progress("custom:archive", lastWatched = -1L)
-        }
-        val harness = harness(entries)
-        harness.preferences.getAllRawEntries()
-
-        harness.preferences.clearAllPreservingNonTraktIds { it.startsWith("custom:") }
-
-        val result = harness.preferences.getAllRawEntries()
-        assertEquals(setOf("custom:recent", "custom:archive"), result.keys)
-        assertEquals(setOf("custom:recent", "custom:archive"), harness.recent.keys())
-        assertTrue(harness.archive.keys().isEmpty())
-    }
-
-    @Test
     fun `progress flow merges both stores after migration`() = runTest {
         val harness = harness(legacyEntries())
 

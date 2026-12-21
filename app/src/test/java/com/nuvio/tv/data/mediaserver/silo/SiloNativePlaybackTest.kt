@@ -558,19 +558,6 @@ class SiloNativePlaybackTest {
     }
 
     @Test
-    fun onlyServicesConnectedWithScrobblingInSiloAreLeftToSilo() = runTest {
-        val (provider, _) = silo { request ->
-            when (request.url.encodedPath) {
-                "/api/v2/watch-providers/trakt/connection" -> Reply(200, """{"connected":true,"scrobble_enabled":true}""")
-                "/api/v2/watch-providers/simkl/connection" -> Reply(200, """{"connected":true,"scrobble_enabled":false}""")
-                else -> null
-            }
-        }
-
-        assertEquals(setOf("trakt"), provider.scrobbledServices(session()))
-    }
-
-    @Test
     fun aTitleBeingPlayedIsNotMarkedWatchedByNuvio() = runTest {
         val (provider, http) = silo { request -> if (request.url.encodedPath.startsWith("/api/v2/watched/")) Reply(204, "") else null }
         val playback = provider.preparePlayback(session(), request())

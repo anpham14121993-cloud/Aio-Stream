@@ -190,7 +190,7 @@ class DirectDebridStreamFilterTest {
             .fromJson(torboxDemoFilmResponse)
             ?: error("response not parsed")
         val streams = response.streams.orEmpty()
-            .map { it.toDomain(DirectDebridStreamFilter.FALLBACK_SOURCE_NAME, null) }
+            .map { it.toDomain("Direct Debrid", null) }
 
         assertEquals(7, streams.size)
         assertEquals(7, DirectDebridStreamFilter.applyPreferences(streams, DebridSettings(streamPreferences = unfiltered)).size)
@@ -676,7 +676,7 @@ class DirectDebridStreamFilterTest {
             .fromJson(exampleMovieResponse)
             ?: error("response not parsed")
         return response.streams.orEmpty()
-            .map { it.toDomain(DirectDebridStreamFilter.FALLBACK_SOURCE_NAME, null) }
+            .map { it.toDomain("Direct Debrid", null) }
     }
 
     private fun stream(

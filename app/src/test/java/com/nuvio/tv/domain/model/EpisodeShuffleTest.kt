@@ -67,15 +67,6 @@ class EpisodeShuffleTest {
     }
 
     @Test
-    fun `partial progress remains eligible and source completion thresholds apply`() {
-        val progress = mapOf(
-            (1 to 1) to progress(1, 80f).copy(source = WatchProgress.SOURCE_SIMKL_PLAYBACK),
-            (1 to 2) to progress(2, 80f)
-        )
-        assertEquals(2, select(videos = episodes.take(2), includeWatched = false, progress = progress)?.episode)
-    }
-
-    @Test
     fun `unavailable selection is replaced and an empty catalogue has no fallback`() {
         val next = select()!!
         val updated = episodes.map { if (it.id == next.id) it.copy(available = false) else it }
