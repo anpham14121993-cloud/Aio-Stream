@@ -94,7 +94,6 @@ import com.nuvio.tv.data.local.AudioLanguageOption
 import com.nuvio.tv.data.local.Dv7HandlingMode
 import com.nuvio.tv.data.local.FrameRateMatchingMode
 import com.nuvio.tv.data.local.SUBTITLE_LANGUAGE_FORCED
-import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.data.local.LibassRenderMode
 import com.nuvio.tv.data.local.PlayerSettings
 import com.nuvio.tv.data.repository.PlaybackIssueErrorInput
@@ -397,7 +396,6 @@ internal fun PlayerRuntimeController.reinitializeCurrentStream(startPaused: Bool
     initializePlayer(
         url = currentStreamUrl,
         headers = currentHeaders,
-        overrideInternalPlayerEngine = runtimeInternalPlayerEngineOverride,
         startPaused = startPaused
     )
 }
@@ -406,8 +404,6 @@ internal fun PlayerRuntimeController.reinitializeCurrentStream(startPaused: Bool
 internal fun PlayerRuntimeController.initializePlayer(
     url: String,
     headers: Map<String, String>,
-    overrideInternalPlayerEngine: InternalPlayerEngine? = null,
-    allowEngineFailover: Boolean = true,
     startPaused: Boolean = false,
     startPositionMs: Long? = null
 ) {
@@ -423,7 +419,6 @@ internal fun PlayerRuntimeController.initializePlayer(
     tunnelStallStrike = PlayerTunnelAvSyncPolicy.strikeForStream(url, tunnelStallStrike)
     val initializationGeneration = playbackRecoveryGate.generation
     val afrPreflightToken = afrPreflightGate.token()
-    mpvMediaLoadPrepared = false
 
     scope.launch {
         if (initializationGeneration != playbackRecoveryGate.generation) return@launch
@@ -439,9 +434,6 @@ internal fun PlayerRuntimeController.initializePlayer(
             // here, before the per-stream reset below zeroes the field, so the reuse branch can
             // report what the engine is actually running.
             val previousEffectiveBackBufferMsForReuse = effectiveBackBufferDurationMs
-            if (allowEngineFailover) {
-                startupEngineFailoverTriggered = false
-            }
             autoSubtitleSelected = false
             hasScannedTextTracksOnce = false
             lastPlaybackDiagnosticsForReport = LastPlaybackDiagnostics.EMPTY
@@ -474,7 +466,6 @@ internal fun PlayerRuntimeController.initializePlayer(
             // event never fires does not inherit the previous stream's row.
             currentAudioPathDescription = null
             forceDv7ToHevc = false
-            mpvDelayStartAfterAfrSwitch = false
             // Fresh stream, fresh track-AFR state.
             // Bump the generation so an in-flight track-AFR coroutine
             // from the previous stream stands down in its finally.
@@ -537,35 +528,16 @@ internal fun PlayerRuntimeController.initializePlayer(
             }
             applyEffectiveAudioDelay()
             cachedDecoderPriority = playerSettings.decoderPriority
-            val preferredAudioLanguages = resolvePreferredAudioLanguages(
+            val resolvedAudioLanguages = resolvePreferredAudioLanguages(
                 preferredAudioLanguage = playerSettings.preferredAudioLanguage,
                 secondaryPreferredAudioLanguage = playerSettings.secondaryPreferredAudioLanguage,
                 deviceLanguages = resolveDeviceAudioLanguages(),
                 contentOriginalLanguage = contentLanguage
             )
-            mpvPreferredAudioLanguages = preferredAudioLanguages
-            mpvHi10pGnextSoftwareFallbackEnabledSetting =
-                playerSettings.mpvHi10pGnextSoftwareFallbackEnabled
-            mpvHardwareDecodeModeSetting = playerSettings.mpvHardwareDecodeMode
-            mpvDirectDecodeModeSetting = playerSettings.mpvDirectDecodeMode
-            var effectiveInternalPlayerEngine = overrideInternalPlayerEngine ?: playerSettings.internalPlayerEngine
-            if (effectiveInternalPlayerEngine == InternalPlayerEngine.AUTO) {
-                effectiveInternalPlayerEngine = resolveAutoInternalPlayerEngine()
-            }
-            // A format check always starts on the main player, whatever player is chosen; MPV only as its fallback.
-            if (overrideInternalPlayerEngine == null && com.nuvio.tv.core.formatcheck.FormatCheckSession.active) {
-                effectiveInternalPlayerEngine = InternalPlayerEngine.EXOPLAYER
-            }
-            runtimeInternalPlayerEngineOverride = overrideInternalPlayerEngine
-            if (overrideInternalPlayerEngine == null && playerSettings.internalPlayerEngine == InternalPlayerEngine.AUTO) {
-                resolvedAutoPlayerEngine = effectiveInternalPlayerEngine
-            } else if (overrideInternalPlayerEngine != null) {
-                resolvedAutoPlayerEngine = null
-            }
-            currentInternalPlayerEngine = effectiveInternalPlayerEngine
+            preferredAudioLanguages = resolvedAudioLanguages
             playbackAnalyticsDiagnostics.setTraceContext(
                 host = url.safeHost(),
-                engine = effectiveInternalPlayerEngine.name
+                engine = "EXOPLAYER"
             )
             playbackAnalyticsDiagnostics.setStartupContext(
                 launchStartedAtElapsedMs = launchStartedAtElapsedMs,
@@ -585,15 +557,13 @@ internal fun PlayerRuntimeController.initializePlayer(
             if (initializationGeneration != playbackRecoveryGate.generation) return@launch
             _uiState.update {
                 it.copy(
-                    internalPlayerEngine = effectiveInternalPlayerEngine,
                     frameRateMatchingMode = playerSettings.frameRateMatchingMode,
                     resizeMode = playerSettings.resizeMode,
                     aspectMode = deviceAspectMode,
                     mobileAspectPolicyActive = it.mobileAspectPolicyActive ?: hardwareMobilePolicy,
                     tunneledSurfaceFill = tunneledSurfaceFill,
                     playbackIssueReportsEnabled = IssueReports.available && playerSettings.playbackIssueReportsEnabled,
-                    tunnelingEnabled = tunnelingActive &&
-                            effectiveInternalPlayerEngine != InternalPlayerEngine.MVP_PLAYER
+                    tunnelingEnabled = tunnelingActive
                 )
             }
 
@@ -602,16 +572,11 @@ internal fun PlayerRuntimeController.initializePlayer(
                 localProxyEnabled = playerSettings.localProxyEnabled,
                 localProxyHeadersEnabled = playerSettings.localProxyHeadersEnabled
             )
-            val proxyProfile = if (effectiveInternalPlayerEngine == InternalPlayerEngine.MVP_PLAYER) {
-                com.nuvio.tv.core.proxy.ProxyClientProfile.SINGLE_STREAM
-            } else {
-                com.nuvio.tv.core.proxy.ProxyClientProfile.ADAPTIVE_EXOPLAYER
-            }
             val proxyPrepared = com.nuvio.tv.core.proxy.LocalStreamProxy.shared.prepareStreamForPlayback(
                 url = url,
                 headers = headers,
                 mimeType = currentStreamMimeType,
-                clientProfile = proxyProfile
+                clientProfile = com.nuvio.tv.core.proxy.ProxyClientProfile.ADAPTIVE_EXOPLAYER
             )
             val engineUrl = proxyPrepared.playUrl
             val engineHeaders = proxyPrepared.playHeaders
@@ -627,72 +592,18 @@ internal fun PlayerRuntimeController.initializePlayer(
             )
 
             val afrJob = async {
-                if (effectiveInternalPlayerEngine == InternalPlayerEngine.MVP_PLAYER) {
-                    // MPV has no track-format path; keep the full probing preflight.
-                    // Thread the resolved mimeType through so the
-                    // probe can route extensionless MP4/MKV URLs correctly.
-                    runAfrPreflightIfEnabled(
-                        url = engineUrl,
-                        headers = engineHeaders,
-                        frameRateMatchingMode = playerSettings.frameRateMatchingMode,
-                        resolutionMatchingEnabled = playerSettings.resolutionMatchingEnabled,
-                        mimeType = currentStreamMimeType,
-                        preflightToken = afrPreflightToken
-                    )
-                } else {
-                    // ExoPlayer: cache-only, instant. On a
-                    // cache miss the frame rate comes from ExoPlayer's reported
-                    // track format after prepare, with no MediaExtractor/NextLib
-                    // network probe on this path at all.
-                    runAfrCachePreflightIfEnabled(
-                        url = url,
-                        headers = headers,
-                        frameRateMatchingMode = playerSettings.frameRateMatchingMode,
-                        resolutionMatchingEnabled = playerSettings.resolutionMatchingEnabled,
-                        preflightToken = afrPreflightToken
-                    )
-                }
+                // ExoPlayer: cache-only, instant. On a
+                // cache miss the frame rate comes from ExoPlayer's reported
+                // track format after prepare, with no MediaExtractor/NextLib
+                // network probe on this path at all.
+                runAfrCachePreflightIfEnabled(
+                    url = url,
+                    headers = headers,
+                    frameRateMatchingMode = playerSettings.frameRateMatchingMode,
+                    resolutionMatchingEnabled = playerSettings.resolutionMatchingEnabled,
+                    preflightToken = afrPreflightToken
+                )
             }
-            if (effectiveInternalPlayerEngine == InternalPlayerEngine.MVP_PLAYER) {
-                mpvInitializationInProgress = true
-                try {
-                    // Never let the probe hold playback hostage -
-                    // the in-probe timeouts are advisory against blocked native
-                    // calls, so back them with an absolute deadline here.
-                    // The probe chain is 10 s OkHttp + 10 s NextLib + 5 s
-                    // extractor, so a 12 s cap can truncate its own fallback;
-                    // 15 s matches the chain's stated worst-case budget.
-                    withTimeoutOrNull(AFR_PREFLIGHT_ABSOLUTE_DEADLINE_MS) { afrJob.await() }
-                        ?: run {
-                            Log.w(PlayerRuntimeController.TAG, "AFR preflight exceeded absolute deadline; starting playback without it")
-                            afrJob.cancel()
-                        }
-                    if (initializationGeneration != playbackRecoveryGate.generation) return@launch
-                    if (mpvDelayStartAfterAfrSwitch) {
-                        val waitedMs = AfrSettle.awaitSettled(
-                            context,
-                            FrameRateUtils.lastSwitchRequestedAtElapsed,
-                            playerSettings.afrSettleDelaySeconds * 1000L
-                        )
-                        Log.d(PlayerRuntimeController.TAG, "AFR display mode switched; MPV start held until ${waitedMs}ms after the request")
-                    }
-                    setLoadingStatus(
-                        phase = "mpv_buffering",
-                        message = context.getString(R.string.player_loading_buffering)
-                    )
-                    // The MPV path reads the resume position
-                    // inside initializeMpvPlayer (a plain fun), so the join
-                    // happens here, in this coroutine, before entry.
-                    awaitSavedProgressLoad()
-                    if (initializationGeneration != playbackRecoveryGate.generation) return@launch
-                    initializeMpvPlayer(url = engineUrl, headers = engineHeaders, allowEngineFailover = allowEngineFailover)
-                    fetchAddonSubtitles()
-                } finally {
-                    mpvInitializationInProgress = false
-                }
-                return@launch
-            }
-            mpvInitializationInProgress = false
 
             // ── ExoPlayer Dolby Vision Logic (mode-driven via Dv7HandlingMode) ──
             DoviBridge.resetRuntimeCounters()
@@ -1116,7 +1027,6 @@ internal fun PlayerRuntimeController.initializePlayer(
             isVc1TrackSelectionBypassActiveForCurrentPlayback = vc1TrackSelectionBypassActive
 
             val startupSubtitlePreparation = prepareStreamStartSubtitles(playerSettings)
-            // Absolute deadline (see MPV path above).
             withTimeoutOrNull(AFR_PREFLIGHT_ABSOLUTE_DEADLINE_MS) { afrJob.await() }
                 ?: run {
                     Log.w(PlayerRuntimeController.TAG, "AFR preflight exceeded absolute deadline; starting playback without it")
@@ -2051,8 +1961,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                     message = context.getString(R.string.player_loading_starting)
                 )
                 // The thumbnails screen comes up from an index read early: the film opens when it ends.
-                val deferOpen = partyBridge?.inParty != true &&
-                    com.nuvio.tv.core.player.thumbnail.SeekThumbnails.takeDeferredOpen() &&
+                val deferOpen = com.nuvio.tv.core.player.thumbnail.SeekThumbnails.takeDeferredOpen() &&
                     keepsDeferredOpenFor(currentFilename ?: currentStreamUrl)
                 if (!deferOpen) scheduleStartupWatchdog()
                 val isTunneledPlayback = isTunnelingActiveForCurrentPlayback
@@ -2303,8 +2212,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                                         it.copy(
                                             showLoadingOverlay = false,
                                             loadingMessage = null,
-                                            loadingProgress = if (it.loadingProgress != null) 1f else null,
-                                            showPlayerEngineSwitchInfo = false
+                                            loadingProgress = if (it.loadingProgress != null) 1f else null
                                         )
                                     }
                                 }
@@ -2494,8 +2402,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                                 loadingMessage = null,
                                 loadingProgress = if (it.loadingProgress != null) 1f else null,
                                 loadingIssueReportVisible = false,
-                                loadingIssueElapsedMs = 0L,
-                                showPlayerEngineSwitchInfo = false
+                                loadingIssueElapsedMs = 0L
                             )
                         }
                         finishLoadingDiagnostics("first_frame_rendered")
@@ -2530,11 +2437,6 @@ internal fun PlayerRuntimeController.initializePlayer(
                             // In the background nothing is restarted, as for every other codec.
                             if (!isInBackground) {
                                 if (tryVc1DecoderStartRetry(error)) return
-                                if (isExoPlayerActiveForFormatFallback &&
-                                    switchToMpvForUnsupportedFormat("vc1-decoder-failure")
-                                ) {
-                                    return
-                                }
                             }
                             handleVc1PlaybackFailure(errorMessage = detailedError)
                             return
@@ -2555,21 +2457,6 @@ internal fun PlayerRuntimeController.initializePlayer(
                             }
                             return
                         }
-
-                        fun switchedToMpvForUnsupportedFormat(): Boolean =
-                            !isInBackground &&
-                                UnsupportedFormatMpvFallbackPolicy.shouldSwitchForFatalError(
-                                    exoPlayerActive = isExoPlayerActiveForFormatFallback,
-                                    alreadySwitched = currentStreamUrl in mpvFormatFallbackStreamUrls,
-                                    hasRenderedFirstFrame = hasRenderedFirstFrame,
-                                    errorCode = error.errorCode,
-                                    videoMimeType = currentVideoTrackMimeType,
-                                    fileName = currentFilename ?: currentStreamUrl,
-                                    streamMimeType = currentStreamMimeType,
-                                    videoCodecs = currentVideoTrackCodecs,
-                                    isLocalFile = !currentStreamUrl.startsWith("http://", ignoreCase = true) &&
-                                        !currentStreamUrl.startsWith("https://", ignoreCase = true)
-                                ) && switchToMpvForUnsupportedFormat(error.errorCodeName)
 
                         // Every branch below re-initialises playback and
                         // each is individually self-gated, but chained they can loop
@@ -2693,9 +2580,8 @@ internal fun PlayerRuntimeController.initializePlayer(
                             return
                         }
 
-                        if ((error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
-                             error.errorCode == PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK) &&
-                            !autoSwitchInternalPlayerOnErrorEnabled) {
+                        if (error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                            error.errorCode == PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK) {
                             // Only take the safe-audio ->
                             // audio-disabled ladder when the *audio* renderer
                             // failed. Otherwise a video decoder crash would burn the
@@ -2775,14 +2661,10 @@ internal fun PlayerRuntimeController.initializePlayer(
                             return
                         }
 
-                        // A format only MPV can read is not a dead link: same source, other engine first.
-                        if (switchedToMpvForUnsupportedFormat()) return
-
                         // Dead-source failover, HTTP arm:
                         // 404/410 is permanent for this URL with no probe value, so
                         // advance to the next source immediately instead of burning
-                        // both same-URL retries on a doomed link. Checked before the
-                        // engine failover: a dead URL is dead on either engine.
+                        // both same-URL retries on a doomed link.
                         if (tryFreshLinkForReusedLink(error, detailedError)) return
                         if (tryFreshLinkForRefusedLink(error, detailedError)) return
 
@@ -2799,7 +2681,6 @@ internal fun PlayerRuntimeController.initializePlayer(
                         if (tryParsingErrorProbeFallback(
                             error = error,
                             detailedError = detailedError,
-                            allowEngineFailover = allowEngineFailover,
                             savedPosition = currentPosition,
                             paused = pausedByUser
                         )) {
@@ -2812,11 +2693,6 @@ internal fun PlayerRuntimeController.initializePlayer(
                             isDeadSourcePlaybackError(error)
                         )
                         if (tryRefreshExpiredLinkAfterError(detailedError, linkError)) {
-                            return
-                        }
-
-                        // ── Main Engine Failover ──
-                        if (maybeAutoSwitchInternalPlayerOnStartupError(detailedError = detailedError, allowEngineFailover = allowEngineFailover)) {
                             return
                         }
 
@@ -2886,18 +2762,9 @@ internal fun PlayerRuntimeController.initializePlayer(
                             }
                         }
 
-                        if (switchedToMpvForUnsupportedFormat()) return
-
                         // Fatal error: stop any next-episode auto-play that may have been
                         // armed by a short placeholder ENDED or residual post-play state.
                         cancelNextEpisodeAutoPlayOnFatalError()
-                        val canSwitchToMpvOnFatal = currentInternalPlayerEngine != InternalPlayerEngine.MVP_PLAYER &&
-                            (error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
-                             error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
-                             error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
-                             error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ||
-                             error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
-                             error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED)
                         val card = errorCardFor(error)
                         cancelStartupWatchdog()
                         _uiState.update {
@@ -2908,7 +2775,6 @@ internal fun PlayerRuntimeController.initializePlayer(
                                 // diagnostics and the issue report above.
                                 error = card?.message ?: error.toDisplayMessage(context),
                                 errorCard = card,
-                                showSwitchToMpvErrorAction = canSwitchToMpvOnFatal,
                                 showLoadingOverlay = false,
                                 showPauseOverlay = false,
                                 loadingIssueReportVisible = false,
@@ -3402,38 +3268,6 @@ internal fun PlayerRuntimeController.initializePlayer(
     }
 }
 
-internal suspend fun PlayerRuntimeController.resolveAutoInternalPlayerEngine(): InternalPlayerEngine {
-    val streamMetadataText = buildString {
-        currentFilename?.let { appendLine(it) }
-        streamName?.let { appendLine(it) }
-        currentStreamDescription?.let { appendLine(it) }
-        append(title)
-    }
-    val isHdrOrDv = Regex("""(?i)\b(hdr|hdr10\+?|dv|dolby\s*vision)\b""").containsMatchIn(streamMetadataText)
-
-    return if (isHdrOrDv) {
-        InternalPlayerEngine.EXOPLAYER
-    } else {
-        val hasAnimeId = currentVideoId?.startsWith("kitsu:") == true ||
-                currentVideoId?.startsWith("mal:") == true ||
-                currentVideoId?.startsWith("anilist:") == true
-
-        if (hasAnimeId) return InternalPlayerEngine.MVP_PLAYER
-
-        metaFetchJob?.let { job ->
-            withTimeoutOrNull(3000L) { job.join() }
-        }
-
-        val hasAnimeGenre = metaGenres.any { it.equals("anime", ignoreCase = true) }
-        val isAnimationFromJapan = (metaGenres.any { it.equals("animation", ignoreCase = true) } &&
-                metaCountry?.contains("Japan", ignoreCase = true) == true)
-
-        val isAnime = hasAnimeGenre || isAnimationFromJapan
-
-        if (isAnime) InternalPlayerEngine.MVP_PLAYER else InternalPlayerEngine.EXOPLAYER
-    }
-}
-
 internal fun resolvePreferredAudioLanguages(
     preferredAudioLanguage: String,
     secondaryPreferredAudioLanguage: String?,
@@ -3566,7 +3400,6 @@ internal fun PlayerRuntimeController.resetLoadingOverlayForNewStream() {
     hasRenderedFirstFrame = false
     playerSession.streamStarting()
     endDetectionArmed = false
-    mpvEofSeenClear = false
     exoEndOverrunHandled = false
     exoSourceEndReached = false
     hasMarkedCurrentEpisodeCompleted = false
@@ -4740,7 +4573,7 @@ private fun PlayerRuntimeController.recordFirstFrameDiagnostics(
             "loads=${playbackSnapshot.loadCompletedCount}/${playbackSnapshot.loadStartedCount} " +
             "bytesLoaded=${playbackSnapshot.totalBytesLoaded} droppedFrames=${playbackSnapshot.droppedFrames} " +
             "audioUnderruns=${playbackSnapshot.audioUnderrunCount} rebufferCount=$rebufferCount " +
-            "host=${currentStreamUrl.safeHost()} engine=$currentInternalPlayerEngine"
+            "host=${currentStreamUrl.safeHost()} engine=EXOPLAYER"
     playbackAnalyticsDiagnostics.recordRawEventLine(playbackStartupLine)
     TtffTrace.mirror(playbackStartupLine)
     TtffTrace.mirror(

@@ -97,13 +97,11 @@ import android.util.Log
 import com.nuvio.tv.R
 import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.Meta
-import com.nuvio.tv.domain.model.MDBListRatings
 import com.nuvio.tv.domain.model.Video
 import com.nuvio.tv.domain.model.NextToWatch
 import com.nuvio.tv.domain.model.isWatchedAsOneItem
 import com.nuvio.tv.ui.components.ImdbRatingSourceLabel
 import com.nuvio.tv.ui.components.LoadingIndicator
-import com.nuvio.tv.ui.components.MDBListRatingsRow
 import com.nuvio.tv.ui.components.SynopsisDescription
 import com.nuvio.tv.ui.theme.NuvioTheme
 import androidx.compose.material.icons.Icons
@@ -256,8 +254,6 @@ fun HeroContentSection(
     scoutTitle: com.nuvio.tv.domain.model.ScoutTitle? = null,
     scoutAliasId: String? = null,
     hideLogoDuringTrailer: Boolean = false,
-    mdbListRatings: MDBListRatings? = null,
-    mdbListRatingOrder: List<String> = com.nuvio.tv.domain.model.MDBListSettings.DEFAULT_RATING_ORDER,
     hideMetaInfoImdb: Boolean = false,
     tmdbRating: Float? = null,
     showFullReleaseDate: Boolean = true,
@@ -609,13 +605,6 @@ fun HeroContentSection(
                             Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
                         }
 
-                        Column(modifier = if (v2Hero) Modifier else Modifier.animateContentSize()) {
-                            if (mdbListRatings?.isEmpty() == false) {
-                                MDBListRatingsRow(ratings = mdbListRatings, order = mdbListRatingOrder)
-                                Spacer(modifier = Modifier.height(10.dp))
-                            }
-                        }
-
                         if (sourceLineEnabled && sourceSignal != null) {
                             Box(modifier = Modifier.heightIn(min = 24.dp)) {
                                 SourceBadgeRow(
@@ -663,17 +652,6 @@ fun HeroContentSection(
                                 modifier = Modifier.fillMaxWidth(0.6f)
                             )
                             Spacer(modifier = Modifier.height(NuvioTheme.spacing.md))
-                        }
-
-                        // MDBList ratings: don't reserve space - a title with no ratings stays
-                        // null (indistinguishable from 'still loading'), so a reserved box would sit
-                        // empty forever. Instead animate the row in when ratings actually arrive, so
-                        // ratingless titles show nothing (no gap) and rated titles get a soft settle.
-                        Column(modifier = if (v2Hero) Modifier else Modifier.animateContentSize()) {
-                            if (mdbListRatings?.isEmpty() == false) {
-                                MDBListRatingsRow(ratings = mdbListRatings, order = mdbListRatingOrder)
-                                Spacer(modifier = Modifier.height(14.dp))
-                            }
                         }
 
                         val sourceLineShown = sourceLineEnabled && sourceSignal != null

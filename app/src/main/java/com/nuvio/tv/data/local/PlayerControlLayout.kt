@@ -4,15 +4,15 @@ import com.nuvio.tv.core.build.IssueReports
 
 /** Stable preference IDs, independent of enum names and UI/theme implementations. */
 enum class PlayerControlAction(val id: String) {
-    PLAY_PAUSE("play_pause"), RESTART("restart"), EPISODES("episodes"), CHAPTERS("chapters"), NEXT_EPISODE("next_episode"),
-    STATS("stats"), AUDIO("audio"), SUBTITLES("subtitles"), SOURCES("sources"), WATCH_PARTY("watch_party"),
-    TTS("tts"), MORE("more"), SPEED("speed"), ASPECT("aspect"), VS10("vs10"), EXTERNAL("external"), ENGINE("engine"), REPORT("report"),
+    PLAY_PAUSE("play_pause"), RESTART("restart"), EPISODES("episodes"), NEXT_EPISODE("next_episode"),
+    STATS("stats"), AUDIO("audio"), SUBTITLES("subtitles"), SOURCES("sources"),
+    TTS("tts"), MORE("more"), SPEED("speed"), ASPECT("aspect"), VS10("vs10"),
     INFO("info");
 
     companion object {
         /** Actions this build can show at all; saved placements of the others are kept but never drawn. */
-        fun offered(reportsAvailable: Boolean = IssueReports.available): Set<PlayerControlAction> =
-            if (reportsAvailable) PlayerControlAction.entries.toSet() else PlayerControlAction.entries.toSet() - REPORT
+        fun offered(@Suppress("UNUSED_PARAMETER") reportsAvailable: Boolean = IssueReports.available): Set<PlayerControlAction> =
+            PlayerControlAction.entries.toSet()
     }
 }
 
@@ -94,7 +94,7 @@ class PlayerControlLayout private constructor(private val placements: List<Playe
         private val defaults = PlayerControlAction.entries.map { action ->
             PlayerControlPlacement(action,
                 if (action in setOf(PlayerControlAction.PLAY_PAUSE, PlayerControlAction.RESTART,
-                    PlayerControlAction.EPISODES, PlayerControlAction.CHAPTERS, PlayerControlAction.NEXT_EPISODE)) PlayerControlGroup.LEFT else PlayerControlGroup.RIGHT,
+                    PlayerControlAction.EPISODES, PlayerControlAction.NEXT_EPISODE)) PlayerControlGroup.LEFT else PlayerControlGroup.RIGHT,
                 visible = action != PlayerControlAction.INFO)
         }
 
@@ -106,17 +106,16 @@ class PlayerControlLayout private constructor(private val placements: List<Playe
         /** Editor's untouched template follows the actual legacy theme action set; extra actions remain editable ghosts. */
         fun original(v2: Boolean): PlayerControlLayout {
             val shown = setOf(PlayerControlAction.PLAY_PAUSE, PlayerControlAction.RESTART, PlayerControlAction.EPISODES,
-                PlayerControlAction.CHAPTERS, PlayerControlAction.NEXT_EPISODE, PlayerControlAction.STATS, PlayerControlAction.AUDIO,
-                PlayerControlAction.SUBTITLES, PlayerControlAction.SOURCES, PlayerControlAction.WATCH_PARTY,
+                PlayerControlAction.NEXT_EPISODE, PlayerControlAction.STATS, PlayerControlAction.AUDIO,
+                PlayerControlAction.SUBTITLES, PlayerControlAction.SOURCES,
                 PlayerControlAction.TTS, PlayerControlAction.MORE,
-                PlayerControlAction.SPEED, PlayerControlAction.ASPECT, PlayerControlAction.VS10, PlayerControlAction.EXTERNAL,
-                PlayerControlAction.ENGINE, PlayerControlAction.REPORT)
-            val v2Utilities = listOf(PlayerControlAction.EPISODES, PlayerControlAction.CHAPTERS)
+                PlayerControlAction.SPEED, PlayerControlAction.ASPECT, PlayerControlAction.VS10)
+            val v2Utilities = listOf(PlayerControlAction.EPISODES)
             val entries = defaults.map { entry -> entry.copy(
                 group = if (v2 && entry.action in v2Utilities) PlayerControlGroup.RIGHT else entry.group,
                 visible = entry.action in shown) }
             val ordered = if (v2) entries.filter { it.action !in v2Utilities }.toMutableList().apply {
-                addAll(indexOfFirst { it.action == PlayerControlAction.WATCH_PARTY }, entries.filter { it.action in v2Utilities })
+                addAll(indexOfFirst { it.action == PlayerControlAction.TTS }, entries.filter { it.action in v2Utilities })
             } else entries
             return normalized(ordered)
         }

@@ -3,7 +3,6 @@ package com.nuvio.tv.ui.screens.detail
 import com.nuvio.tv.domain.model.DetailImdbRatingsVisibility
 import com.nuvio.tv.domain.model.EpisodeOptionsOverlayStyle
 import com.nuvio.tv.domain.model.HomeImdbRatingsVisibility
-import com.nuvio.tv.domain.model.MDBListRatings
 import com.nuvio.tv.domain.model.Meta
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.MetaTrailer
@@ -65,9 +64,6 @@ data class MetaDetailsUiState(
     val parentalGuidePending: Boolean = false,
     val isEpisodeRatingsLoading: Boolean = false,
     val episodeRatingsError: String? = null,
-    val mdbListRatings: MDBListRatings? = null,
-    val mdbListRatingOrder: List<String> = com.nuvio.tv.domain.model.MDBListSettings.DEFAULT_RATING_ORDER,
-    val isMdbListRatingsActive: Boolean = false,
     val tmdbRating: Float? = null,
     val userMessage: String? = null,
     val userMessageIsError: Boolean = false

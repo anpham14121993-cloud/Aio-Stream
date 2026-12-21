@@ -33,13 +33,6 @@ class FormatCheckLogicTest {
         assertEquals(FormatVerdict.PLAYED_SLOW, FormatCheckVerdicts.of(ClipObservation(firstFrame = true, droppedFrames = 12)))
     }
 
-    @Test
-    fun `a move to MPV that shows a picture is reported as MPV`() {
-        val seen = ClipObservation(firstFrame = true, movedToMpv = true, droppedFrames = 50)
-        assertEquals(FormatVerdict.PLAYED_MPV, FormatCheckVerdicts.of(seen))
-        assertEquals(FormatVerdict.FAILED, FormatCheckVerdicts.of(ClipObservation(movedToMpv = true)))
-    }
-
     private val question = FormatCheckCatalog.byId("fc07")!!.question!!
 
     @Test
@@ -94,9 +87,9 @@ class FormatCheckLogicTest {
     fun `test again picks every result that isn't fine, but not a clip that closed the app`() {
         val saved = results(FormatVerdict.PLAYED, "fc13") + results(FormatVerdict.CONFIRMED, "fc01") +
             results(FormatVerdict.FAILED, "fc20") + results(FormatVerdict.NOT_AS_EXPECTED, "fc35") +
-            results(FormatVerdict.PLAYED_MPV, "fc33") + results(FormatVerdict.NOT_TESTED, "fc40") +
+            results(FormatVerdict.NOT_TESTED, "fc40") +
             FormatCheckVerdicts.skippedAfterAppClosed("fc18")
-        assertEquals(setOf("fc20", "fc35", "fc33", "fc40"), FormatCheckRetest.clipsToRetest(saved))
+        assertEquals(setOf("fc20", "fc35", "fc40"), FormatCheckRetest.clipsToRetest(saved))
     }
 
     @Test
@@ -125,7 +118,7 @@ class FormatCheckLogicTest {
     @Test
     fun `played with a catch and not tested never suggest anything`() {
         val ids = FormatCheckCatalog.clips.map { it.id }.toTypedArray()
-        listOf(FormatVerdict.PLAYED_SLOW, FormatVerdict.PLAYED_MPV, FormatVerdict.NOT_AS_EXPECTED, FormatVerdict.NOT_TESTED).forEach {
+        listOf(FormatVerdict.PLAYED_SLOW, FormatVerdict.NOT_AS_EXPECTED, FormatVerdict.NOT_TESTED).forEach {
             assertTrue(FormatCheckSuggestions.from(results(it, *ids)).isEmpty())
         }
     }
@@ -271,7 +264,6 @@ class FormatCheckLogicTest {
         val settings = FormatCheckSettings(manualAudioOff = setOf(AudioRoute.TRUEHD))
         assertEquals(listOf(FormatSettingNote.AUDIO_OFF), FormatCheckSettingNotes.forClip(truehd, settings))
         assertTrue(FormatCheckSettingNotes.forClip(video, settings).isEmpty())
-        assertTrue(FormatSettingNote.MAIN_PLAYER_USED in FormatCheckSettingNotes.forClip(video, FormatCheckSettings(mpvChosen = true)))
         assertEquals(listOf(FormatSettingNote.DV_MODE), FormatCheckSettingNotes.forClip(FormatCheckCatalog.byId("fc02")!!, FormatCheckSettings(dolbyVisionNotAuto = true)))
         assertTrue(FormatCheckSettingNotes.forClip(FormatCheckCatalog.byId("fc03")!!, FormatCheckSettings(dolbyVisionNotAuto = true)).isEmpty())
     }

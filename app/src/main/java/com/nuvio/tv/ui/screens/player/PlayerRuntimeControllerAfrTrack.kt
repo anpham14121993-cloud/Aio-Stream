@@ -9,7 +9,6 @@ import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import com.nuvio.tv.core.player.FrameRateUtils
 import com.nuvio.tv.data.local.FrameRateMatchingMode
-import com.nuvio.tv.data.local.InternalPlayerEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -45,13 +44,12 @@ internal fun needsProbeForUndeclaredRate(frameRate: Float, containerMimeType: St
 
 /**
  * The file declares no frame rate, so the track format alone can't drive the switch. With playback held it takes the
- * rate from the playback stream's own sample times, and only if those are slow also runs the same probe as the MPV
- * path; the first answer goes to [maybeRunTrackFormatAfr], which also saves it for the next play. Without a result in
+ * rate from the playback stream's own sample times, and only if those are slow also runs the network probe;
+ * the first answer goes to [maybeRunTrackFormatAfr], which also saves it for the next play. Without a result in
  * time, playback just starts.
  */
 internal fun PlayerRuntimeController.maybeRunTrackAfrForUndeclaredRate(format: Format) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-    if (currentInternalPlayerEngine != InternalPlayerEngine.EXOPLAYER) return
     if (!needsProbeForUndeclaredRate(format.frameRate, format.containerMimeType)) return
     // A live TS gives its sample times in real time, so the wait would hold every channel start back.
     if (format.containerMimeType == MimeTypes.VIDEO_MP2T && (_exoPlayer?.duration ?: C.TIME_UNSET) == C.TIME_UNSET) return
@@ -147,7 +145,6 @@ internal fun PlayerRuntimeController.maybeRunTrackAfrForUndeclaredRate(format: F
  */
 internal fun PlayerRuntimeController.maybeRunTrackFormatAfr(rawFps: Float, format: Format) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-    if (currentInternalPlayerEngine != InternalPlayerEngine.EXOPLAYER) return
     if (trackAfrAttemptedForCurrentStream) return
     if (afrModeAppliedPreStart) {
         // Validate and correct: if the applied mode came from a provisional

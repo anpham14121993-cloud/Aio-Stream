@@ -1,9 +1,7 @@
 /*
- * Two FFmpeg backends for the keyframe decoder, both already in the APK and loaded with dlopen/dlsym:
- *   "mpv":  MPV's FFmpeg (libavcodec 62), ~2x faster at 4K. Used when its majors match the vendored headers.
- *   "ff60": FFmpeg 6.0 inside libmediainfo.so, the fallback.
- * Each backend is its own compilation unit of thumb_backend_impl.inc against its own headers, so no struct
- * layout crosses between the two FFmpeg versions.
+ * FFmpeg backend for the keyframe decoder, already in the APK and loaded with dlopen/dlsym:
+ *   "ff60": FFmpeg 6.0 inside libmediainfo.so.
+ * Compiled as its own compilation unit of thumb_backend_impl.inc against its vendored headers.
  */
 #pragma once
 
@@ -38,8 +36,7 @@ struct Backend {
     void (*release)(void *h);
 };
 
-/** Both return nullptr when the backend cannot be loaded; a later call tries to load it again. */
-const Backend *backend_mpv();
+/** Returns nullptr when the backend cannot be loaded; a later call tries to load it again. */
 const Backend *backend_ff60();
 
 /** Logs why a backend could not be loaded and keeps the text for nativeLastError (thumb_shim.cpp). */

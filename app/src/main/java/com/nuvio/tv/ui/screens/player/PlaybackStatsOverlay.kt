@@ -326,13 +326,6 @@ internal fun PlaybackStatsSectionsContent(
                 }
             }
         }
-        if (!sample.isExoPlayer) {
-            Text(
-                text = stringResource(R.string.player_stats_unavailable_mpv),
-                color = Color.White.copy(alpha = 0.78f),
-                fontSize = rowFontSize
-            )
-        }
     }
 }
 

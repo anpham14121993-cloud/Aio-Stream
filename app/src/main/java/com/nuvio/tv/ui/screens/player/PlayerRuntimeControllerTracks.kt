@@ -13,7 +13,6 @@ import androidx.media3.common.util.UnstableApi
 import com.nuvio.tv.core.player.FrameRateUtils
 import com.nuvio.tv.core.player.dvmkv.DtsStreamType
 import com.nuvio.tv.data.local.AVAILABLE_SUBTITLE_LANGUAGES
-import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.data.local.SubtitleStyleSettings
 import com.nuvio.tv.domain.model.Subtitle
 import kotlinx.coroutines.Dispatchers
@@ -250,26 +249,6 @@ internal fun PlayerRuntimeController.updateAvailableTracks(tracks: Tracks) {
             retryCurrentStreamWithVc1TrackSelectionBypass(currentPosition)
             return
         }
-        if (UnsupportedFormatMpvFallbackPolicy.shouldSwitchForUnplayableVideoTrack(
-                exoPlayerActive = isExoPlayerActiveForFormatFallback,
-                alreadySwitched = currentStreamUrl in mpvFormatFallbackStreamUrls,
-                videoTrackPresent = true,
-                videoTrackSelected = currentVideoTrackSelected,
-                videoFormatSupport = currentVideoTrackBestSupport
-            ) && switchToMpvForUnsupportedFormat("no-decoder")
-        ) {
-            return
-        }
-        if (UnsupportedFormatMpvFallbackPolicy.shouldSwitchForHighBitDepthH264(
-                exoPlayerActive = isExoPlayerActiveForFormatFallback,
-                alreadySwitched = currentStreamUrl in mpvFormatFallbackStreamUrls,
-                videoMimeType = currentVideoTrackMimeType,
-                videoCodecs = currentVideoTrackCodecs,
-                videoFormatSupport = currentVideoTrackBestSupport
-            ) && switchToMpvForUnsupportedFormat("h264-high-bit-depth")
-        ) {
-            return
-        }
     } else {
         currentVideoTrackMimeType = null
         currentVideoTrackCodecs = null
@@ -280,16 +259,6 @@ internal fun PlayerRuntimeController.updateAvailableTracks(tracks: Tracks) {
         currentVideoTrackBestSupport = C.FORMAT_UNSUPPORTED_TYPE
         currentVideoTrackIsLikelyVc1 = false
         lastLoggedVideoTrackSignature = null
-        if (UnsupportedFormatMpvFallbackPolicy.shouldSwitchForMissingVideoTrack(
-                exoPlayerActive = isExoPlayerActiveForFormatFallback,
-                alreadySwitched = currentStreamUrl in mpvFormatFallbackStreamUrls,
-                hasAudioTrack = audioTracks.isNotEmpty(),
-                fileName = currentFilename ?: currentStreamUrl,
-                streamMimeType = currentStreamMimeType
-            ) && switchToMpvForUnsupportedFormat("no-video-track")
-        ) {
-            return
-        }
     }
 
     hasScannedTextTracksOnce = true
@@ -396,8 +365,6 @@ private fun PlayerRuntimeController.rememberEffectiveExoSubtitleSelectionForEngi
     subtitleTracks: List<TrackInfo>,
     selectedSubtitleIndex: Int
 ) {
-    if (isUsingMpvEngine()) return
-
     val selection = when {
         selectedSubtitleIndex >= 0 -> {
             val selectedTrack = subtitleTracks.getOrNull(selectedSubtitleIndex) ?: return
@@ -690,49 +657,6 @@ internal fun PlayerRuntimeController.findMatchingTrackIndex(
     return fallbackIndex
 }
 
-internal fun PlayerRuntimeController.findMatchingTrackIndexForEngineSwitchToMpv(
-    tracks: List<TrackInfo>,
-    target: PlayerRuntimeController.RememberedTrackSelection,
-    sourceEngine: InternalPlayerEngine
-): Int {
-    val strictIndex = findStrictMatchingTrackIndex(
-        tracks = tracks,
-        target = target
-    )
-    if (strictIndex >= 0) {
-        logSwitchTrace(
-            stage = "track-match-switch",
-            message = "result=strict index=$strictIndex sourceEngine=$sourceEngine target=${describeRememberedTrackForSwitchTrace(target)}"
-        )
-        return strictIndex
-    }
-
-    if (sourceEngine == InternalPlayerEngine.EXOPLAYER && isUsingMpvEngine()) {
-        val hintedIndex = findEngineSwitchHintTrackIndex(
-            tracks = tracks,
-            target = target
-        )
-        if (hintedIndex >= 0) {
-            logSwitchTrace(
-                stage = "track-match-switch",
-                message = "result=hint index=$hintedIndex sourceEngine=$sourceEngine target=${describeRememberedTrackForSwitchTrace(target)}"
-            )
-            return hintedIndex
-        }
-    }
-
-    val fallbackIndex = findLanguageFallbackTrackIndex(
-        tracks = tracks,
-        target = target
-    )
-    logSwitchTrace(
-        stage = "track-match-switch",
-        message = "result=language-fallback index=$fallbackIndex sourceEngine=$sourceEngine " +
-                "target=${describeRememberedTrackForSwitchTrace(target)}"
-    )
-    return fallbackIndex
-}
-
 private fun PlayerRuntimeController.describeTrackInfoForRestoreLog(track: TrackInfo): String {
     return "index=${track.index} lang=${track.language} name=${track.name} id=${track.trackId} " +
             "forced=${track.isForced} selected=${track.isSelected}"
@@ -862,142 +786,6 @@ private fun PlayerRuntimeController.findLanguageFallbackTrackIndex(
     return result
 }
 
-private fun PlayerRuntimeController.findEngineSwitchHintTrackIndex(
-    tracks: List<TrackInfo>,
-    target: PlayerRuntimeController.RememberedTrackSelection
-): Int {
-    val indexHint = target.indexHint?.takeIf { it >= 0 } ?: -1
-    val languageIndexHint = target.languageIndexHint?.takeIf { it >= 0 }
-    val targetForced = target.isForcedHint
-    val sparseMetadata = hasSparseMpvSubtitleMetadataForEngineSwitch(tracks)
-    val targetVariant = PlayerSubtitleUtils.detectTrackLanguageVariant(
-        language = target.language,
-        name = target.name,
-        trackId = target.trackId
-    )
-
-    val baseCandidates = tracks.indices.filter { index ->
-        val track = tracks[index]
-        target.language.isNullOrBlank() ||
-                PlayerSubtitleUtils.matchesLanguageCode(track.language, target.language) ||
-                PlayerSubtitleUtils.detectTrackLanguageVariant(
-                    language = track.language,
-                    name = track.name,
-                    trackId = track.trackId
-                ) == targetVariant
-    }
-    val sparseCandidates = if (sparseMetadata) {
-        if (targetForced == null) {
-            tracks.indices.toList()
-        } else {
-            tracks.indices.filter { index -> tracks[index].isForced == targetForced }
-                .ifEmpty { tracks.indices.toList() }
-        }
-    } else {
-        emptyList()
-    }
-
-    if (baseCandidates.isEmpty()) {
-        if (indexHint in sparseCandidates) {
-            logSwitchTrace(
-                stage = "track-match-hint",
-                message = "result=indexHint-from-sparse index=$indexHint " +
-                        "indexHint=$indexHint languageIndexHint=$languageIndexHint targetForced=$targetForced"
-            )
-            return indexHint
-        }
-        if (languageIndexHint != null && languageIndexHint in sparseCandidates.indices) {
-            val resolved = sparseCandidates[languageIndexHint]
-            logSwitchTrace(
-                stage = "track-match-hint",
-                message = "result=languageIndexHint-from-sparse index=$resolved " +
-                        "indexHint=$indexHint languageIndexHint=$languageIndexHint targetForced=$targetForced"
-            )
-            return resolved
-        }
-        logSwitchTrace(
-            stage = "track-match-hint",
-            message = "result=-1 reason=empty-base-and-no-sparse-match indexHint=$indexHint languageIndexHint=$languageIndexHint " +
-                    "targetForced=$targetForced sparseMetadata=$sparseMetadata"
-        )
-        return -1
-    }
-
-    val preferredCandidates = if (targetForced == null) {
-        baseCandidates
-    } else {
-        baseCandidates.filter { index -> tracks[index].isForced == targetForced }
-            .ifEmpty { baseCandidates }
-    }
-
-    if (indexHint in preferredCandidates) {
-        logSwitchTrace(
-            stage = "track-match-hint",
-            message = "result=indexHint-preferred index=$indexHint indexHint=$indexHint languageIndexHint=$languageIndexHint " +
-                    "targetForced=$targetForced baseCandidates=$baseCandidates preferredCandidates=$preferredCandidates sparseMetadata=$sparseMetadata"
-        )
-        return indexHint
-    }
-    if (languageIndexHint != null && languageIndexHint in preferredCandidates.indices) {
-        val resolved = preferredCandidates[languageIndexHint]
-        logSwitchTrace(
-            stage = "track-match-hint",
-            message = "result=languageIndexHint-preferred index=$resolved indexHint=$indexHint languageIndexHint=$languageIndexHint " +
-                    "targetForced=$targetForced baseCandidates=$baseCandidates preferredCandidates=$preferredCandidates sparseMetadata=$sparseMetadata"
-        )
-        return resolved
-    }
-    if (indexHint in baseCandidates) {
-        logSwitchTrace(
-            stage = "track-match-hint",
-            message = "result=indexHint-base index=$indexHint indexHint=$indexHint languageIndexHint=$languageIndexHint " +
-                    "targetForced=$targetForced baseCandidates=$baseCandidates preferredCandidates=$preferredCandidates sparseMetadata=$sparseMetadata"
-        )
-        return indexHint
-    }
-    if (indexHint in sparseCandidates) {
-        logSwitchTrace(
-            stage = "track-match-hint",
-            message = "result=indexHint-sparse index=$indexHint indexHint=$indexHint languageIndexHint=$languageIndexHint " +
-                    "targetForced=$targetForced baseCandidates=$baseCandidates preferredCandidates=$preferredCandidates sparseMetadata=$sparseMetadata"
-        )
-        return indexHint
-    }
-    if (languageIndexHint != null && languageIndexHint in sparseCandidates.indices) {
-        val resolved = sparseCandidates[languageIndexHint]
-        logSwitchTrace(
-            stage = "track-match-hint",
-            message = "result=languageIndexHint-sparse index=$resolved indexHint=$indexHint languageIndexHint=$languageIndexHint " +
-                    "targetForced=$targetForced baseCandidates=$baseCandidates preferredCandidates=$preferredCandidates sparseMetadata=$sparseMetadata"
-        )
-        return resolved
-    }
-
-    logSwitchTrace(
-        stage = "track-match-hint",
-        message = "result=-1 reason=no-hint-match indexHint=$indexHint languageIndexHint=$languageIndexHint " +
-                "targetForced=$targetForced baseCandidates=$baseCandidates preferredCandidates=$preferredCandidates " +
-                "sparseCandidates=$sparseCandidates sparseMetadata=$sparseMetadata"
-    )
-    return -1
-}
-
-private fun PlayerRuntimeController.hasSparseMpvSubtitleMetadataForEngineSwitch(
-    tracks: List<TrackInfo>
-): Boolean {
-    if (tracks.isEmpty()) return false
-    val sparseCount = tracks.count { track ->
-        val normalizedName = normalizeTrackMatchValue(track.name)
-        track.language.isNullOrBlank() &&
-                (
-                        normalizedName.isNullOrBlank() ||
-                                normalizedName == "subtitle" ||
-                                normalizedName.startsWith("subtitle ")
-                        )
-    }
-    return sparseCount > 0 && sparseCount * 2 >= tracks.size
-}
-
 internal fun PlayerRuntimeController.applyPersistedTrackPreference(
     audioTracks: List<TrackInfo>,
     subtitleTracks: List<TrackInfo>
@@ -1028,7 +816,6 @@ internal fun PlayerRuntimeController.applyPersistedTrackPreference(
         )
         return
     }
-    val switchSourceEngine = switchPending?.sourceEngine
     var updatedPending = pending
     var updatedSubtitleIndex: Int? = null
     var updatedAddonSubtitle: com.nuvio.tv.domain.model.Subtitle? = null
@@ -1105,19 +892,10 @@ internal fun PlayerRuntimeController.applyPersistedTrackPreference(
                 )
                 Log.d(PlayerRuntimeController.TAG, "TRACK_PREF restore: internal subtitle deferred (no tracks yet)")
             } else {
-                val index = if (usingSwitchPending && switchSourceEngine != null) {
-                    findMatchingTrackIndexForEngineSwitchToMpv(
-                        tracks = subtitleTracks,
-                        target = subtitleSelection.track,
-                        sourceEngine = switchSourceEngine
-                    )
-                } else {
-                    findMatchingTrackIndex(subtitleTracks, subtitleSelection.track)
-                }
+                val index = findMatchingTrackIndex(subtitleTracks, subtitleSelection.track)
                 logSwitchTrace(
                     stage = "restore-subtitle-internal",
-                    message = "mode=${if (usingSwitchPending && switchSourceEngine != null) "switch-hint-aware" else "regular"} " +
-                            "sourceEngine=$switchSourceEngine resultIndex=$index target=${describeRememberedTrackForSwitchTrace(subtitleSelection.track)}"
+                    message = "mode=regular resultIndex=$index target=${describeRememberedTrackForSwitchTrace(subtitleSelection.track)}"
                 )
                 if (index >= 0) {
                     val alreadySelected = subtitleTracks.getOrNull(index)?.isSelected == true
@@ -1140,14 +918,9 @@ internal fun PlayerRuntimeController.applyPersistedTrackPreference(
                         updatedSubtitleIndex = index
                     }
                 } else {
-                    val shouldDeferSwitchRestore = usingSwitchPending &&
-                            switchSourceEngine == InternalPlayerEngine.EXOPLAYER &&
-                            isUsingMpvEngine() &&
-                            hasSparseMpvSubtitleMetadataForEngineSwitch(subtitleTracks)
                     logSwitchTrace(
                         stage = "restore-subtitle-internal-no-match",
-                        message = "shouldDeferSwitchRestore=$shouldDeferSwitchRestore " +
-                                "target=${describeRememberedTrackForSwitchTrace(subtitleSelection.track)} " +
+                        message = "target=${describeRememberedTrackForSwitchTrace(subtitleSelection.track)} " +
                                 "candidates=${describeTrackCandidatesForRestoreLog(subtitleTracks)}"
                     )
                     val resolvedVariant = PlayerSubtitleUtils.detectTrackLanguageVariant(
@@ -1155,44 +928,37 @@ internal fun PlayerRuntimeController.applyPersistedTrackPreference(
                         name = subtitleSelection.track.name,
                         trackId = subtitleSelection.track.trackId
                     )
-                    if (shouldDeferSwitchRestore) {
+                    val state = _uiState.value
+                    val addonFallback = state.addonSubtitles.firstOrNull { subtitle ->
+                        AddonSubtitleTranslationPolicy.isEligibleForAutoSelection(subtitle) &&
+                            PlayerSubtitleUtils.matchesLanguageCode(subtitle.lang, resolvedVariant)
+                    }
+                    if (addonFallback != null) {
+                        logSwitchTrace(
+                            stage = "restore-subtitle-internal-fallback-addon",
+                            message = "addonId=${addonFallback.id} addonLang=${addonFallback.lang} variant=$resolvedVariant"
+                        )
+                        Log.d(
+                            PlayerRuntimeController.TAG,
+                            "TRACK_PREF restore: internal no match, falling back to addon lang=${addonFallback.lang} variant=$resolvedVariant"
+                        )
+                        autoSubtitleSelected = true
+                        isUserExplicitSubtitleSelection = true
+                        subtitleAddonRestoredByPersistedPreference = true
+                        pendingRestoredAddonSubtitle = addonFallback
+                        activateAddonSubtitle(
+                            subtitle = addonFallback,
+                            candidateScope = com.nuvio.tv.ui.screens.player.autosync.AutoSyncCandidateScope.STARTUP_SEARCH
+                        )
+                        updatedAddonSubtitle = addonFallback
+                        updatedPending = updatedPending.copy(subtitle = null)
+                    } else {
                         logSwitchTrace(
                             stage = "restore-subtitle-internal-no-match",
-                            message = "action=defer reason=sparse-mpv-metadata"
+                            message = "action=clear reason=no-addon-fallback variant=$resolvedVariant"
                         )
-                    } else {
-                        val state = _uiState.value
-                        val addonFallback = state.addonSubtitles.firstOrNull { subtitle ->
-                            AddonSubtitleTranslationPolicy.isEligibleForAutoSelection(subtitle) &&
-                                PlayerSubtitleUtils.matchesLanguageCode(subtitle.lang, resolvedVariant)
-                        }
-                        if (addonFallback != null) {
-                            logSwitchTrace(
-                                stage = "restore-subtitle-internal-fallback-addon",
-                                message = "addonId=${addonFallback.id} addonLang=${addonFallback.lang} variant=$resolvedVariant"
-                            )
-                            Log.d(
-                                PlayerRuntimeController.TAG,
-                                "TRACK_PREF restore: internal no match, falling back to addon lang=${addonFallback.lang} variant=$resolvedVariant"
-                            )
-                            autoSubtitleSelected = true
-                            isUserExplicitSubtitleSelection = true
-                            subtitleAddonRestoredByPersistedPreference = true
-                            pendingRestoredAddonSubtitle = addonFallback
-                            activateAddonSubtitle(
-                                subtitle = addonFallback,
-                                candidateScope = com.nuvio.tv.ui.screens.player.autosync.AutoSyncCandidateScope.STARTUP_SEARCH
-                            )
-                            updatedAddonSubtitle = addonFallback
-                            updatedPending = updatedPending.copy(subtitle = null)
-                        } else {
-                            logSwitchTrace(
-                                stage = "restore-subtitle-internal-no-match",
-                                message = "action=clear reason=no-addon-fallback variant=$resolvedVariant"
-                            )
-                            Log.d(PlayerRuntimeController.TAG, "TRACK_PREF restore: internal subtitle no match, no addon fallback for variant=$resolvedVariant, clearing")
-                            updatedPending = updatedPending.copy(subtitle = null)
-                        }
+                        Log.d(PlayerRuntimeController.TAG, "TRACK_PREF restore: internal subtitle no match, no addon fallback for variant=$resolvedVariant, clearing")
+                        updatedPending = updatedPending.copy(subtitle = null)
                     }
                 }
             }
@@ -1230,20 +996,7 @@ internal fun PlayerRuntimeController.applyPersistedTrackPreference(
                     )
                 )
                 updatedAddonSubtitle = addonMatch
-                val shouldKeepPendingUntilMpvConfirmsSelection =
-                    usingSwitchPending && isUsingMpvEngine()
-                val addonSelectedInMpv =
-                    !shouldKeepPendingUntilMpvConfirmsSelection ||
-                            isMpvAddonSubtitleTrackActive(addonMatch)
-                if (addonSelectedInMpv) {
-                    updatedPending = updatedPending.copy(subtitle = null)
-                } else {
-                    logSwitchTrace(
-                        stage = "restore-subtitle-addon",
-                        message = "result=defer-clear reason=mpv-addon-not-active-yet " +
-                                "addonId=${addonMatch.id} addonLang=${addonMatch.lang}"
-                    )
-                }
+                updatedPending = updatedPending.copy(subtitle = null)
             } else {
                 val addonSubtitlesStillLoading = state.isLoadingAddonSubtitles || state.addonSubtitles.isEmpty()
                 if (addonSubtitlesStillLoading) {
@@ -1293,8 +1046,7 @@ internal fun PlayerRuntimeController.applyPersistedTrackPreference(
         pendingEngineSwitchTrackPreference = normalizedPending?.let { preference ->
             PlayerRuntimeController.PendingEngineSwitchTrackPreference(
                 streamUrl = currentStreamUrl,
-                preference = preference,
-                sourceEngine = switchSourceEngine ?: currentInternalPlayerEngine
+                preference = preference
             )
         }
     } else {
@@ -1488,7 +1240,7 @@ private fun trackMatchesLanguage(
 }
 
 internal fun PlayerRuntimeController.selectedAudioMatchesResolvedPreferredAudio(track: TrackInfo): Boolean {
-    return mpvPreferredAudioLanguages.any { target -> audioTrackMatchesLanguage(track, target) }
+    return preferredAudioLanguages.any { target -> audioTrackMatchesLanguage(track, target) }
 }
 
 private fun languageCodeAppearsInHaystack(haystack: String, normalizedTarget: String): Boolean {
@@ -1794,9 +1546,6 @@ internal fun PlayerRuntimeController.tryAutoSelectPreferredSubtitleFromAvailable
     if (targets.isEmpty()) {
         autoSubtitleSelected = true
         Log.d(PlayerRuntimeController.TAG, "AUTO_SUB stop: preferred=none")
-        if (isUsingMpvEngine()) {
-            mpvView?.disableSubtitles()
-        }
         return
     }
 
@@ -1950,11 +1699,7 @@ internal fun PlayerRuntimeController.tryAutoSelectPreferredSubtitleFromAvailable
         return
     }
 
-    val playerReady = if (isUsingMpvEngine()) {
-        mpvView != null
-    } else {
-        _exoPlayer?.playbackState == Player.STATE_READY
-    }
+    val playerReady = _exoPlayer?.playbackState == Player.STATE_READY
     if (!playerReady) {
         Log.d(PlayerRuntimeController.TAG, "AUTO_SUB defer addon fallback: player not ready")
         return
@@ -2072,22 +1817,8 @@ internal fun PlayerRuntimeController.applySubtitlePreferences(
     if (isUserExplicitSubtitleSelection) return
     val hasActiveAddonOrSidecar =
         _uiState.value.selectedAddonSubtitle != null ||
-            isSidecarAddonSubtitleActive() ||
-            mpvAddonSubtitleSelectionJob?.isActive == true
+            isSidecarAddonSubtitleActive()
     if (hasActiveAddonOrSidecar && !preferred.equals("none", ignoreCase = true)) {
-        return
-    }
-    if (isUsingMpvEngine()) {
-        mpvView?.applySubtitleLanguagePreferences(preferred, secondary, tertiary)
-        if (preferred == "none") {
-            mpvView?.disableSubtitles()
-            _uiState.update {
-                it.copy(
-                    selectedSubtitleTrackIndex = -1,
-                    selectedAddonSubtitle = null
-                )
-            }
-        }
         return
     }
 

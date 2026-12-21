@@ -48,9 +48,7 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.SettingsBackupRestore
 import androidx.compose.material.icons.filled.Link
@@ -116,8 +114,6 @@ import kotlin.math.roundToInt
 internal enum class IntegrationSettingsSection {
     Hub,
     Tmdb,
-    MdbList,
-    AnimeSkip,
     Scout
 }
 
@@ -201,7 +197,6 @@ fun SettingsScreen(
     onNavigateToCatalogOrder: () -> Unit = {},
     onNavigateToScoutTaste: () -> Unit = {},
     onNavigateToScoutRoute: (String) -> Unit = {},
-    onNavigateToWatchParty: () -> Unit = {},
     onNavigateToAuthQrSignIn: () -> Unit = {},
     onNavigateToManageProfiles: () -> Unit = {},
     onNavigateToSupportersContributors: () -> Unit = {},
@@ -256,8 +251,6 @@ fun SettingsScreen(
     val railContainerFocusRequester = remember { FocusRequester() }
     val integrationHubFocusRequester = remember { FocusRequester() }
     val integrationTmdbFocusRequester = remember { FocusRequester() }
-    val integrationMdbListFocusRequester = remember { FocusRequester() }
-    val integrationAnimeSkipFocusRequester = remember { FocusRequester() }
     val integrationScoutFocusRequester = remember { FocusRequester() }
     var integrationSection by remember { mutableStateOf(IntegrationSettingsSection.Hub) }
     var qualityRulesTrip by remember { mutableStateOf(QualityRulesTrip.None) }
@@ -436,13 +429,9 @@ fun SettingsScreen(
                     IntegrationSettingsSection.Hub -> when (integrationHubReturnSection) {
                         IntegrationSettingsSection.Hub -> contentFocusRequesters[category]
                         IntegrationSettingsSection.Tmdb -> integrationTmdbFocusRequester
-                        IntegrationSettingsSection.MdbList -> integrationMdbListFocusRequester
-                        IntegrationSettingsSection.AnimeSkip -> integrationAnimeSkipFocusRequester
                         IntegrationSettingsSection.Scout -> integrationScoutFocusRequester
                     }
                     IntegrationSettingsSection.Tmdb -> integrationTmdbFocusRequester
-                    IntegrationSettingsSection.MdbList -> integrationMdbListFocusRequester
-                    IntegrationSettingsSection.AnimeSkip -> integrationAnimeSkipFocusRequester
                     IntegrationSettingsSection.Scout -> integrationScoutFocusRequester
                 }
             } else {
@@ -768,8 +757,6 @@ fun SettingsScreen(
                                 integrationHubReturnSection = integrationHubReturnSection,
                                 integrationHubFocusRequester = integrationHubFocusRequester,
                                 integrationTmdbFocusRequester = integrationTmdbFocusRequester,
-                                integrationMdbListFocusRequester = integrationMdbListFocusRequester,
-                                integrationAnimeSkipFocusRequester = integrationAnimeSkipFocusRequester,
                                 integrationScoutFocusRequester = integrationScoutFocusRequester,
                                 appearanceShowLayout = appearanceShowLayout,
                                 onSetAppearanceShowLayout = { appearanceShowLayout = it },
@@ -780,7 +767,6 @@ fun SettingsScreen(
                                 onNavigateToCatalogOrder = onNavigateToCatalogOrder,
                                 onNavigateToScoutTaste = onNavigateToScoutTaste,
                                 onNavigateToScoutRoute = onNavigateToScoutRoute,
-                                onNavigateToWatchParty = onNavigateToWatchParty,
                                 onNavigateToAuthQrSignIn = onNavigateToAuthQrSignIn,
                                 onNavigateToSupportersContributors = onNavigateToSupportersContributors,
                                 onNavigateToLicensesAttributions = onNavigateToLicensesAttributions,
@@ -935,8 +921,6 @@ fun SettingsScreen(
                                 integrationHubReturnSection = integrationHubReturnSection,
                                 integrationHubFocusRequester = integrationHubFocusRequester,
                                 integrationTmdbFocusRequester = integrationTmdbFocusRequester,
-                                integrationMdbListFocusRequester = integrationMdbListFocusRequester,
-                                integrationAnimeSkipFocusRequester = integrationAnimeSkipFocusRequester,
                                 integrationScoutFocusRequester = integrationScoutFocusRequester,
                                 appearanceShowLayout = appearanceShowLayout,
                                 onSetAppearanceShowLayout = { appearanceShowLayout = it },
@@ -947,7 +931,6 @@ fun SettingsScreen(
                                 onNavigateToCatalogOrder = onNavigateToCatalogOrder,
                                 onNavigateToScoutTaste = onNavigateToScoutTaste,
                                 onNavigateToScoutRoute = onNavigateToScoutRoute,
-                                onNavigateToWatchParty = onNavigateToWatchParty,
                                 onNavigateToAuthQrSignIn = onNavigateToAuthQrSignIn,
                                 onNavigateToSupportersContributors = onNavigateToSupportersContributors,
                                 onNavigateToLicensesAttributions = onNavigateToLicensesAttributions,
@@ -1077,8 +1060,6 @@ fun SettingsScreen(
                         integrationHubReturnSection = integrationHubReturnSection,
                         integrationHubFocusRequester = integrationHubFocusRequester,
                         integrationTmdbFocusRequester = integrationTmdbFocusRequester,
-                        integrationMdbListFocusRequester = integrationMdbListFocusRequester,
-                        integrationAnimeSkipFocusRequester = integrationAnimeSkipFocusRequester,
                         integrationScoutFocusRequester = integrationScoutFocusRequester,
                         appearanceShowLayout = appearanceShowLayout,
                         onSetAppearanceShowLayout = { appearanceShowLayout = it },
@@ -1089,7 +1070,6 @@ fun SettingsScreen(
                         onNavigateToCatalogOrder = onNavigateToCatalogOrder,
                         onNavigateToScoutTaste = onNavigateToScoutTaste,
                         onNavigateToScoutRoute = onNavigateToScoutRoute,
-                        onNavigateToWatchParty = onNavigateToWatchParty,
                         onNavigateToAuthQrSignIn = onNavigateToAuthQrSignIn,
                         onNavigateToSupportersContributors = onNavigateToSupportersContributors,
                         onNavigateToLicensesAttributions = onNavigateToLicensesAttributions,
@@ -1134,8 +1114,6 @@ private fun SettingsDetailPane(
     integrationHubReturnSection: IntegrationSettingsSection,
     integrationHubFocusRequester: FocusRequester,
     integrationTmdbFocusRequester: FocusRequester,
-    integrationMdbListFocusRequester: FocusRequester,
-    integrationAnimeSkipFocusRequester: FocusRequester,
     integrationScoutFocusRequester: FocusRequester,
     appearanceShowLayout: Boolean,
     onSetAppearanceShowLayout: (Boolean) -> Unit,
@@ -1146,7 +1124,6 @@ private fun SettingsDetailPane(
     onNavigateToCatalogOrder: () -> Unit,
     onNavigateToScoutTaste: () -> Unit,
     onNavigateToScoutRoute: (String) -> Unit,
-    onNavigateToWatchParty: () -> Unit,
     onNavigateToAuthQrSignIn: () -> Unit,
     onNavigateToSupportersContributors: () -> Unit,
     onNavigateToLicensesAttributions: () -> Unit,
@@ -1256,11 +1233,9 @@ private fun SettingsDetailPane(
             },
             hubFocusRequester = integrationHubFocusRequester,
             tmdbFocusRequester = integrationTmdbFocusRequester,
-            mdbListFocusRequester = integrationMdbListFocusRequester,
-            animeSkipFocusRequester = integrationAnimeSkipFocusRequester,
             scoutFocusRequester = integrationScoutFocusRequester,
             onNavigateToAddons = onNavigateToAddons,
-            onNavigateToWatchParty = onNavigateToWatchParty,
+            onNavigateToCatalogOrder = onNavigateToCatalogOrder,
             onNavigateToScoutTaste = onNavigateToScoutTaste,
             onNavigateToScoutRoute = onNavigateToScoutRoute,
             autoFocusEnabled = allowDetailAutofocus,
@@ -1300,7 +1275,6 @@ private fun SettingsDetailPane(
         )
         SettingsCategory.CONTENT_DISCOVERY -> ContentDiscoverySettingsContent(
             onNavigateToAddons = onNavigateToAddons,
-            onNavigateToWatchParty = onNavigateToWatchParty,
             initialFocusRequester = if (allowDetailAutofocus) {
                 contentFocusRequesters[SettingsCategory.CONTENT_DISCOVERY]
             } else {
@@ -1374,11 +1348,8 @@ private fun IntegrationSettingsContent(
     initialFocusRequester: FocusRequester?,
     hubFocusRequester: FocusRequester,
     tmdbFocusRequester: FocusRequester,
-    mdbListFocusRequester: FocusRequester,
-    animeSkipFocusRequester: FocusRequester,
     scoutFocusRequester: FocusRequester,
     onNavigateToAddons: () -> Unit,
-    onNavigateToWatchParty: () -> Unit,
     onNavigateToScoutTaste: () -> Unit,
     onNavigateToScoutRoute: (String) -> Unit,
     autoFocusEnabled: Boolean,
@@ -1392,8 +1363,6 @@ private fun IntegrationSettingsContent(
         IntegrationSettingsSection.Hub ->
             initialFocusRequester ?: hubFocusRequester
         IntegrationSettingsSection.Tmdb -> tmdbFocusRequester
-        IntegrationSettingsSection.MdbList -> mdbListFocusRequester
-        IntegrationSettingsSection.AnimeSkip -> animeSkipFocusRequester
         IntegrationSettingsSection.Scout -> scoutFocusRequester
     }
     val hubEntryTargetSection = hubReturnSection.takeIf {
@@ -1406,8 +1375,6 @@ private fun IntegrationSettingsContent(
         if (selectedSection == IntegrationSettingsSection.Hub &&
             hubReturnSection in setOf(
                 IntegrationSettingsSection.Tmdb,
-                IntegrationSettingsSection.MdbList,
-                IntegrationSettingsSection.AnimeSkip,
                 IntegrationSettingsSection.Scout
             )
         ) {
@@ -1416,8 +1383,6 @@ private fun IntegrationSettingsContent(
         val requester = when (selectedSection) {
             IntegrationSettingsSection.Hub -> hubEntryFocusRequester
             IntegrationSettingsSection.Tmdb -> tmdbFocusRequester
-            IntegrationSettingsSection.MdbList -> mdbListFocusRequester
-            IntegrationSettingsSection.AnimeSkip -> animeSkipFocusRequester
             IntegrationSettingsSection.Scout -> scoutFocusRequester
         }
         val deadline = System.nanoTime() + SETTINGS_DETAIL_FOCUS_RETRY_WINDOW_MS * 1_000_000L
@@ -1465,9 +1430,8 @@ private fun IntegrationSettingsContent(
                             item(key = "integration_hub_extra_services") {
                                 SettingsCollapsibleSection(
                                     title = "Dịch vụ mở rộng",
-                                    description = "TMDB, MDBList, Anime-Skip" +
-                                        (if (com.nuvio.tv.domain.model.ScoutFeature.available) ", Scout" else "") +
-                                        " & Watch Party",
+                                    description = "TMDB" +
+                                        (if (com.nuvio.tv.domain.model.ScoutFeature.available) " & Scout" else ""),
                                     expanded = extraServicesExpanded,
                                     onToggle = { extraServicesExpanded = !extraServicesExpanded }
                                 ) {
@@ -1477,28 +1441,6 @@ private fun IntegrationSettingsContent(
                                         leadingRawIconRes = R.raw.mdblist_tmdb,
                                         onClick = { onSelectSection(IntegrationSettingsSection.Tmdb) },
                                         modifier = if (hubEntryTargetSection == IntegrationSettingsSection.Tmdb) {
-                                            Modifier.focusRequester(hubEntryFocusRequester)
-                                        } else {
-                                            Modifier
-                                        }
-                                    )
-                                    SettingsActionRow(
-                                        title = stringResource(R.string.mdblist_title),
-                                        subtitle = stringResource(R.string.settings_mdblist_subtitle),
-                                        leadingRawIconRes = R.raw.mdblist_logo,
-                                        onClick = { onSelectSection(IntegrationSettingsSection.MdbList) },
-                                        modifier = if (hubEntryTargetSection == IntegrationSettingsSection.MdbList) {
-                                            Modifier.focusRequester(hubEntryFocusRequester)
-                                        } else {
-                                            Modifier
-                                        }
-                                    )
-                                    SettingsActionRow(
-                                        title = "Anime-Skip",
-                                        subtitle = stringResource(R.string.settings_animeskip_subtitle),
-                                        leadingIcon = Icons.Default.FastForward,
-                                        onClick = { onSelectSection(IntegrationSettingsSection.AnimeSkip) },
-                                        modifier = if (hubEntryTargetSection == IntegrationSettingsSection.AnimeSkip) {
                                             Modifier.focusRequester(hubEntryFocusRequester)
                                         } else {
                                             Modifier
@@ -1517,12 +1459,6 @@ private fun IntegrationSettingsContent(
                                             }
                                         )
                                     }
-                                    SettingsActionRow(
-                                        title = stringResource(R.string.party_title),
-                                        subtitle = stringResource(R.string.party_settings_row_subtitle),
-                                        leadingIcon = Icons.Default.Groups,
-                                        onClick = onNavigateToWatchParty
-                                    )
                                 }
                             }
                         }
@@ -1535,17 +1471,6 @@ private fun IntegrationSettingsContent(
         IntegrationSettingsSection.Tmdb -> {
             TmdbSettingsContent(
                 initialFocusRequester = tmdbFocusRequester
-            )
-        }
-
-        IntegrationSettingsSection.MdbList -> {
-            MDBListSettingsContent(
-                initialFocusRequester = mdbListFocusRequester
-            )
-        }
-        IntegrationSettingsSection.AnimeSkip -> {
-            AnimeSkipSettingsContent(
-                initialFocusRequester = animeSkipFocusRequester
             )
         }
         IntegrationSettingsSection.Scout -> {

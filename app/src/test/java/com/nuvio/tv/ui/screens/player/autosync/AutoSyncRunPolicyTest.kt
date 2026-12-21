@@ -71,20 +71,4 @@ class AutoSyncRunPolicyTest {
         assertTrue(PlayerPlaybackNetworking.SUBTITLE_HTTP_CONNECT_TIMEOUT_SECONDS >= 60L)
         assertTrue(AutomaticSubtitleSync.SUBTITLE_DOWNLOAD_TIMEOUT_MS >= 60_000L)
     }
-
-    @Test
-    fun `mpv snapshot preserves active addon selection while reload download is in flight`() {
-        assertTrue(
-            shouldKeepSelectedAddonOnMpvSnapshot(
-                isMpvAddonSelectionInFlight = true,
-                hasPendingAddonSubtitle = true,
-            )
-        )
-        assertFalse(
-            shouldKeepSelectedAddonOnMpvSnapshot(
-                isMpvAddonSelectionInFlight = false,
-                hasPendingAddonSubtitle = true,
-            )
-        )
-    }
 }

@@ -106,11 +106,6 @@ object FormatCheckSession {
         if (active) _observation.update { it.copy(passthrough = passthrough) }
     }
 
-    /** The first picture from here on is MPV's, so the earlier error and picture no longer count. */
-    fun onMovedToMpv() {
-        if (active) _observation.update { it.copy(movedToMpv = true, error = null, firstFrame = false, droppedFrames = 0) }
-    }
-
     fun onError(message: String) {
         if (active) _observation.update { it.copy(error = message) }
     }

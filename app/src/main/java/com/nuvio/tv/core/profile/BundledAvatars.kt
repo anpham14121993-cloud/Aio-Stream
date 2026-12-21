@@ -1,4 +1,4 @@
-package com.nuvio.tv.core.party
+package com.nuvio.tv.core.profile
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * A Nuvio supporter avatar travels as "member:<id>". Its picture is a private download, so only a box whose own account
  * has supporter avatars can show it ([memberImages]); every other box shows the initial.
  */
-object PartyAvatars {
+object BundledAvatars {
     const val PREFIX = "fun:"
     const val MEMBER_PREFIX = "member:"
     const val ASSET_DIR = "party-avatars"

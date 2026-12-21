@@ -15,14 +15,14 @@ internal fun PlayerRuntimeController.applyChaptersEnabled(enabled: Boolean) {
 
 /** The file's own chapters, else the media server's named chapters for the title. */
 internal fun PlayerRuntimeController.chaptersFor(tracks: Tracks?): List<PlayerChapter> {
-    if (tracks != null && !isUsingMpvEngine()) {
+    if (tracks != null) {
         PlayerChapters.namedFileChapters(tracks)?.let(::updateSkipDetectionChapters)
     }
     if (!chaptersEnabled) return emptyList()
-    val (source, chapters) = when {
-        isUsingMpvEngine() -> "mpv" to (if (mpvChaptersStreamUrl == currentStreamUrl) mpvChapters else emptyList())
-        tracks != null -> PlayerChapters.fileChapters(tracks) ?: ("server" to serverChapters)
-        else -> "server" to serverChapters
+    val (source, chapters) = if (tracks != null) {
+        PlayerChapters.fileChapters(tracks) ?: ("server" to serverChapters)
+    } else {
+        "server" to serverChapters
     }
     if (chapters.isNotEmpty()) {
         val key = "$currentStreamUrl|$source|${chapters.size}"
@@ -32,20 +32,6 @@ internal fun PlayerRuntimeController.chaptersFor(tracks: Tracks?): List<PlayerCh
         }
     }
     return chapters
-}
-
-/** mpv lists the chapters itself; they come with the file, so once read for a stream they are kept. */
-internal fun PlayerRuntimeController.refreshMpvChapters(named: List<PlayerChapter>) {
-    if (!chaptersEnabled && !skipIntroEnabled) return
-    if (mpvChaptersStreamUrl == currentStreamUrl && skipDetectionChapters.isNotEmpty()) {
-        if (mpvChapters.isNotEmpty() && _uiState.value.chapters.isEmpty()) refreshChapters()
-        return
-    }
-    if (named.isEmpty()) return
-    updateSkipDetectionChapters(named)
-    mpvChapters = PlayerChapters.fromMpv(named)
-    mpvChaptersStreamUrl = currentStreamUrl
-    refreshChapters()
 }
 
 internal fun PlayerRuntimeController.refreshChapters() {

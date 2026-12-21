@@ -51,7 +51,7 @@ import com.nuvio.tv.ui.screens.player.*
 import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance
 import com.nuvio.tv.ui.v2.components.*
 
-enum class V2PlayerControl { INFO, STATS, AUDIO, SUBTITLES, TTS, VS10, SOURCES, EPISODES, CHAPTERS, RESTART, MORE, SPEED, ASPECT, EXTERNAL, ENGINE, REPORT }
+enum class V2PlayerControl { INFO, STATS, AUDIO, SUBTITLES, TTS, VS10, SOURCES, EPISODES, CHAPTERS, RESTART, MORE, SPEED, ASPECT, EXTERNAL, REPORT }
 
 /** Owned by PlayerScreen, so requesters survive a utility panel replacing the control deck. */
 @Stable
@@ -66,10 +66,9 @@ data class V2PlayerActions(
     val playPause: () -> Unit, val playNext: () -> Unit,
     val seekToStart: () -> Unit, val episodes: () -> Unit, val sources: () -> Unit,
     val audio: () -> Unit, val subtitles: () -> Unit, val tts: () -> Unit = {}, val vs10: () -> Unit = {}, val speed: () -> Unit,
-    val aspect: () -> Unit, val engine: () -> Unit, val report: () -> Unit,
+    val aspect: () -> Unit, val report: () -> Unit,
     val more: () -> Unit, val external: () -> Unit, val info: () -> Unit,
     val stats: () -> Unit, val interaction: () -> Unit, val hide: () -> Unit,
-    val party: () -> Unit = {},
     val chapters: () -> Unit = {},
     val adjustSubtitleDelay: (Int) -> Unit = {},
     val resetSubtitleDelay: () -> Unit = {},
@@ -114,7 +113,6 @@ fun V2PlayerControls(
         add(Utility(V2PlayerControl.ASPECT, Icons.Default.AspectRatio, stringResource(R.string.cd_aspect_ratio), actions.aspect))
         add(Utility(V2PlayerControl.VS10, Icons.Default.Tune, stringResource(R.string.cd_vs10_panel), actions.vs10, true))
         if (!uiState.isServerStream) add(Utility(V2PlayerControl.EXTERNAL, Icons.AutoMirrored.Filled.OpenInNew, stringResource(R.string.cd_open_external_player), actions.external))
-        add(Utility(V2PlayerControl.ENGINE, Icons.Default.SwapHoriz, stringResource(R.string.cd_switch_player_engine), actions.engine))
         if (uiState.playbackIssueReportsEnabled) add(Utility(V2PlayerControl.REPORT, Icons.Default.BugReport,
             if (reportCodeVisible && uiState.playbackIssueReportId != null) uiState.playbackIssueReportId else stringResource(R.string.player_report_issue),
             actions.report, enabled = !uiState.playbackIssueReportStatus.isReportBusyOrDone))

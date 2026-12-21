@@ -204,7 +204,7 @@ class RecorderReportTest {
             phase = "p", message = null, progress = null, elapsedMs = 0L, phaseElapsedMs = 0L, reportReason = "r",
             loadingOverlayVisible = false, loadingStatusVisible = false, hasRenderedFirstFrame = true,
             exoPlayerCreated = true, exoPlaybackState = null, exoPlaybackStateName = null, exoIsLoading = null,
-            exoPlayWhenReady = null, mpvAttached = false, startupRetryCount = 0, errorRetryCount = 0,
+            exoPlayWhenReady = null, startupRetryCount = 0, errorRetryCount = 0,
             timeoutRecoveryAttempts = 0, isLoadingAddonSubtitles = false, addonSubtitlesCount = 0,
             isLoadingSourceStreams = false, isLoadingEpisodeStreams = false, torrentDownloadSpeed = 0L,
             torrentPeers = 0, torrentSeeds = 0, rawEventLines = emptyList(), events = emptyList()

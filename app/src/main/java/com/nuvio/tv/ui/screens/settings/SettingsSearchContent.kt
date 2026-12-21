@@ -61,8 +61,6 @@ private fun Context.searchItems(entries: List<SettingsSearchEntry>): List<Settin
             entry.playback != null -> text(entry.playback.title)
             entry.layout != null -> text(entry.layout.title)
             entry.integration == IntegrationSettingsSection.Tmdb -> "TMDB"
-            entry.integration == IntegrationSettingsSection.MdbList -> text(R.string.mdblist_title)
-            entry.integration == IntegrationSettingsSection.AnimeSkip -> "Anime-Skip"
             else -> null
         }
         val path = listOfNotNull(text(entry.category.searchTitle()), section).joinToString(" › ")

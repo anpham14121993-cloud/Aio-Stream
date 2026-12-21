@@ -36,13 +36,6 @@ class PlaybackMemoryFactsTest {
         )
     }
 
-    @Test fun mpvHasNoBufferLine() {
-        assertEquals(
-            listOf("Player: MPV (hwdec auto_safe)"),
-            PlaybackMemoryFacts.format(PlaybackMemoryFacts.Player("MPV", mpvDecode = "auto_safe"), null)
-        )
-    }
-
     @Test fun codecsAndDecodersAreShort() {
         assertEquals("hevc", PlaybackMemoryFacts.codec("video/hevc"))
         assertEquals("matroska", PlaybackMemoryFacts.codec("video/x-matroska"))

@@ -47,13 +47,6 @@ internal fun mobileExoResizeMode(mode: AspectMode): Int =
         else -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
     }
 
-internal fun mobileMpvPanscan(mode: AspectMode): Double =
-    when (normalizeMobileAspectMode(mode)) {
-        AspectMode.ORIGINAL -> 0.0
-        AspectMode.STRETCH -> 1.0
-        else -> 0.5
-    }
-
 internal fun nextAspectMode(
     current: AspectMode,
     useMobileResizeModes: Boolean = false

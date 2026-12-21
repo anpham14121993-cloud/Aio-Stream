@@ -96,7 +96,7 @@ internal fun resolveSurroundForRoute(
 }
 
 internal suspend fun PlayerRuntimeController.applySurroundResolutionInPlace(reason: String) {
-    if (_exoPlayer == null || isUsingMpvEngine()) return
+    if (_exoPlayer == null) return
     val inputs = surroundResolveInputs ?: return
     if (inputs.isBluetooth || currentAudioOutputRoute?.isBluetooth == true) return
     val settings = currentPlayerSettingsForReport

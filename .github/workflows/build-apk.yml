@@ -213,7 +213,6 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.AIOSTREAM_KEY_PASSWORD }}
           RELEASE_STORE_PASSWORD: ${{ secrets.AIOSTREAM_STORE_PASSWORD }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-          MDBLIST_API_KEY: ${{ secrets.MDBLIST_API_KEY }}
         run: |
           touch local.properties local.dev.properties
           chmod +x gradlew
@@ -285,8 +284,6 @@ jobs:
             --tests 'com.nuvio.tv.ui.screens.player.iec.*' \
             --tests 'com.nuvio.tv.core.player.Hdr10ToDv81RpuGeneratorTest' \
             --tests 'com.nuvio.tv.core.player.Hdr10PlusVs10AdaptiveTest' \
-            --tests 'com.nuvio.tv.ui.screens.player.MpvSoundFiltersTest' \
-            --tests 'com.nuvio.tv.ui.screens.player.MpvPassthroughTest' \
             --tests 'com.nuvio.tv.ui.screens.player.DialogueBoostTest' \
             --tests 'com.nuvio.tv.ui.screens.player.PassthroughSteadyClockTest' \
             --tests 'com.nuvio.tv.core.player.FfmpegForkRoutingTest' \
@@ -319,7 +316,6 @@ jobs:
         timeout-minutes: 45
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-          MDBLIST_API_KEY: ${{ secrets.MDBLIST_API_KEY }}
         run: |
           ./gradlew :app:assembleFullRelease \
             -ParcVersionName="${{ steps.resolve_version.outputs.version_name }}" \

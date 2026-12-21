@@ -10,7 +10,6 @@ import androidx.media3.common.util.UnstableApi
 import com.nuvio.tv.data.local.playbackSettingsChanges
 import com.nuvio.tv.data.mediaserver.mergeServerSkipIntervals
 import com.nuvio.tv.data.local.FrameRateMatchingMode
-import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.data.repository.SkipInterval
 import com.nuvio.tv.domain.model.Subtitle
 import com.nuvio.tv.domain.model.WatchProgress
@@ -221,15 +220,13 @@ internal fun PlayerRuntimeController.fetchAddonSubtitles() {
 // Prism+ class). Auto-restore never triggers that while the user is watching:
 // such a pick waits for the next pause. Explicit user picks are untouched.
 internal fun addonSubtitleAttachIsSeamless(
-    usingMpv: Boolean,
     preAttached: Boolean,
     drawnOnTop: Boolean,
     playing: Boolean
-): Boolean = usingMpv || preAttached || drawnOnTop || !playing
+): Boolean = preAttached || drawnOnTop || !playing
 
 internal fun PlayerRuntimeController.autoSelectAddonSubtitleDeferringReload(subtitle: Subtitle) {
     val seamless = addonSubtitleAttachIsSeamless(
-        usingMpv = isUsingMpvEngine(),
         preAttached = attachedAddonSubtitleKeys.contains(addonSubtitleKey(subtitle)),
         drawnOnTop = canAttachAddonSubtitleViaSidecar(subtitle),
         playing = isPlaybackCurrentlyPlaying()
@@ -294,10 +291,6 @@ internal fun PlayerRuntimeController.refreshSubtitlesForCurrentEpisode() {
     pendingAddonSubtitleTrackId = null
     pendingAudioSelectionAfterSubtitleRefresh = null
     resetSubtitleAutoSyncState()
-    mpvAddonSubtitleSelectionJob?.cancel()
-    mpvAddonSubtitleSelectionJob = null
-    pendingMpvAddonSubtitleBody?.second?.complete(null)
-    pendingMpvAddonSubtitleBody = null
     attachedAddonSubtitleKeys = emptySet()
     stopSidecarAddonSubtitle(clearView = true)
     _uiState.update {
@@ -410,8 +403,6 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
                 currentState.subtitleStyle.showOnlyPreferredLanguages != settings.subtitleStyle.showOnlyPreferredLanguages
             val wasRememberingAudioDelayPerDevice = rememberAudioDelayPerDeviceEnabled
             rememberAudioDelayPerDeviceEnabled = settings.rememberAudioDelayPerDevice
-            val resolvedInternalPlayerEngine =
-                runtimeInternalPlayerEngineOverride ?: resolvedAutoPlayerEngine ?: settings.internalPlayerEngine
             val resolvedAudioAmplificationDb = when {
                 !hasInitializedAudioAmplificationForSession -> {
                     hasInitializedAudioAmplificationForSession = true
@@ -461,11 +452,9 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
                     pauseOverlayEnabled = settings.pauseOverlayEnabled,
                     osdClockEnabled = settings.osdClockEnabled,
                     nightModeLastOn = settings.nightModeLastOn,
-                    internalPlayerEngine = resolvedInternalPlayerEngine,
                     frameRateMatchingMode = settings.frameRateMatchingMode,
                     tunnelingEnabled = settings.effectiveTunnelingEnabled &&
-                            !tunnelingBlockedByUsbAudio &&
-                            resolvedInternalPlayerEngine != InternalPlayerEngine.MVP_PLAYER,
+                            !tunnelingBlockedByUsbAudio,
                     persistAudioAmplification = settings.persistAudioAmplification,
                     audioAmplificationDb = resolvedAudioAmplificationDb,
                     centerMixLevelDb = resolvedCenterMixLevelDb
@@ -504,9 +493,7 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
                 schedulePauseOverlay()
             }
             streamReuseLastLinkEnabled = settings.streamReuseLastLinkEnabled
-            autoSwitchInternalPlayerOnErrorEnabled = settings.autoSwitchInternalPlayerOnError
             addonSubtitlesEnabled = settings.addonSubtitlesEnabled
-            currentInternalPlayerEngine = resolvedInternalPlayerEngine
             streamAutoPlayModeSetting = settings.streamAutoPlayMode
             streamAutoPlayFallbackActive = settings.streamAutoPlayFallbackActive
             streamAutoPlayFallbackMaxSources = settings.streamAutoPlayFallbackMaxSources
@@ -538,28 +525,14 @@ internal fun PlayerRuntimeController.observeSubtitleSettings() {
                 mediaSourceFactory.vodCacheSizeMb = settings.vodCacheSizeMb
             }
 
-            val previousMpvHardwareDecodeMode = mpvHardwareDecodeModeSetting
-            mpvHardwareDecodeModeSetting = settings.mpvHardwareDecodeMode
-            if (isUsingMpvEngine() && previousMpvHardwareDecodeMode != mpvHardwareDecodeModeSetting) {
-                mpvView?.applyHardwareDecodeMode(mpvHardwareDecodeModeSetting)
-            }
-            if (mpvDirectDecodeModeSetting != settings.mpvDirectDecodeMode) {
-                mpvDirectDecodeModeSetting = settings.mpvDirectDecodeMode
-                mpvView?.let { applyMpvDirectDecodeMode(it) }
-            }
-
             val resolvedAudioLanguages = resolvePreferredAudioLanguages(
                 preferredAudioLanguage = settings.preferredAudioLanguage,
                 secondaryPreferredAudioLanguage = settings.secondaryPreferredAudioLanguage,
                 deviceLanguages = resolveDeviceAudioLanguages(),
                 contentOriginalLanguage = contentLanguage
             )
-            if (resolvedAudioLanguages != mpvPreferredAudioLanguages) {
-                mpvPreferredAudioLanguages = resolvedAudioLanguages
-                if (isUsingMpvEngine()) {
-                    mpvView?.applyAudioLanguagePreferences(resolvedAudioLanguages)
-                    updateMpvAvailableTracks()
-                }
+            if (resolvedAudioLanguages != preferredAudioLanguages) {
+                preferredAudioLanguages = resolvedAudioLanguages
             }
 
             applySubtitlePreferences(
@@ -653,16 +626,9 @@ internal fun PlayerRuntimeController.loadSavedProgressFor(season: Int?, episode:
 
             if (saved.isInProgress()) {
                 pendingResumeProgress = saved
-                if (isUsingMpvEngine()) {
-                    _uiState.update { it.copy(pendingSeekPosition = null) }
-                    mpvView?.let { view ->
-                        applyPendingMpvSeekIfNeeded(view)
-                    }
-                } else {
-                    _exoPlayer?.let { player ->
-                        if (player.playbackState == Player.STATE_READY) {
-                            tryApplyPendingResumeProgress(player)
-                        }
+                _exoPlayer?.let { player ->
+                    if (player.playbackState == Player.STATE_READY) {
+                        tryApplyPendingResumeProgress(player)
                     }
                 }
             }
@@ -1099,14 +1065,6 @@ internal fun PlayerRuntimeController.scheduleStartupWatchdog() {
                 else -> livePlayer.playbackState.toString()
             }
             val fireReason = (step as StartupWatchdogDecision.Step.Fire).reason
-            if (fireReason == "video_never_decoded" && isExoPlayerActiveForFormatFallback && !isInBackground) {
-                Log.w(
-                    PlayerRuntimeController.TAG,
-                    "STARTUP_WATCHDOG: decoder open with ${bufferedAheadMs}ms buffered and no picture " +
-                        "${elapsedMs}ms after starting_stream; trying MPV"
-                )
-                if (switchToMpvForUnsupportedFormat("startup-no-picture")) return@launch
-            }
             val fireCard = withSendRule(watchdogErrorCard(fireReason, elapsedMs, livePlayer, bufferedAheadMs))
             val fireMessage = fireCard?.message ?: when (fireReason) {
                 "video_track_unsupported", "video_never_decoded" ->
@@ -1543,7 +1501,6 @@ internal fun PlayerRuntimeController.handleVc1PlaybackFailure(errorMessage: Stri
     _uiState.update {
         it.copy(
             error = displayMessage,
-            showSwitchToMpvErrorAction = true,
             isPlaying = false,
             showControls = false,
             isBuffering = false,

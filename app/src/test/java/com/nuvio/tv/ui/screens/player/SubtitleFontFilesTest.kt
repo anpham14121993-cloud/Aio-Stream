@@ -1,8 +1,6 @@
 package com.nuvio.tv.ui.screens.player
 
 import com.nuvio.tv.R
-import com.nuvio.tv.data.local.SubtitleEdgeStyle
-import com.nuvio.tv.data.local.SubtitleStyleSettings
 import com.nuvio.tv.domain.model.AppFont
 import com.nuvio.tv.domain.model.SubtitleFont
 import java.io.File
@@ -47,36 +45,14 @@ class SubtitleFontFilesTest {
             AppFont.entries.map { it.displayName })
         assertEquals(AppFont.entries.map { it.name }, SubtitleFont.entries.mapNotNull { it.appFont?.name })
         for (font in AppFont.entries) assertEquals(font.name, SubtitleFont.entries.single { it.appFont == font }.name)
-        for (resource in mpvSubtitleFontResources()) assertTrue(File(fontDir, "${resourceNames[resource]}.ttf").isFile)
-        assertEquals(mpvSubtitleFontResources().size, mpvSubtitleFontResources().toSet().size)
-        for (font in SubtitleFont.entries) {
-            assertTrue(font.fontResource() in mpvSubtitleFontResources())
-            font.boldFontResource()?.let { assertTrue(it in mpvSubtitleFontResources()) }
-        }
+        val bundled = SubtitleFont.entries.flatMap { listOfNotNull(it.fontResource(), it.boldFontResource()) } +
+            NOTO_SUBTITLE_SCRIPT_FONTS.flatMap { listOf(it.first, it.second) }
+        for (resource in bundled) assertTrue(File(fontDir, "${resourceNames[resource]}.ttf").isFile)
+        assertEquals(bundled.size, bundled.toSet().size)
     }
 
-    @Test fun `MPV names match the family libass will find in each file`() {
-        for (font in SubtitleFont.entries - SubtitleFont.NOTO_SANS_SEMIBOLD) for (bold in listOf(false, true)) {
-            val name = font.mpvFontName(bold).lowercase()
-            assertTrue("$font", name in names(font.fontResource()).families)
-            font.boldFontResource()?.let { assertTrue("$font bold", name in names(it).families) }
-            assertEquals(bold, font.mpvBold(bold))
-        }
-    }
-
-    @Test fun `MPV Noto keeps Latin first and finds every bundled script under the same name`() {
+    @Test fun `subtitle font weights follow noto and default rules`() {
         val noto = SubtitleFont.NOTO_SANS_SEMIBOLD
-        for (bold in listOf(false, true)) {
-            val name = noto.mpvFontName(bold).lowercase()
-            val latin = names(if (bold) R.font.subtitle_noto_sans_bold else R.font.subtitle_noto_sans_semibold)
-            assertTrue(name in latin.fullNames)
-            assertFalse(name in latin.families)
-            for ((semiBold, boldFile) in NOTO_SUBTITLE_SCRIPT_FONTS) {
-                assertTrue(name in names(if (bold) boldFile else semiBold).families)
-                assertFalse(name in names(if (bold) semiBold else boldFile).families)
-            }
-            assertFalse(noto.mpvBold(bold))
-        }
         assertEquals(600, subtitleFontWeight(noto, false))
         assertEquals(700, subtitleFontWeight(noto, true))
         assertEquals(400, subtitleFontWeight(SubtitleFont.ROBOTO, false))
@@ -89,16 +65,6 @@ class SubtitleFontFilesTest {
         assertEquals(600, names(R.font.subtitle_noto_sans_semibold).weight)
     }
 
-    @Test fun `renderer default still reaches the MPV fallback font only`() {
-        val name = (null as SubtitleFont?).mpvFontName(false).lowercase()
-        for (resource in mpvSubtitleFontResources()) {
-            val file = names(resource)
-            assertFalse(name in file.families || name in file.fullNames)
-        }
-        assertEquals(MPV_RENDERER_DEFAULT_SUBTITLE_FONT, (null as SubtitleFont?).mpvFontName(true))
-        assertTrue((null as SubtitleFont?).mpvBold(true))
-    }
-
     @Test fun `every subtitle font and bold setting gives a real file at the right weight`() {
         for (font in SubtitleFont.entries) for (bold in listOf(false, true)) {
             val face = font.face(bold)
@@ -106,7 +72,6 @@ class SubtitleFontFilesTest {
             assertEquals("$font $bold", if (bold) 700 else font.regularWeight(), face.weight)
             if (face.weightFromFile) assertEquals("$font $bold", face.weight, file.weight)
             else assertTrue("$font $bold needs a weight axis", file.variable)
-            assertTrue(font.mpvFontName(bold).isNotBlank())
         }
         assertEquals(R.font.subtitle_noto_sans_bold, SubtitleFont.NOTO_SANS_SEMIBOLD.face(true).resource)
         assertEquals(R.font.subtitle_asap_condensed_bold, SubtitleFont.ASAP_CONDENSED.face(true).resource)
@@ -114,15 +79,6 @@ class SubtitleFontFilesTest {
         for ((semiBold, boldFile) in NOTO_SUBTITLE_SCRIPT_FONTS) {
             assertEquals(600, names(semiBold).weight)
             assertEquals(700, names(boldFile).weight)
-        }
-    }
-
-    @Test fun `MPV colours borders shadow size and position do not depend on the font`() {
-        for (edge in SubtitleEdgeStyle.entries) for (ass in listOf(false, true)) for (bold in listOf(false, true)) {
-            val base = SubtitleStyleSettings(edgeStyle = edge, bold = bold, textColor = 0x11223344, outlineColor = 0x55667788,
-                backgroundColor = 0x7F000000, size = 135, verticalOffset = 25)
-            val reference = mpvSubtitleEdges(base, ass)
-            for (font in SubtitleFont.entries) assertEquals("$font $edge", reference, mpvSubtitleEdges(base.copy(font = font), ass))
         }
     }
 }

@@ -75,7 +75,6 @@ internal fun PlayerRuntimeController.canAttachAddonSubtitleViaSidecar(
  * In that case external ASS/SSA must not be rendered via Media3's basic SsaParser sidecar.
  */
 private fun PlayerRuntimeController.shouldKeepAssOnLibassMediaPath(): Boolean {
-    if (isUsingMpvEngine()) return false
     return requestedUseLibassByUser || activePlayerUsesLibass
 }
 

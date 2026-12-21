@@ -16,7 +16,6 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.nuvio.tv.R
-import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.data.local.PlayerPreference
 import com.nuvio.tv.data.local.PlayerSettings
 import com.nuvio.tv.ui.theme.NuvioTheme
@@ -110,18 +109,6 @@ class PlaybackSettingsOrganizationTest {
             ).assertCountEquals(1)
             collapse(section)
         }
-    }
-
-    @Test
-    fun bufferSectionIsHiddenForLibmpvOnly() {
-        setSections(PlayerSettings(internalPlayerEngine = InternalPlayerEngine.MVP_PLAYER))
-
-        composeRule.onAllNodes(hasTestTag(PlaybackSettingsTestTags.section(PlaybackSection.BUFFER_NETWORK)))
-            .assertCountEquals(0)
-        assertTrue(
-            composeRule.onAllNodes(hasTestTag(PlaybackSettingsTestTags.section(PlaybackSection.VIDEO)))
-                .fetchSemanticsNodes().size == 1
-        )
     }
 
     private fun setSections(settings: PlayerSettings = PlayerSettings()) {

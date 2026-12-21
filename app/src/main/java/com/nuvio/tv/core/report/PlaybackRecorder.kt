@@ -78,13 +78,11 @@ private class RecordingRun(
  */
 internal object PlaybackRecorder {
     const val ENGINE_EXO = 1
-    const val ENGINE_MPV = 2
 
     /** How the picture reached the screen, per sample; says which frame columns could be measured. */
     const val VIDEO_PATH_DECODER = 1
     const val VIDEO_PATH_TUNNEL = 2
     const val VIDEO_PATH_NATIVE_FEL = 3
-    const val VIDEO_PATH_MPV = 4
 
     private const val MIN_SAMPLE_GAP_MS = 950L
     private const val LONGEST_CPU_INTERVAL_MS = 5_000L
@@ -108,8 +106,6 @@ internal object PlaybackRecorder {
     @Volatile private var autoStop: RecordingEnd? = null
     private var lastSampleAtMs = 0L
     private var lastEngine = 0
-    private var mpvPlaying: Boolean? = null
-    private var mpvStalled = false
     private var seekFromMs = 0L
     @Volatile private var lastNetwork: String? = null
     @Volatile private var beganAtMs = 0L
@@ -199,8 +195,6 @@ internal object PlaybackRecorder {
     fun end() {
         stopListening()
         lastEngine = 0
-        mpvPlaying = null
-        mpvStalled = false
     }
 
     /** The player screen is gone: nothing recorded here can be sent from anywhere else. */
@@ -317,7 +311,7 @@ internal object PlaybackRecorder {
     ) {
         if (engine != lastEngine) {
             lastEngine = engine
-            event(RecorderEvent.OPEN, if (engine == ENGINE_EXO) "engine=EXO" else "engine=MPV")
+            event(RecorderEvent.OPEN, "engine=EXO")
         }
         noteSampleChanges(tunnelled, extras)
         noteUnderruns(audioUnderruns, extras.audioQueueMs)
@@ -445,16 +439,6 @@ internal object PlaybackRecorder {
                     ring.add(now, RecorderEvent.SEEK, detail, wall, toMs)
                 }
             }
-        }
-    }
-
-    fun noteMpvState(playing: Boolean, stalled: Boolean) {
-        val previous = mpvPlaying
-        mpvPlaying = playing
-        if (previous != null && previous != playing) event(if (playing) RecorderEvent.PLAY else RecorderEvent.PAUSE)
-        if (stalled != mpvStalled) {
-            mpvStalled = stalled
-            event(RecorderEvent.STALL, if (stalled) "cache_wait_start" else "cache_wait_end")
         }
     }
 

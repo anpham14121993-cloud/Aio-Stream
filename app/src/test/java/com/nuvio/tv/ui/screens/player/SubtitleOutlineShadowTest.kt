@@ -149,38 +149,11 @@ class SubtitleOutlineShadowTest {
         verify(exactly = 0) { paint.setShadowLayer(any(), any(), any(), any()) }
     }
 
-    @Test fun `MPV plain subtitles match the ExoPlayer letter size on any screen density`() {
-        for (font in com.nuvio.tv.domain.model.SubtitleFont.entries + listOf(null)) for (exoPx in listOf(36.0, 48.0)) {
-            val scale = mpvPlainSubtitleScale(font, 38.0, exoPx, 1080.0, 720.0)
-            assertEquals(exoPx, 38.0 / font.mpvLineHeightEm() * 1080.0 / 720.0 * scale, 1e-6)
-        }
-        assertEquals(1.0, mpvPlainSubtitleScale(null, 0.0, 48.0, 1080.0, 720.0), 0.0)
-    }
-
     @Test fun `equal spans compare equal so Media3 keeps its cached layout`() {
         assertEquals(SubtitleEdgeSpan(.1f, 5), SubtitleEdgeSpan(.1f, 5))
         assertEquals(SubtitleEdgeSpan(.1f, 5).hashCode(), SubtitleEdgeSpan(.1f, 5).hashCode())
         assertNotEquals(SubtitleEdgeSpan(.1f, 5), SubtitleEdgeSpan(.2f, 5))
         assertNotEquals(SubtitleEdgeSpan(.1f, 5), SubtitleEdgeSpan(.1f, 6))
-    }
-
-    @Test fun `MPV sizes the outline and shades the shadow by the chosen opacity`() {
-        for ((size, expected) in listOf(
-            SubtitleOutlineSize.OFF to 0.0, SubtitleOutlineSize.THIN to 0.5,
-            SubtitleOutlineSize.NORMAL to 1.0, SubtitleOutlineSize.MEDIUM to 1.5, SubtitleOutlineSize.THICK to 2.0
-        )) {
-            val plain = mpvSubtitleEdges(SubtitleStyleSettings(outlineSize = size, shadowEnabled = true, shadowOpacity = 40), false)
-            assertEquals(expected, plain.outlineSize, 0.0)
-            assertEquals(1.5, plain.shadowOffset, 0.0)
-            assertEquals("outline-and-shadow", plain.borderStyle)
-            assertEquals(subtitleShadowColor(40), plain.backColor)
-            val noShadow = mpvSubtitleEdges(SubtitleStyleSettings(outlineSize = size, shadowEnabled = false), false)
-            assertEquals(expected, noShadow.outlineSize, 0.0)
-            assertEquals(0.0, noShadow.shadowOffset, 0.0)
-        }
-        val ass = mpvSubtitleEdges(SubtitleStyleSettings(outlineSize = SubtitleOutlineSize.THICK, outlineWidth = 3), true)
-        assertEquals(3.0, ass.outlineSize, 0.0)
-        assertEquals(0.0, mpvSubtitleEdges(SubtitleStyleSettings(outlineSize = SubtitleOutlineSize.OFF), true).outlineSize, 0.0)
     }
 
     private fun paint(style: Paint.Style): TextPaint = mockk(relaxed = true) {

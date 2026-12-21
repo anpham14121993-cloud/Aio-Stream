@@ -16,9 +16,6 @@
     <string name="rating_limit_play_rated">%1$s được phân loại %2$s. Giới hạn của %3$s là %4$s.</string>
     <string name="rating_limit_play_unrated">Arc không tìm thấy phân loại cho %1$s. Giới hạn của %2$s là %3$s.</string>
     <string name="rating_limit_play_no_pin">Đặt mã PIN cho hồ sơ %1$s để phát nội dung vượt giới hạn của %2$s.</string>
-    <string name="rating_limit_party_heading">%1$s không thể tham gia buổi xem chung này</string>
-    <string name="rating_limit_party_rated">Nhóm đang xem %1$s, phân loại %2$s. Giới hạn của %3$s là %4$s.</string>
-    <string name="rating_limit_party_unrated">Nhóm đang xem %1$s, nội dung không có phân loại mà Arc kiểm tra được. Giới hạn của %2$s là %3$s.</string>
     <string name="rating_limit_add_heading">Nhập mã PIN của %1$s để thêm hồ sơ</string>
     <string name="rating_limit_add_support">Một hồ sơ trên thiết bị này có giới hạn độ tuổi.</string>
 </resources>

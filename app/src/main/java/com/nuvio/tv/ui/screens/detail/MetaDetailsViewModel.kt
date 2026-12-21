@@ -19,7 +19,6 @@ import kotlinx.coroutines.flow.flowOn
 import com.nuvio.tv.core.tmdb.TmdbMovieCollection
 import com.nuvio.tv.core.tmdb.TmdbService
 import com.nuvio.tv.data.local.LayoutPreferenceDataStore
-import com.nuvio.tv.data.local.MDBListSettingsDataStore
 import com.nuvio.tv.data.local.PlayerSettingsDataStore
 import com.nuvio.tv.data.local.TmdbSettingsDataStore
 import com.nuvio.tv.data.repository.AddonEpisodeAirDate
@@ -29,7 +28,6 @@ import com.nuvio.tv.data.trailer.TrailerPlaybackFailures
 import com.nuvio.tv.data.trailer.YouTubeUnplayableReason
 import com.nuvio.tv.data.trailer.shouldRetryTrailerPreviewAfterFailure
 import com.nuvio.tv.data.trailer.youTubeVideoIdOf
-import com.nuvio.tv.data.repository.MDBListRepository
 import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.LibraryEntryInput
 import com.nuvio.tv.domain.model.Meta
@@ -119,8 +117,6 @@ class MetaDetailsViewModel @Inject constructor(
     private val tmdbService: TmdbService,
     private val tmdbMetadataService: TmdbMetadataService,
     private val imdbEpisodeRatingsRepository: ImdbEpisodeRatingsRepository,
-    private val mdbListRepository: MDBListRepository,
-    private val mdbListSettingsDataStore: MDBListSettingsDataStore,
     private val libraryRepository: LibraryRepository,
     private val watchProgressRepository: WatchProgressRepository,
     private val watchedItemsPreferences: WatchedItemsPreferences,
@@ -919,8 +915,6 @@ class MetaDetailsViewModel @Inject constructor(
             // latency. Logging only.
             metaLoadStartMs = android.os.SystemClock.elapsedRealtime()
             addonUrlsAtLoad = currentAddonUrls()
-            val mdbListSettings = mdbListSettingsDataStore.settings.first()
-            val isMdbListActive = mdbListRepository.isAvailable(mdbListSettings)
             _uiState.update {
                 it.copy(
                     isLoading = true,
@@ -928,8 +922,6 @@ class MetaDetailsViewModel @Inject constructor(
                     episodeImdbRatings = emptyMap(),
                     isEpisodeRatingsLoading = false,
                     episodeRatingsError = null,
-                    mdbListRatings = null,
-                    isMdbListRatingsActive = isMdbListActive,
                     tmdbRating = null,
                     moreLikeThis = emptyList(),
                     moreLikeThisSource = null,
@@ -1260,9 +1252,7 @@ class MetaDetailsViewModel @Inject constructor(
         applyMeta(enriched)
         loadParentalGuide(enriched)
         if (isServerItem) return
-        // Episode ratings and MDBList are independent — launch both without waiting.
         loadEpisodeRatingsAsync(enriched)
-        viewModelScope.launch { loadMDBListRatings(enriched) }
     }
 
     private fun loadMoreLikeThisAsync(meta: Meta) {
@@ -1359,26 +1349,6 @@ class MetaDetailsViewModel @Inject constructor(
                     collectionName = collection.name ?: collectionName
                 )
             }
-        }
-    }
-
-    private suspend fun loadMDBListRatings(meta: Meta) {
-        val settings = mdbListSettingsDataStore.settings.first()
-        val isMdbListActive = mdbListRepository.isAvailable(settings)
-        val ratingsResult = runCatching {
-            mdbListRepository.getRatingsForMeta(
-                meta = meta,
-                fallbackItemId = itemId,
-                fallbackItemType = itemType
-            )
-        }.getOrNull()
-
-        _uiState.update { state ->
-            state.copy(
-                mdbListRatings = ratingsResult?.ratings,
-                mdbListRatingOrder = settings.enabledRatingOrder(),
-                isMdbListRatingsActive = isMdbListActive
-            )
         }
     }
 

@@ -12,7 +12,7 @@
     <string name="advanced_dns_custom_description">Địa chỉ https của riêng bạn, ví dụ từ NextDNS.</string>
     <string name="advanced_dns_custom_invalid">Nhập địa chỉ bắt đầu bằng https://</string>
     <string name="advanced_dns_custom_failed">Địa chỉ đó không phản hồi như một dịch vụ DNS.</string>
-    <string name="advanced_dns_note">Dùng cho tiện ích, hình ảnh, Debrid, máy chủ đa phương tiện, xem chung, tài khoản của bạn và ExoPlayer. Trình phát MPV, trailer và torrent vẫn dùng tra cứu riêng của thiết bị.</string>
+    <string name="advanced_dns_note">Dùng cho tiện ích, hình ảnh, Debrid, máy chủ đa phương tiện, tài khoản của bạn và ExoPlayer. Trailer và torrent vẫn dùng tra cứu riêng của thiết bị.</string>
     <string name="advanced_dns_unreachable">Không thể kết nối %1$s, nên tạm thời đang dùng tra cứu riêng của thiết bị.</string>
     <string name="advanced_dns_test">Kiểm tra DNS</string>
     <string name="advanced_dns_test_subtitle">Tra cứu TMDB và Cinemeta bằng DNS đã chọn.</string>

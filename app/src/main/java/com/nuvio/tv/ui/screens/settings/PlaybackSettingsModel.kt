@@ -16,7 +16,6 @@ import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.VideoSettings
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.nuvio.tv.R
-import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.data.local.PlayerSettings
 
 internal typealias PlaybackSettingsUpdate = (suspend PlaybackSettingsViewModel.() -> Unit) -> Unit
@@ -52,17 +51,8 @@ internal fun visiblePlaybackSections(
     PlaybackSection.PLAYER
 )
 
-internal val PlayerSettings.usesExoPlayerEngine: Boolean
-    get() = internalPlayerEngine == InternalPlayerEngine.EXOPLAYER ||
-        internalPlayerEngine == InternalPlayerEngine.AUTO
-
-internal val PlayerSettings.usesMpvEngine: Boolean
-    get() = internalPlayerEngine == InternalPlayerEngine.MVP_PLAYER ||
-        internalPlayerEngine == InternalPlayerEngine.AUTO
-
 internal enum class PlaybackDialog {
     PLAYER_PREFERENCE,
-    INTERNAL_ENGINE,
     STREAM_AUTO_PLAY_MODE,
     STREAM_LIST_SORT,
     STREAM_AUTO_PLAY_SOURCE,
@@ -89,8 +79,6 @@ internal enum class PlaybackDialog {
     AFR_SETTLE_DELAY,
     DV7_HANDLING_MODE,
     DV_OUTPUT,
-    MPV_HARDWARE_DECODE_MODE,
-    MPV_DIRECT_DECODE_MODE,
     P2P_CONSENT,
     TORRENT_PROFILE,
     TORRENT_CACHE_SIZE,

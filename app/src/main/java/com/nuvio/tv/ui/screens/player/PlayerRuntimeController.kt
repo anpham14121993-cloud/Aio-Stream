@@ -21,9 +21,6 @@ import com.nuvio.tv.core.tts.TtsSubtitleCoordinator
 import com.nuvio.tv.core.tts.VietnameseAudioTrackDetector
 import com.nuvio.tv.core.torrent.TorrentService
 import com.nuvio.tv.data.local.AutoSkipSegmentType
-import com.nuvio.tv.data.local.InternalPlayerEngine
-import com.nuvio.tv.data.local.MpvHardwareDecodeMode
-import com.nuvio.tv.data.local.MpvDirectDecodeMode
 import com.nuvio.tv.data.local.NextEpisodeThresholdMode
 import com.nuvio.tv.data.local.AudioDelayRouteDataStore
 import com.nuvio.tv.data.local.PlayerSettings
@@ -181,8 +178,7 @@ class PlayerRuntimeController(
 
     internal data class PendingEngineSwitchTrackPreference(
         val streamUrl: String,
-        val preference: TrackPreference,
-        val sourceEngine: InternalPlayerEngine
+        val preference: TrackPreference
     )
 
     internal data class ExplicitSubtitleSelectionForEngineSwitch(
@@ -449,7 +445,6 @@ class PlayerRuntimeController(
 
     internal val liveWatchClock = LivePlaybackWatchClock()
     internal var livePlaybackLatched: Boolean = false
-    internal var mpvDurationGrowth = LivePlaybackUiPolicy.DurationGrowth()
 
     internal fun updatePlaybackTimeline(
         currentPosition: Long? = null,
@@ -506,7 +501,6 @@ class PlayerRuntimeController(
 
     internal fun resetPlaybackTimeline() {
         livePlaybackLatched = false
-        mpvDurationGrowth = LivePlaybackUiPolicy.DurationGrowth()
         liveWatchClock.reset()
         stopScrubGlide()
         pendingPreviewSeekPosition = null
@@ -530,7 +524,6 @@ class PlayerRuntimeController(
     val videoBottomFractionState = mutableStateOf<Float?>(null)
     internal var _loadControl: DefaultLoadControl? = null
     internal var playbackSpeedAwareAudioSink: PlaybackSpeedAwareAudioSink? = null
-    internal var partyBridge: PartyPlayerBridge? = null
 
     internal var progressJob: Job? = null
     internal var vodTelemetryJob: Job? = null
@@ -558,14 +551,9 @@ class PlayerRuntimeController(
     @Volatile internal var mkvFrameTimingToken: Long = 0L
     internal var hideAspectRatioIndicatorJob: Job? = null
     internal var hideStreamSourceIndicatorJob: Job? = null
-    internal var hidePlayerEngineSwitchInfoJob: Job? = null
     internal var hideSubtitleDelayOverlayJob: Job? = null
     internal var subtitleAutoSyncLoadJob: Job? = null
     internal var automaticSubtitleSyncJob: Job? = null // AutoSync hook
-    /** mpv: the add-on subtitle download and sub-add in flight, which AutoSync lets land first. */
-    internal var mpvAddonSubtitleSelectionJob: Job? = null // AutoSync hook
-    /** mpv: shared downloaded body from the active selection so AutoSync does not fetch twice. */
-    internal var pendingMpvAddonSubtitleBody: Pair<String, kotlinx.coroutines.CompletableDeferred<String?>>? = null
     /** ExoPlayer sidecar path: external addon cues without setMediaSource (preserves buffer). */
     internal var sidecarSubtitleJob: Job? = null
     internal var sidecarGenerationCounter: Long = 0L // AutoSync hook
@@ -658,8 +646,6 @@ class PlayerRuntimeController(
     internal var filmDecoderKeptNoted = false
     // Prevent the previous stream's end from completing the new stream.
     internal var endDetectionArmed = false
-    // Ignore EOF until MPV has reported a non-EOF state for this stream.
-    internal var mpvEofSeenClear = false
     // Set once the Exo progress loop forced a natural end for a position past duration.
     internal var exoEndOverrunHandled = false
     // Set when a load error right at the end of the file was taken as the natural end.
@@ -748,8 +734,6 @@ class PlayerRuntimeController(
     internal var serverChapters: List<PlayerChapter> = emptyList()
     internal var serverChaptersFetchedKey: String? = null
     internal var chaptersLogKey: String? = null
-    internal var mpvChapters: List<PlayerChapter> = emptyList()
-    internal var mpvChaptersStreamUrl: String? = null
     internal var parentalGuideEnabled: Boolean = false
     internal var autoSkipSegmentTypes: Set<AutoSkipSegmentType> = emptySet()
     internal var playerSettingsInitialized: Boolean = false
@@ -795,12 +779,7 @@ class PlayerRuntimeController(
     internal var attachedAddonSubtitleKeys: Set<String> = emptySet()
     internal var hasScannedTextTracksOnce: Boolean = false
     internal var streamReuseLastLinkEnabled: Boolean = false
-    internal var autoSwitchInternalPlayerOnErrorEnabled: Boolean = false
     internal var addonSubtitlesEnabled: Boolean = false
-    internal var startupEngineFailoverTriggered: Boolean = false
-    internal var runtimeInternalPlayerEngineOverride: InternalPlayerEngine? = null
-    internal var resolvedAutoPlayerEngine: InternalPlayerEngine? = null
-    internal var currentInternalPlayerEngine: InternalPlayerEngine = InternalPlayerEngine.EXOPLAYER
     internal var streamAutoPlayModeSetting: StreamAutoPlayMode = StreamAutoPlayMode.MANUAL
     internal var streamAutoPlayFallbackActive: Boolean = false
     internal var streamAutoPlayFallbackMaxSources: Int = PlayerSettings.DEFAULT_SOURCE_FALLBACK_MAX_SOURCES
@@ -816,10 +795,7 @@ class PlayerRuntimeController(
     internal var stillWatchingEnabledSetting: Boolean = false
     internal var stillWatchingEpisodeThresholdSetting: Int =
         PlayerSettings.DEFAULT_STILL_WATCHING_EPISODE_THRESHOLD
-    internal var mpvHi10pGnextSoftwareFallbackEnabledSetting: Boolean = false
-    internal var mpvHardwareDecodeModeSetting: MpvHardwareDecodeMode = MpvHardwareDecodeMode.AUTO_SAFE
-    internal var mpvDirectDecodeModeSetting: MpvDirectDecodeMode = MpvDirectDecodeMode.AUTOMATIC
-    internal var mpvPreferredAudioLanguages: List<String> = emptyList()
+    internal var preferredAudioLanguages: List<String> = emptyList()
     internal var currentStreamBingeGroup: String? = navigationArgs.bingeGroup
     // Per-device delay + current stream's behaviorHints.audioDelayMs + the user's tweak on that stream.
     internal var audioDelayParts: AudioDelayParts = AudioDelayParts().withStream(navigationArgs.audioDelayMs ?: 0, navigationArgs.audioDelayLanguage)
@@ -905,7 +881,6 @@ class PlayerRuntimeController(
             val applyDuck = Runnable {
                 if (!isReleasingPlayer) {
                     _exoPlayer?.volume = clamped
-                    mpvView?.setTtsDuckVolume(clamped)
                 }
             }
             if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
@@ -919,24 +894,8 @@ class PlayerRuntimeController(
     internal var loudnessEnhancer: LoudnessEnhancer? = null
     internal var trackSelector: DefaultTrackSelector? = null
     internal var currentMediaSession: MediaSession? = null
-    internal var mpvMediaSessionPlayer: MpvMediaSessionPlayer? = null
     internal var ffmpegAudioRenderer: FfmpegAudioRenderer? = null
-    internal var mpvView: NuvioMpvSurfaceView? = null
     internal val subtitleCueTracker = SubtitleCueTracker()
-    internal var mpvInitializationInProgress: Boolean = false
-    internal var mpvMediaLoadPrepared: Boolean = false
-    internal var lastMpvOutputChannels: Int = -1
-    internal var mpvTrackRefreshJob: Job? = null
-    internal var mpvTrackRefreshInProgress: Boolean = false
-    internal val mpvTrackRefreshGate = MpvTrackRefreshGate()
-    internal var pendingMpvHardRestartOnNextAttach: Boolean = false
-    internal var mpvEventRelay: MpvEventRelay? = null
-    internal var mpvEventRelayEpoch: Long = 0
-    internal var mpvSurfaceWaitTicks: Int = 0
-    internal var mpvIdleActiveTicks: Int = 0
-    internal var mpvStartupStallTicks: Int = 0
-    internal var mpvStartupAbsoluteTicks: Int = 0
-    internal var mpvStartupCacheGrowthTicks: Int = 0
     internal val ttsEmbeddedCueBridge = TtsEmbeddedCueBridge(ttsCoordinator)
     internal var vs10LiveConfig: com.nuvio.tv.core.player.Vs10LiveConfig? = null
     internal var vs10PipelineEffectiveHdrActive: Boolean = false
@@ -945,20 +904,9 @@ class PlayerRuntimeController(
     internal var vs10BlockedByDvStripOrFel: Boolean = false
     internal var vs10FlushSeekJob: Job? = null
     internal var activeExoMediaSource: androidx.media3.exoplayer.source.MediaSource? = null
-    internal var mpvLastDemuxerCacheSec: Double = 0.0
-    internal var mpvActivePlaylistEntryId: Long? = null
-    internal var mpvLastFileError: String? = null
-    internal var mpvErrorRecoveryArmed: Boolean = false
-    internal var mpvStableProgressResetJob: Job? = null
-    @Volatile internal var mpvLastErrorLogLine: String? = null
-    internal var mpvLastHttpErrorAtMs: Long = 0L
-    internal val mpvErrorHandlingInProgress = AtomicBoolean(false)
-    internal var delayMpvResumeSeekUntilVideoTrack: Boolean = false
-    internal var mpvDelayStartAfterAfrSwitch: Boolean = false
-    // Exo counterpart of the MPV settle hold: set when the AFR preflight
-    // actually changed the display mode, consumed by initializePlayer to hold
-    // playback start briefly so the (tunneled) pipeline does not begin inside
-    // the mode transition.
+    // Set when the AFR preflight actually changed the display mode, consumed by
+    // initializePlayer to hold playback start briefly so the (tunneled) pipeline
+    // does not begin inside the mode transition.
     internal var exoDelayStartAfterAfrSwitch: Boolean = false
     // True while playback waits for the TV to settle after a pre-start mode switch; every start site stands
     // down and the settle job starts playback when it ends.
@@ -1060,11 +1008,6 @@ class PlayerRuntimeController(
     internal var currentAudioPassthroughPolicy: com.nuvio.tv.core.player.AudioPassthroughPolicy? = null
     internal val vc1TrackSelectionBypassStreamUrls: MutableSet<String> = mutableSetOf()
     internal val vc1DecoderRetryStreamUrls: MutableSet<String> = mutableSetOf()
-    internal val mpvFormatFallbackStreamUrls: MutableSet<String> = mutableSetOf()
-    /** Streams MPV must decode in software: the box's hardware decoder can't take them. */
-    internal val mpvSoftwareDecodeStreamUrls: MutableSet<String> = mutableSetOf()
-    internal val mpvDecodedSoundStreamUrls: MutableSet<String> = mutableSetOf()
-    internal val mpvNoProgressCheck = MpvNoProgressCheck()
     internal val safeAudioForcedStreamUrls: MutableSet<String> = mutableSetOf()
     // Own IEC output failures per stream; from the second one, rebuilds leave HD audio to the system sink.
     internal val iecFailureStrikes: MutableMap<String, Int> = mutableMapOf()
@@ -1148,8 +1091,8 @@ class PlayerRuntimeController(
     // True while the negotiated AudioTrack encoding is
     // non-PCM (bitstream bypass). Gain and skip-silence are PCM processors, so
     // they are silent no-ops in this state; the UI gates on this instead of
-    // offering a dead slider. Set from onAudioTrackInitialized (Exo only -
-    // MPV always decodes), reset per playback and on release.
+    // offering a dead slider. Set from onAudioTrackInitialized, reset per
+    // playback and on release.
     internal var isAudioOutputBypassing: Boolean = false
     // The audio session the system sound-effects control was last told is open, until it is told it closed.
     internal var effectControlSessionId: Int? = null
@@ -1308,7 +1251,6 @@ class PlayerRuntimeController(
                     } else {
                         android.view.View.VISIBLE
                     }
-                    mpvView?.setHideSubtitlesVisually(hideForTts)
                     applyTtsForcePcm(effectiveActive && !settings.preserveTvPassthrough)
                     if (prevEffectiveActive != effectiveActive || prevHideSubs != settings.hideSubtitlesOnTts) {
                         lastSidecarCueSignature = null
@@ -1336,7 +1278,7 @@ class PlayerRuntimeController(
     }
 
     internal fun applyTtsForcePcm(forcePcm: Boolean) {
-        if (isReleasingPlayer || isUsingMpvEngine()) return
+        if (isReleasingPlayer) return
         val sink = playbackSpeedAwareAudioSink ?: return
         if (sink.setTtsForcePcm(forcePcm)) {
             runCatching {
@@ -1373,14 +1315,13 @@ class PlayerRuntimeController(
 }
 
 internal fun PlayerRuntimeController.beginSwitchTraceSession(
-    reason: String,
-    targetEngine: InternalPlayerEngine?
+    reason: String
 ) {
     switchTraceSessionId = System.currentTimeMillis()
     switchTraceSequence = 0L
     logSwitchTrace(
         stage = "session-begin",
-        message = "reason=$reason sourceEngine=$currentInternalPlayerEngine targetEngine=$targetEngine"
+        message = "reason=$reason"
     )
 }
 
@@ -1397,6 +1338,6 @@ internal fun PlayerRuntimeController.logSwitchTrace(
     val streamToken = currentStreamUrl.hashCode().toUInt().toString(16)
     Log.w(
         PlayerRuntimeController.SWITCH_TRACE_TAG,
-        "sid=$switchTraceSessionId seq=$sequence stage=$stage engine=$currentInternalPlayerEngine streamToken=$streamToken $message"
+        "sid=$switchTraceSessionId seq=$sequence stage=$stage streamToken=$streamToken $message"
     )
 }

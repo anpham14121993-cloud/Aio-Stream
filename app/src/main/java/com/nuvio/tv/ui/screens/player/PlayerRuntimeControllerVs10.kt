@@ -28,8 +28,7 @@ internal fun PlayerRuntimeController.syncVs10UiStateFromSettings(settings: Playe
                 customContrast = settings.vs10CustomContrast,
                 customSaturation = settings.vs10CustomSaturation,
                 displayDvSupported = vs10DisplayDvSupported,
-                blockedByDvStripOrFel = vs10BlockedByDvStripOrFel,
-                isMpvEngine = isUsingMpvEngine()
+                blockedByDvStripOrFel = vs10BlockedByDvStripOrFel
             )
         )
     }
@@ -50,13 +49,11 @@ internal fun PlayerRuntimeController.openVs10Overlay() {
             showEpisodesPanel = false,
             showChaptersPanel = false,
             showSourcesPanel = false,
-            showPartyPanel = false,
             showStreamInfoOverlay = false,
             showControls = true,
             vs10State = state.vs10State.copy(
                 displayDvSupported = vs10DisplayDvSupported,
-                blockedByDvStripOrFel = vs10BlockedByDvStripOrFel,
-                isMpvEngine = isUsingMpvEngine()
+                blockedByDvStripOrFel = vs10BlockedByDvStripOrFel
             )
         )
     }
@@ -163,8 +160,7 @@ private fun PlayerRuntimeController.commitVs10OsdUpdate(
     )
     vs10LiveConfig?.update(snapshot)
 
-    val canUseVs10Pipeline = !isUsingMpvEngine() &&
-        vs10DisplayDvSupported &&
+    val canUseVs10Pipeline = vs10DisplayDvSupported &&
         !vs10BlockedByDvStripOrFel &&
         currentStreamUrl.isNotBlank()
 
@@ -214,7 +210,6 @@ internal fun PlayerRuntimeController.scheduleVs10SampleQueueFlush() {
     vs10FlushSeekJob = scope.launch(Dispatchers.Main.immediate) {
         delay(VS10_LIVE_FLUSH_DEBOUNCE_MS)
         val player = _exoPlayer ?: return@launch
-        if (isUsingMpvEngine()) return@launch
         val state = player.playbackState
         if (state != Player.STATE_READY && state != Player.STATE_BUFFERING) {
             return@launch
@@ -246,7 +241,7 @@ internal fun PlayerRuntimeController.scheduleVs10SampleQueueFlush() {
 }
 
 internal fun PlayerRuntimeController.reloadExoPlayerForVs10Toggle() {
-    if (currentStreamUrl.isBlank() || isUsingMpvEngine()) return
+    if (currentStreamUrl.isBlank()) return
     val currentPosition = currentPlaybackPositionMs()?.coerceAtLeast(0L) ?: 0L
     if (currentPosition > 0L) {
         pendingResumeProgress = null
@@ -263,8 +258,6 @@ internal fun PlayerRuntimeController.reloadExoPlayerForVs10Toggle() {
     releasePlayer(flushPlaybackState = true, keepTorrentStream = true)
     initializePlayer(
         url = currentStreamUrl,
-        headers = currentHeaders,
-        overrideInternalPlayerEngine = currentInternalPlayerEngine,
-        allowEngineFailover = false
+        headers = currentHeaders
     )
 }

@@ -7,7 +7,7 @@ import coil3.imageLoader
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import com.nuvio.tv.core.image.sizedHomeArtworkUrl
-import com.nuvio.tv.core.party.PartyAvatars
+import com.nuvio.tv.core.profile.BundledAvatars
 import com.nuvio.tv.core.profile.LocalProfileAvatars
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.data.remote.supabase.AvatarRepository
@@ -162,7 +162,7 @@ class ScoutViewModel @Inject constructor(
     val profilePictures: StateFlow<Map<Int, String>> =
         combine(profileManager.profiles, localAvatars.avatars, avatarCatalog) { all, local, catalog ->
             all.mapNotNull { profile ->
-                val picture = local[profile.id]?.let(PartyAvatars::imageUri)
+                val picture = local[profile.id]?.let(BundledAvatars::imageUri)
                     ?: profile.avatarUrl?.takeIf { it.isNotBlank() }
                     ?: profile.avatarId?.let { avatars.getAvatarImageUrl(it, catalog) }
                 picture?.let { profile.id to it }

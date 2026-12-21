@@ -10,14 +10,13 @@ import kotlinx.coroutines.flow.update
  * companion track of a remux.
  *
  * Precedence: an explicit pick this session, a remembered per-title selection,
- * an engine-failover carry-over, this default, then the engine's own default.
+ * this default, then the engine's own default.
  *
  * The preference applies only within the first preferred language that has any
  * track other than a commentary; a lossless track is never chosen over the user's
  * language. When nothing lossless qualifies and the engine landed on a commentary,
  * the main track is chosen instead. A track is
- * ranked only when its codec or name proves the tier (mpv reports plain "dts",
- * so it needs an MA / Master Audio hint; ExoPlayer's DTS-HD mime ranks as
+ * ranked only when its codec or name proves the tier (ExoPlayer's DTS-HD mime ranks as
  * lossless). The default is never persisted.
  *
  * Lossless that the app would only re-encode is not lossless at the receiver: when the top
@@ -39,8 +38,7 @@ internal object LosslessAudioTrackDefault {
     /**
      * Lossless tier of a track, or null when the track is not provably lossless.
      * [codec] is TrackInfo.codec: ExoPlayer supplies CustomDefaultTrackNameProvider
-     * names ("TrueHD", "DTS-HD", "FLAC", "ALAC", "WAV", "PCM"); mpv supplies FFmpeg
-     * codec names ("truehd", "mlp", "dts", "flac", "pcm_s24le", ...).
+     * names ("TrueHD", "DTS-HD", "FLAC", "ALAC", "WAV", "PCM").
      * [name] is the display name, used for MA hints and PCM/LPCM hints only.
      */
     fun losslessTier(codec: String?, name: String?): Int? {
@@ -228,12 +226,11 @@ internal fun PlayerRuntimeController.applyLosslessAudioDefaultIfUnset(
 
     val losslessPick = LosslessAudioTrackDefault.pickDefaultIndex(
         tracks = audioTracks,
-        preferredLanguages = mpvPreferredAudioLanguages,
+        preferredLanguages = preferredAudioLanguages,
         languageMatches = { trackLanguage, preferred ->
             PlayerSubtitleUtils.matchesLanguageCode(trackLanguage, preferred)
         },
         outputs = lastAppliedSurroundResolve
-            ?.takeUnless { isUsingMpvEngine() }
             ?.let { AudioTrackOutputs(it.resolution.policy, it.deniedTranscodeMimes, it.forceAc3) }
     )
     val selectedIndex = audioTracks.indexOfFirst { it.isSelected }
@@ -241,7 +238,7 @@ internal fun PlayerRuntimeController.applyLosslessAudioDefaultIfUnset(
     val pick = losslessPick ?: LosslessAudioTrackDefault.pickInsteadOfCommentary(
         tracks = audioTracks,
         selectedIndex = selectedIndex,
-        preferredLanguages = mpvPreferredAudioLanguages,
+        preferredLanguages = preferredAudioLanguages,
         languageMatches = { trackLanguage, preferred ->
             PlayerSubtitleUtils.matchesLanguageCode(trackLanguage, preferred)
         }

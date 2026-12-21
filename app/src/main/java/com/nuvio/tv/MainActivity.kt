@@ -343,9 +343,6 @@ open class MainActivity : ComponentActivity() {
     lateinit var externalPlaybackTracker: com.nuvio.tv.core.player.ExternalPlaybackTracker
 
     @Inject
-    lateinit var partyRuntime: com.nuvio.tv.core.party.PartyRuntime
-
-    @Inject
     lateinit var localProfileAvatars: com.nuvio.tv.core.profile.LocalProfileAvatars
 
     @Inject
@@ -586,7 +583,7 @@ open class MainActivity : ComponentActivity() {
 
             val localAvatars by localProfileAvatars.avatars.collectAsState()
             val activeProfileAvatarImageUrl = remember(activeProfile, avatarCatalog, localAvatars) {
-                activeProfile?.let { localAvatars[it.id] }?.let(com.nuvio.tv.core.party.PartyAvatars::imageUri)
+                activeProfile?.let { localAvatars[it.id] }?.let(com.nuvio.tv.core.profile.BundledAvatars::imageUri)
                     ?: activeProfile?.avatarUrl?.takeIf { it.isNotBlank() }
                     ?: activeProfile?.avatarId?.let { avatarRepository.getAvatarImageUrl(it, avatarCatalog) }
             }
@@ -1154,35 +1151,6 @@ open class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // A watch party guest is taken to the title the host is playing.
-                    LaunchedEffect(navController) {
-                        partyRuntime.mediaRequest.collect { media ->
-                            if (media == null) return@collect
-                            partyRuntime.consumeMediaRequest()
-                            // A player that opened from the stream screen has already replaced it; close that player
-                            // instead of stacking a second one on top.
-                            val inPlayer = runCatching { navController.getBackStackEntry(Screen.Player.route) }.isSuccess
-                            navController.navigate(
-                                Screen.Stream.createRoute(
-                                    videoId = media.videoId ?: media.contentId,
-                                    contentType = media.contentType,
-                                    title = media.title,
-                                    poster = media.poster,
-                                    backdrop = media.backdrop,
-                                    logo = media.logo,
-                                    season = media.season,
-                                    episode = media.episode,
-                                    episodeName = media.episodeTitle,
-                                    contentId = media.contentId,
-                                    contentName = media.title
-                                )
-                            ) {
-                                popUpTo(if (inPlayer) Screen.Player.route else Screen.Stream.route) { inclusive = true }
-                                launchSingleTop = true
-                            }
-                        }
-                    }
-
                     // Navigate to content when launched from the Continue Watching channel row.
                     LaunchedEffect(navController) {
                         if (launchContentId != null && launchContentType != null && followsLaunchTargets) {
@@ -1540,9 +1508,6 @@ open class MainActivity : ComponentActivity() {
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
-                            if (!profileEntry.pending) {
-                                com.nuvio.tv.ui.screens.party.PartyFriendOverlays(partyRuntime, onShown = screensaverController::notifyWake)
-                            }
                             com.nuvio.tv.ui.screens.calendar.CalendarReminderHost(
                                 center = calendarReminders,
                                 covered = profileEntry.pending || screensaverVisible,
@@ -1843,7 +1808,6 @@ open class MainActivity : ComponentActivity() {
         super.onStart()
         startupSyncService.startPeriodicSurfacePulls()
         androidTvChannelSyncService.onForegroundChanged(true)
-        partyRuntime.setAppVisible(true)
         calendarReminders.setAppVisible(true)
         calendarAppVisibility.visible.value = true
     }
@@ -1854,7 +1818,6 @@ open class MainActivity : ComponentActivity() {
         com.nuvio.tv.core.image.PosterUpdates.wentAway(System.currentTimeMillis())
         startupSyncService.stopPeriodicSurfacePulls()
         androidTvChannelSyncService.onForegroundChanged(false)
-        partyRuntime.setAppVisible(false)
         calendarReminders.setAppVisible(false)
         calendarAppVisibility.visible.value = false
         calendarMenuKeyDown = false

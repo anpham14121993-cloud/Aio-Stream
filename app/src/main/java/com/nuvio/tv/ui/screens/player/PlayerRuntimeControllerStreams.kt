@@ -1642,11 +1642,8 @@ internal fun PlayerRuntimeController.switchToEpisodeStream(
     currentEpisodeTitle = if (targetVideo != null) targetVideo.title else _uiState.value.episodeStreamsTitle
     persistSelectedStreamForReuse(stream = stream, url = playbackUrl, headers = playbackHeaders)
     persistStreamRouteState(stream, isTorrent = false)
-    // Until the new file loads, MPV keeps reporting the old one, which is often at its end.
     hasRenderedFirstFrame = false
-    mpvView?.markMediaRequested(playbackUrl)
     endDetectionArmed = false
-    mpvEofSeenClear = false
     exoEndOverrunHandled = false
     lastSavedPosition = 0L
 

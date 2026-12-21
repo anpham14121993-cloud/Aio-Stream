@@ -301,13 +301,6 @@ fun LibraryScreen(
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = 0.5.sp
                 )
-                Text(
-                    text = if (uiState.isNuvioAccount) "NUVIO" else stringResource(R.string.library_source_local),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (showBuiltInHeader) NuvioTheme.colors.TextTertiary else Color.Transparent,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 2.sp
-                )
             }
         }
 

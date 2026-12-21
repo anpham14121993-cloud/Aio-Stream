@@ -84,8 +84,6 @@ private val localOnlyLayoutProfileSettingsKeys = setOf(
 
 internal val localOnlyPlayerProfileSettingsKeys = setOf(
     "player_preference",
-    "internal_player_engine",
-    "auto_switch_internal_player_on_error",
     "use_libass",
     "libass_render_type",
     "libass_render_mode",
@@ -146,8 +144,6 @@ internal val localOnlyPlayerProfileSettingsKeys = setOf(
     "subtitle_hdr_text_color",
     "subtitle_hdr_brightness",
     "subtitle_hdr_dim_player_controls",
-    "mpv_hardware_decode_mode",
-    "mpv_direct_decode_mode",
     "frame_rate_matching",
     "frame_rate_matching_mode",
     "resolution_matching_enabled",
@@ -224,9 +220,7 @@ private val credentialProfileSettingsKeys = mapOf(
         "premiumize_api_key",
         "real_debrid_api_key",
         "all_debrid_api_key"
-    ),
-    "mdblist_settings" to setOf("mdblist_api_key"),
-    "animeskip_settings" to setOf("animeskip_client_id")
+    )
 )
 
 internal fun shouldExcludePreferenceFromProfileSettingsSync(feature: String, keyName: String): Boolean {
@@ -252,7 +246,6 @@ class ProfileSettingsSyncService @Inject constructor(
     private val profileManager: ProfileManager,
     private val profileDataStoreFactory: ProfileDataStoreFactory,
     private val syncClientIdentity: SyncClientIdentity,
-    private val providerCredentialSyncService: ProviderCredentialSyncService,
     @Suppress("unused") private val mediaServerSyncService: MediaServerSyncService,
     private val tmdbSettingsDataStore: TmdbSettingsDataStore,
     private val metaRepository: MetaRepository,
@@ -280,7 +273,6 @@ class ProfileSettingsSyncService @Inject constructor(
         StreamBadgeSettingsDataStore.FEATURE,
         "trailer_settings",
         "tmdb_settings",
-        "mdblist_settings",
         "trakt_settings",
         "debrid_settings",
         "track_preference",
@@ -382,12 +374,6 @@ class ProfileSettingsSyncService @Inject constructor(
                     require(profileManager.profiles.value.any { it.id == targetProfileId })
 
                     val targetFeatures = if (authManager.isAuthenticated) {
-                        if (
-                            copyProviderCredentials &&
-                            profileManager.activeProfileId.value in setOf(sourceProfileId, targetProfileId)
-                        ) {
-                            providerCredentialSyncService.syncFromRemote().getOrThrow()
-                        }
                         val sourceBlob = if (sourceProfileId == profileManager.activeProfileId.value) {
                             exportSettingsBlob(sourceProfileId).also { blob ->
                                 pushProfileToRemote(sourceProfileId, blob)
@@ -446,14 +432,8 @@ class ProfileSettingsSyncService @Inject constructor(
                     if (authManager.isAuthenticated) {
                         syncStateStore.clearPending(targetProfileId)
                     }
-                    if (copyProviderCredentials) {
-                        if (authManager.isAuthenticated) {
-                            if (profileManager.activeProfileId.value == targetProfileId) {
-                                providerCredentialSyncService.syncFromRemote(targetProfileId).getOrThrow()
-                            }
-                        } else {
-                            copyProviderCredentialsLocally(sourceProfileId, targetProfileId)
-                        }
+                    if (copyProviderCredentials && !authManager.isAuthenticated) {
+                        copyProviderCredentialsLocally(sourceProfileId, targetProfileId)
                     }
                     Log.d(TAG, "Copied profile setup from $sourceProfileId to $targetProfileId")
                     Result.success(Unit)
@@ -467,7 +447,6 @@ class ProfileSettingsSyncService @Inject constructor(
         }
 
     fun requestForegroundPull(force: Boolean = false) {
-        providerCredentialSyncService.requestForegroundPull(force)
         if (!authManager.isAuthenticated) return
 
         val now = SystemClock.elapsedRealtime()

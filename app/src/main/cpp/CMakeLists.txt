@@ -96,16 +96,14 @@ endif()
 endif() # NUVIO_BUILD_DOVI
 
 # Seek thumbnails: keyframe decoder over an FFmpeg that is already in the APK, loaded at runtime with
-# dlopen/dlsym (no FFmpeg code is linked or duplicated). Two backends (thumb_backend.h), each compiled
-# against its own vendored headers, set PER SOURCE FILE so no struct layout crosses versions:
-#   thumb_backend_mpv.cpp  -> MPV's FFmpeg master N-122742 (third_party/ffmpeg-a7522f3fef), primary;
-#   thumb_backend_ff60.cpp -> FFmpeg 6.0 in libmediainfo.so (third_party/ffmpeg-n6.0), fallback.
+# dlopen/dlsym (no FFmpeg code is linked or duplicated). Backend (thumb_backend.h) compiled against
+# its vendored headers:
+#   thumb_backend_ff60.cpp -> FFmpeg 6.0 in libmediainfo.so (third_party/ffmpeg-n6.0).
 add_library(
     nuviothumb
     SHARED
     thumb_shim.cpp
     hevc_strips.cpp
-    thumb_backend_mpv.cpp
     thumb_backend_ff60.cpp
     thumbcolor.c
     thumb_luts.c
@@ -113,8 +111,6 @@ add_library(
 )
 find_library(jnigraphics-lib jnigraphics)
 target_include_directories(nuviothumb PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
-set_source_files_properties(thumb_backend_mpv.cpp PROPERTIES
-    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_LIST_DIR}/third_party/ffmpeg-a7522f3fef")
 set_source_files_properties(thumb_backend_ff60.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_LIST_DIR}/third_party/ffmpeg-n6.0")
 target_compile_features(nuviothumb PRIVATE cxx_std_17)

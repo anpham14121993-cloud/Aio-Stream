@@ -12,7 +12,6 @@ class AssessmentInputsTest {
     }
     @Test fun `settings that ground recommendations expire previous inputs`() {
         val changes = listOf(settings.copy(stripHdr10PlusSei = !settings.stripHdr10PlusSei),
-            settings.copy(internalPlayerEngine = InternalPlayerEngine.MVP_PLAYER),
             settings.copy(parallelConnectionCount = settings.parallelConnectionCount + 1),
             settings.copy(vodCacheSizeMb = settings.vodCacheSizeMb + 1),
             settings.copy(forceOpticalPassthrough = !settings.forceOpticalPassthrough),

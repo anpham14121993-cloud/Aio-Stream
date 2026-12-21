@@ -24,7 +24,6 @@ internal fun openPanel(s: PlayerUiState): String? = when {
     s.showStreamInfoOverlay -> "stream info"
     s.showEpisodesPanel -> "episodes"
     s.showChaptersPanel -> "chapters"
-    s.showPartyPanel -> "watch party"
     s.showSpeedDialog || s.showMoreDialog -> "more"
     else -> null
 }

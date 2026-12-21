@@ -21,7 +21,6 @@ object PlaybackMemoryFacts {
         val videoDecoder: String? = null,
         val audio: String? = null,
         val audioOut: String? = null,
-        val mpvDecode: String? = null,
         val keeper: BufferMemoryKeeper? = null,
         val allocator: DefaultAllocator? = null,
     )
@@ -44,10 +43,6 @@ object PlaybackMemoryFacts {
     fun onExoBuilt(nativeMemory: Boolean, buffer: String, allocator: DefaultAllocator?) {
         val keeper = state.get()?.keeper?.takeIf { it.control.bufferAllocator === allocator }
         state.set(Player("ExoPlayer", nativeMemory, buffer, keeper = keeper, allocator = allocator))
-    }
-
-    fun onMpvStarted(decodeMode: String?) {
-        state.set(Player("MPV", mpvDecode = decodeMode))
     }
 
     fun onKeeper(keeper: BufferMemoryKeeper?) = update { it.copy(keeper = keeper) }
@@ -108,8 +103,7 @@ object PlaybackMemoryFacts {
 
     internal fun format(player: Player, buffer: Buffer?): List<String> {
         val first = buildList {
-            if (player.engine == "MPV") add("MPV" + (player.mpvDecode?.let { " (hwdec $it)" } ?: ""))
-            else add("ExoPlayer, native memory ${if (player.nativeMemory) "on" else "off"}")
+            add("ExoPlayer, native memory ${if (player.nativeMemory) "on" else "off"}")
             player.video?.let { add("video $it" + (player.videoDecoder?.let { d -> " $d" } ?: "")) }
             player.audio?.let { add("audio $it" + (player.audioOut?.let { o -> " $o" } ?: "")) }
         }.joinToString(", ")

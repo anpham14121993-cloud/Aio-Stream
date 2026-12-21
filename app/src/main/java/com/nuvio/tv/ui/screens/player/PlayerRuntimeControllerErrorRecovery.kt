@@ -1,5 +1,4 @@
 package com.nuvio.tv.ui.screens.player
-import com.nuvio.tv.data.local.InternalPlayerEngine
 
 import android.os.SystemClock
 import android.util.Log
@@ -681,7 +680,7 @@ internal fun PlayerRuntimeController.scheduleOwnedPlaybackRecovery(
             }
         }
         if (preference != null) pendingEngineSwitchTrackPreference = PlayerRuntimeController.PendingEngineSwitchTrackPreference(
-            streamUrl = url, preference = preference, sourceEngine = InternalPlayerEngine.EXOPLAYER
+            streamUrl = url, preference = preference
         )
         _uiState.update { it.copy(pendingSeekPosition = position, error = null) }
         playbackRecoveryJob = null
@@ -854,7 +853,6 @@ internal fun PlayerRuntimeController.tryDv7HevcFallback(
 internal fun PlayerRuntimeController.tryParsingErrorProbeFallback(
     error: PlaybackException,
     detailedError: String,
-    allowEngineFailover: Boolean,
     savedPosition: Long = 0L,
     paused: Boolean = pausedByUser
 ): Boolean {
@@ -905,24 +903,9 @@ internal fun PlayerRuntimeController.tryParsingErrorProbeFallback(
         val probe = PlayerMediaSourceFactory.probeNetworkFormat(
             url = probedUrl,
             headers = currentHeaders,
-            checkBluray = mayBeBlurayTransportStream(error)
+            checkBluray = false
         )
-        if (probe.isBlurayTransportStream) {
-            if (currentStreamUrl != probedUrl) return@launch
-            if (isInBackground) {
-                // The rebuild on return meets the same refusal; let the probe run again then.
-                parsingErrorProbeAttempted = false
-                backgroundCrashSavedPositionMs = savedPosition.coerceAtLeast(0L)
-                pendingBackgroundCrashRecovery = true
-                releasePlayer(flushPlaybackState = false)
-                return@launch
-            }
-            if (mayBeBlurayTransportStream(error) && switchToMpvForUnsupportedFormat("bluray-transport-stream")) {
-                return@launch
-            }
-        }
-        // A Blu-ray file ExoPlayer cannot read gains nothing from a transport stream override; let it fail over.
-        val probedMime = probe.mimeType.takeUnless { probe.isBlurayTransportStream }
+        val probedMime = probe.mimeType
 
         if (probedMime != null && probedMime != previousMimeType) {
             Log.i(
@@ -961,9 +944,6 @@ internal fun PlayerRuntimeController.tryParsingErrorProbeFallback(
             if (tryRefreshExpiredLinkAfterError(detailedError, linkError)) {
                 return@launch
             }
-            if (maybeAutoSwitchInternalPlayerOnStartupError(detailedError = detailedError, allowEngineFailover = allowEngineFailover)) {
-                return@launch
-            }
             if (attemptAutoRetry(error, detailedError)) {
                 return@launch
             }
@@ -989,22 +969,6 @@ internal fun PlayerRuntimeController.tryParsingErrorProbeFallback(
     }
     return true
 }
-
-/**
- * A link ExoPlayer refused before the first frame that is named .m2ts / .mts, or has no name that says what it is,
- * gets its first bytes checked for the Blu-ray layout during the probe; MPV reads those files. Checked again after
- * the probe, since the viewer may have left or the stream changed meanwhile.
- */
-private fun PlayerRuntimeController.mayBeBlurayTransportStream(error: PlaybackException): Boolean =
-    isExoPlayerActiveForFormatFallback &&
-        !hasRenderedFirstFrame &&
-        !isInBackground &&
-        error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED &&
-        currentStreamUrl !in mpvFormatFallbackStreamUrls &&
-        UnsupportedFormatMpvFallbackPolicy.shouldCheckForBlurayTransportStream(
-            fileName = currentFilename ?: currentStreamUrl,
-            streamMimeType = currentStreamMimeType
-        )
 
 /** @return true if a mimeType override was present and has been cleared. */
 private fun PlayerRuntimeController.clearMimeOverrideForParsingError(error: PlaybackException): Boolean {

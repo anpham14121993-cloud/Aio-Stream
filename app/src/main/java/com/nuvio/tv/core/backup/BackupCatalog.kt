@@ -38,7 +38,6 @@ object BackupCatalog {
         profile("stream_badge_settings"),
         profile("trailer_settings", deviceKeys = setOf("trailer_allow_4k")),
         profile("tmdb_settings"),
-        profile("mdblist_settings"),
         profile("trakt_settings"),
         profile("debrid_settings"),
         profile("track_preference"),
@@ -49,7 +48,6 @@ object BackupCatalog {
         profile("scout"),
         profile("scout_mixes"),
         profile("scout_ask"),
-        profile("animeskip_settings"),
         BackupStoreSpec(BackupStoreKind.PROFILE_STORE, "addon_preferences", BackupPart.SECRETS),
         BackupStoreSpec(BackupStoreKind.PROFILE_STORE, "audio_delay_route_preference", BackupPart.DEVICE),
 
@@ -85,7 +83,6 @@ object BackupCatalog {
         BackupStoreSpec(BackupStoreKind.PREFS, "app_icon", BackupPart.SETTINGS),
         BackupStoreSpec(BackupStoreKind.PREFS, "server_configuration", BackupPart.SECRETS),
         BackupStoreSpec(BackupStoreKind.PREFS, "image_performance", BackupPart.DEVICE),
-        BackupStoreSpec(BackupStoreKind.PREFS, "watch_party_friends", BackupPart.SECRETS),
         BackupStoreSpec(BackupStoreKind.PREFS, BackupSupporter.STORE, BackupPart.SECRETS),
 
         BackupStoreSpec(BackupStoreKind.PROTECTED, "scout_ask_keys", BackupPart.SECRETS, keyAlias = "scout_ask_keys_v1"),

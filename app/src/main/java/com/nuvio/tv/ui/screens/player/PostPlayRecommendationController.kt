@@ -8,17 +8,14 @@ import com.nuvio.tv.core.tmdb.TmdbMetadataService
 import com.nuvio.tv.core.tmdb.TmdbService
 import com.nuvio.tv.core.util.isUnreleased
 import com.nuvio.tv.data.local.LayoutPreferenceDataStore
-import com.nuvio.tv.data.local.MDBListSettingsDataStore
 import com.nuvio.tv.data.local.PlayerSettingsDataStore
 import com.nuvio.tv.data.local.TmdbSettingsDataStore
 import com.nuvio.tv.data.local.TrailerSettingsDataStore
 import com.nuvio.tv.data.local.WatchedSeriesStateHolder
-import com.nuvio.tv.data.repository.MDBListRepository
 import com.nuvio.tv.data.trailer.TrailerService
 import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.Meta
 import com.nuvio.tv.domain.model.TmdbSettings
-import com.nuvio.tv.domain.model.MDBListSettings
 import com.nuvio.tv.domain.model.HomeImdbRatingsVisibility
 import com.nuvio.tv.data.local.TrailerSettings
 import com.nuvio.tv.domain.model.MetaPreview
@@ -59,8 +56,6 @@ internal class PostPlayRecommendationController(
     private val tmdbService: TmdbService,
     private val tmdbMetadataService: TmdbMetadataService,
     private val tmdbSettingsDataStore: TmdbSettingsDataStore,
-    private val mdbListRepository: MDBListRepository,
-    private val mdbListSettingsDataStore: MDBListSettingsDataStore,
     private val layoutPreferenceDataStore: LayoutPreferenceDataStore,
     private val watchProgressRepository: WatchProgressRepository,
     private val watchedSeriesStateHolder: WatchedSeriesStateHolder,
@@ -71,7 +66,6 @@ internal class PostPlayRecommendationController(
 ) {
     private data class RecommendationPreferences(
         val tmdb: TmdbSettings,
-        val mdbList: MDBListSettings,
         val trailers: TrailerSettings,
         val hideUnreleased: Boolean = false,
         val ratingVisibility: HomeImdbRatingsVisibility = HomeImdbRatingsVisibility.SHOW_ALL
@@ -138,7 +132,6 @@ internal class PostPlayRecommendationController(
     )
 
     private data class RatingPreferences(
-        val isMdbListActive: Boolean,
         val showStandardRatings: Boolean
     )
 
@@ -172,10 +165,9 @@ internal class PostPlayRecommendationController(
         val observation = scope.launch(start = CoroutineStart.LAZY) {
             val preferences = combine(
                 tmdbSettingsDataStore.settings,
-                mdbListSettingsDataStore.settings,
                 trailerSettingsDataStore.settings
-            ) { tmdb, ratings, trailers ->
-                RecommendationPreferences(tmdb, ratings, trailers)
+            ) { tmdb, trailers ->
+                RecommendationPreferences(tmdb, trailers)
             }
             val displayPreferences = combine(
                 preferences,
@@ -555,13 +547,10 @@ internal class PostPlayRecommendationController(
                 }
                 recommendationCandidates = candidates.toList()
                 val settings = token.identity.inputs.preferences
-                val isMdbListActive = mdbListRepository.isAvailable(settings.mdbList)
                 val preferences = RatingPreferences(
-                    isMdbListActive = isMdbListActive,
-                    showStandardRatings = settings.ratingVisibility.showStandardDetailRatings(isMdbListActive)
+                    showStandardRatings = settings.ratingVisibility.showRatings
                 )
                 ratingPreferences = preferences
-                _uiState.update { it.copy(mdbListRatingOrder = settings.mdbList.enabledRatingOrder()) }
                 autoPlayTrailerEnabled = postPlayTrailerPlaybackEnabled && settings.trailers.enabled
                 selectedCandidateIndex = 0
                 val selectionRevision = ++detailRevision
@@ -583,7 +572,7 @@ internal class PostPlayRecommendationController(
                     ) else it
                 }
                 lastSnapshot?.let(::evaluate)
-                loadRecommendationDetails(0, resolved, preferences, token, selectionRevision)
+                loadRecommendationDetails(0, token, selectionRevision)
             } finally {
                 if (recommendationJob === currentCoroutineContext()[Job]) recommendationJob = null
             }
@@ -661,7 +650,7 @@ internal class PostPlayRecommendationController(
                         isLoadingTrailer = postPlayTrailerPlaybackEnabled && !detailsComplete
                     ) else it
                 }
-                if (resolved != null) loadRecommendationDetails(targetIndex, resolved, preferences, token, selectionRevision)
+                if (resolved != null) loadRecommendationDetails(targetIndex, token, selectionRevision)
             } finally {
                 if (recommendationSelectionJob === currentCoroutineContext()[Job]) recommendationSelectionJob = null
             }
@@ -672,22 +661,14 @@ internal class PostPlayRecommendationController(
 
     private fun loadRecommendationDetails(
         index: Int,
-        resolved: ResolvedCandidate,
-        preferences: RatingPreferences,
         token: PipelineToken,
         selectionRevision: Long
     ) {
         if (!isSelected(token, index, selectionRevision) || index !in recommendationCandidates.indices ||
             index in completedRecommendationDetails || recommendationDetailJobs[index]?.isActive == true) return
-        val candidate = recommendationCandidates[index]
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 ensureSelected(token, index, selectionRevision)
-                val ratingsJob = launch {
-                    val ratings = loadRatings(candidate, resolved.meta, preferences.isMdbListActive)
-                    ensureSelected(token, index, selectionRevision)
-                    updateCachedRecommendation(index, token, selectionRevision) { it.copy(mdbListRatings = ratings) }
-                }
                 val trailerJob = launch {
                     if (!postPlayTrailerPlaybackEnabled) return@launch
                     val recommendation = recommendationCache[index] ?: return@launch
@@ -711,7 +692,6 @@ internal class PostPlayRecommendationController(
                     _uiState.update { if (isSelected(token, index, selectionRevision)) it.copy(isLoadingTrailer = false) else it }
                     if (isSelected(token, index, selectionRevision)) lastSnapshot?.let(::evaluate)
                 }
-                ratingsJob.join()
                 trailerJob.join()
                 ensureSelected(token, index, selectionRevision)
                 completedRecommendationDetails.add(index)
@@ -732,26 +712,6 @@ internal class PostPlayRecommendationController(
         val recommendation = recommendationCache[index]?.let(transform) ?: return
         recommendationCache[index] = recommendation
         _uiState.update { if (isSelected(token, index, selectionRevision)) it.copy(recommendation = recommendation) else it }
-    }
-
-    private suspend fun loadRatings(
-        candidate: MetaPreview,
-        meta: Meta?,
-        enabled: Boolean
-    ) = if (!enabled || meta == null) {
-        null
-    } else {
-        try {
-            mdbListRepository.getRatingsForMeta(
-                meta = meta,
-                fallbackItemId = candidate.id,
-                fallbackItemType = candidate.apiType
-            )?.ratings
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
-        }
     }
 
     private suspend fun loadCurrentMeta(token: PipelineToken): Meta? {

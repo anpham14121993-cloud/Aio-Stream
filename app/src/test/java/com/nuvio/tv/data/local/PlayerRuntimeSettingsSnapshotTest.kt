@@ -27,10 +27,10 @@ class PlayerRuntimeSettingsSnapshotTest {
             snapshot(settings = afr.copy(controlLayout = null))).playbackSettingsChanges().toList()
         assertEquals(listOf(snapshot(), snapshot(settings = subtitle), snapshot(settings = afr)), observed)
     }
-    @Test fun `buffer audio engine and pause settings are never ignored as layout changes`() = runBlocking {
+    @Test fun `buffer audio and pause settings are never ignored as layout changes`() = runBlocking {
         val variants = listOf(initial, initial.copy(rememberAudioDelayPerDevice = !initial.rememberAudioDelayPerDevice),
             initial.copy(pauseOverlayEnabled = !initial.pauseOverlayEnabled), initial.copy(enableBufferLogs = !initial.enableBufferLogs),
-            initial.copy(internalPlayerEngine = InternalPlayerEngine.MVP_PLAYER), initial.copy(bufferEngineEnabled = !initial.bufferEngineEnabled))
+            initial.copy(bufferEngineEnabled = !initial.bufferEngineEnabled))
         val observed = variants.asFlow().map { snapshot(settings = it.copy(controlLayout = custom)) }.playbackSettingsChanges().toList()
         assertEquals(variants, observed.map { it.settings.copy(controlLayout = null) })
     }

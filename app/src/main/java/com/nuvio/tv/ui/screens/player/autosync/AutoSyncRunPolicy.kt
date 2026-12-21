@@ -70,9 +70,3 @@ internal fun canAutoSyncSwitchSelectedAddonSubtitle(
         !com.nuvio.tv.ui.screens.player.AddonSubtitleTranslationPolicy.isTranslatingSubtitleUrl(chosenUrl)
 }
 
-/** Keeps the UI pinned to the user's pending/active addon subtitle while MPV finishes sub-add. */
-internal fun shouldKeepSelectedAddonOnMpvSnapshot(
-    isMpvAddonSelectionInFlight: Boolean,
-    hasPendingAddonSubtitle: Boolean,
-): Boolean = isMpvAddonSelectionInFlight && hasPendingAddonSubtitle
-

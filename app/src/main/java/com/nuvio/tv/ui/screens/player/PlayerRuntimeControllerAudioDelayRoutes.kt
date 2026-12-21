@@ -23,18 +23,15 @@ private val HDMI_OUTPUT_TYPES = setOf(
 internal enum class BluetoothRoutePlaybackAction {
     NONE,
     UPDATE_SINK_IN_PLACE,
-    UPDATE_MPV_IN_PLACE,
 }
 
 /**
  * Bluetooth connect/disconnect must never rebuild the player: that restarts video from a
- * seek point and shows the loading overlay. Update PCM/passthrough (Exo) or stereo/delay
- * (MPV) on the live engine instead.
+ * seek point and shows the loading overlay. Update PCM/passthrough on the live engine instead.
  */
 internal fun decideBluetoothRoutePlaybackAction(
     wasBluetooth: Boolean,
     isBluetooth: Boolean,
-    usingMpv: Boolean,
     oldRouteKey: String? = null,
     newRouteKey: String? = null
 ): BluetoothRoutePlaybackAction {
@@ -46,11 +43,7 @@ internal fun decideBluetoothRoutePlaybackAction(
     if (!bluetoothStateChanged && !bluetoothDeviceChanged) {
         return BluetoothRoutePlaybackAction.NONE
     }
-    return if (usingMpv) {
-        BluetoothRoutePlaybackAction.UPDATE_MPV_IN_PLACE
-    } else {
-        BluetoothRoutePlaybackAction.UPDATE_SINK_IN_PLACE
-    }
+    return BluetoothRoutePlaybackAction.UPDATE_SINK_IN_PLACE
 }
 
 /**
@@ -60,17 +53,6 @@ internal fun decideBluetoothRoutePlaybackAction(
  */
 internal fun addsOnlyKnownOutputs(knownOutputIds: Set<Int>, addedOutputIds: Collection<Int>): Boolean =
     addedOutputIds.isNotEmpty() && addedOutputIds.all { it in knownOutputIds }
-
-internal object MpvBluetoothAudioPolicy {
-    const val STEREO_CHANNELS = "stereo"
-    const val AUTO_CHANNELS = "auto"
-
-    fun audioChannels(isBluetooth: Boolean): String {
-        return if (isBluetooth) STEREO_CHANNELS else AUTO_CHANNELS
-    }
-
-    fun shouldClearAudioSpdif(isBluetooth: Boolean): Boolean = isBluetooth
-}
 
 internal fun audioDelayMsToSeconds(delayMs: Int): Double {
     return delayMs.coerceIn(AUDIO_DELAY_MIN_MS, AUDIO_DELAY_MAX_MS) / 1000.0
@@ -167,7 +149,7 @@ private fun PlayerRuntimeController.onAudioOutputRouteMaybeChanged(
     devices: Array<out AudioDeviceInfo>
 ) {
     if (isReleasingPlayer) return
-    if (_exoPlayer == null && !isUsingMpvEngine()) return
+    if (_exoPlayer == null) return
     if (!SurroundRecheckGuard.eventHasOutput(devices.map { it.isSink })) {
         Log.d(
             PlayerRuntimeController.TAG,
@@ -214,7 +196,6 @@ private fun PlayerRuntimeController.onAudioOutputRouteMaybeChanged(
             decideBluetoothRoutePlaybackAction(
                 wasBluetooth = wasBluetooth,
                 isBluetooth = isBluetooth,
-                usingMpv = isUsingMpvEngine(),
                 oldRouteKey = oldRoute?.key,
                 newRouteKey = (newRoute ?: currentAudioOutputRoute)?.key
             )
@@ -235,14 +216,6 @@ private fun PlayerRuntimeController.onAudioOutputRouteMaybeChanged(
                 )
                 applyBluetoothAudioRouteInPlace(isBluetooth)
             }
-            BluetoothRoutePlaybackAction.UPDATE_MPV_IN_PLACE -> {
-                Log.i(
-                    PlayerRuntimeController.TAG,
-                    "Bluetooth media route changed $wasBluetooth → $isBluetooth after device $reason; " +
-                        "updating MPV stereo/delay in place (player stays running)"
-                )
-                applyMpvBluetoothAudioRouteInPlace(isBluetooth)
-            }
         }
     }
 }
@@ -253,7 +226,7 @@ private fun PlayerRuntimeController.onAudioOutputRouteMaybeChanged(
  * little later because a receiver can report its formats a moment after the device appears.
  */
 internal fun PlayerRuntimeController.schedulePassthroughReturnCheck(reason: String) {
-    if (_exoPlayer == null || isUsingMpvEngine()) return
+    if (_exoPlayer == null) return
     passthroughReturnCheckJob?.cancel()
     passthroughReturnCheckJob = scope.launch {
         if (rebuildForReturnedPassthroughIfNeeded(reason)) return@launch
@@ -264,7 +237,6 @@ internal fun PlayerRuntimeController.schedulePassthroughReturnCheck(reason: Stri
 
 private fun PlayerRuntimeController.rebuildForReturnedPassthroughIfNeeded(reason: String): Boolean {
     if (isReleasingPlayer || isInBackground || playbackRecoveryJob?.isActive == true) return false
-    if (isUsingMpvEngine()) return false
     val player = _exoPlayer ?: return false
     val sink = playbackSpeedAwareAudioSink ?: return false
     val format = player.audioFormat ?: return false
@@ -345,18 +317,5 @@ internal fun PlayerRuntimeController.applyBluetoothAudioRouteInPlace(isBluetooth
             player.playWhenReady = false
             player.pause()
         }
-    }
-}
-
-internal fun PlayerRuntimeController.applyMpvBluetoothAudioRouteInPlace(isBluetooth: Boolean) {
-    val view = mpvView ?: return
-    val wasPlaying = hasActivePlayIntent() && !userPausedManually
-    applyMpvPassthroughCodecs(view)
-    view.applyBluetoothAudioRoute(isBluetooth, reloadOutput = true)
-    // ao-reload can drop live properties; re-pin the current per-route delay.
-    view.setAudioDelayMs(_uiState.value.audioDelayMs)
-    view.applyAudioAmplificationDb(_uiState.value.audioAmplificationDb, _uiState.value.nightMode)
-    if (!wasPlaying || userPausedManually) {
-        view.setPaused(true)
     }
 }

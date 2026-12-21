@@ -692,19 +692,7 @@ internal fun HomeViewModel.onItemFocusPipeline(item: MetaPreview) {
             // hero data immediately (e.g. when adjacent prefetch resolved it
             // before the user focused on it).
             if (item.id !in _enrichedPreviews.value) {
-                var enriched = findCatalogItemById(item.id) ?: item
-                // Preserve MDBList ratings from batch prefetch if the catalog
-                // snapshot lost them (e.g. row rebuild between batch and focus).
-                if (enriched.mdbListRatings == null) {
-                    val existing = _enrichedPreviews.value[item.id]
-                    if (existing?.mdbListRatings != null) {
-                        enriched = enriched.copy(
-                            mdbListRatings = existing.mdbListRatings,
-                            mdbListRatingOrder = existing.mdbListRatingOrder,
-                            imdbRating = existing.mdbListRatings.imdb?.toFloat() ?: enriched.imdbRating
-                        )
-                    }
-                }
+                val enriched = findCatalogItemById(item.id) ?: item
                 addEnrichedPreview(item.id, enriched)
             }
             if (_enrichingItemId.value == item.id) setEnrichingItemId(null)
@@ -828,18 +816,7 @@ internal fun HomeViewModel.onItemFocusPipeline(item: MetaPreview) {
             // so UI doesn't keep showing spinner. Skip titles a merge already reached: a row
             // loaded after that merge carries raw data, and publishing it would downgrade them.
             if (tmdbEnrichment == null && externalMeta == null && item.id !in enrichmentMergedIds) {
-                var preview = findCatalogItemById(item.id) ?: item
-                // Preserve MDBList ratings from batch prefetch.
-                if (preview.mdbListRatings == null) {
-                    val existing = _enrichedPreviews.value[item.id]
-                    if (existing?.mdbListRatings != null) {
-                        preview = preview.copy(
-                            mdbListRatings = existing.mdbListRatings,
-                            mdbListRatingOrder = existing.mdbListRatingOrder,
-                            imdbRating = existing.mdbListRatings.imdb?.toFloat() ?: preview.imdbRating
-                        )
-                    }
-                }
+                val preview = findCatalogItemById(item.id) ?: item
                 if (_enrichedPreviews.value[item.id] != preview) addEnrichedPreview(item.id, preview)
             }
 
@@ -1116,57 +1093,6 @@ private fun HomeViewModel.updateCatalogItemWithTmdb(itemId: String, enrichment: 
     }
 }
 
-internal fun HomeViewModel.updateCatalogItemsMdbListRatings(
-    ratingsById: Map<String, com.nuvio.tv.domain.model.MDBListRatings>
-) {
-    if (ratingsById.isEmpty()) return
-    val order = currentMdbListSettings.ratingOrder
-    fun mergeItem(currentItem: MetaPreview): MetaPreview {
-        val ratings = ratingsById[currentItem.id] ?: return currentItem
-        return currentItem.copy(
-            mdbListRatings = ratings,
-            mdbListRatingOrder = order,
-            imdbRating = ratings.imdb?.toFloat() ?: currentItem.imdbRating
-        )
-    }
-
-    ratingsById.keys.forEach { itemId -> updateIndexedCatalogItem(itemId, ::mergeItem) }
-    // Apply to _uiState.catalogRows for ALL layouts including MODERN.
-    // applyEnrichmentToDisplayedRows skips MODERN, but MDB ratings must
-    // reach catalogRows so the carousel presentation rebuild picks them up.
-    _uiState.update { state ->
-        var changed = false
-        val updatedRows = state.catalogRows.map { row ->
-            var items: MutableList<MetaPreview>? = null
-            row.items.forEachIndexed { idx, item ->
-                if (item.id in ratingsById) {
-                    val merged = mergeItem(item)
-                    if (merged != item) {
-                        if (items == null) items = row.items.toMutableList()
-                        items!![idx] = merged
-                    }
-                }
-            }
-            val updatedItems = items
-            if (updatedItems == null) row
-            else {
-                changed = true
-                row.copy(items = updatedItems)
-            }
-        }
-        if (changed) state.copy(catalogRows = updatedRows) else state
-    }
-
-    ratingsById.keys.forEach { itemId ->
-        val existing = _enrichedPreviews.value[itemId] ?: return@forEach
-        val enriched = findCatalogItemById(itemId)
-        if (enriched != null && enriched != existing) {
-            _lastEnrichedPreview.value = enriched
-            addEnrichedPreview(itemId, enriched)
-        }
-    }
-}
-
 internal fun HomeViewModel.updateCatalogItemImdbRating(itemId: String, rating: Float) {
     updateIndexedCatalogItem(itemId) { currentItem ->
         currentItem.copy(imdbRating = rating)
@@ -1287,8 +1213,6 @@ internal suspend fun HomeViewModel.enrichHeroItemsPipeline(
     settings: TmdbSettings
 ): List<MetaPreview> {
     if (items.isEmpty()) return items
-    val mdbSettings = currentMdbListSettings
-    val mdbEnabled = mdbListRepository.isAvailable(mdbSettings) && mdbSettings.showOnHero
 
     return coroutineScope {
         val semaphore = Semaphore(TMDB_HERO_ENRICHMENT_CONCURRENCY)
@@ -1308,41 +1232,10 @@ internal suspend fun HomeViewModel.enrichHeroItemsPipeline(
                                 language = settings.language
                             )
                         }
-                        // MdbListRatingsLoader auto-batches concurrent calls within a 50ms window,
-                        // so per-item getRatingsForMeta calls are efficiently grouped.
-                        val mdbDeferred = if (mdbEnabled) async {
-                            runCatching {
-                                mdbListRepository.getRatingsForMeta(
-                                    meta = com.nuvio.tv.domain.model.Meta(
-                                        id = item.id, type = item.type, name = item.name,
-                                        poster = item.poster, posterShape = item.posterShape,
-                                        background = item.background, logo = item.logo,
-                                        description = item.description, releaseInfo = item.releaseInfo,
-                                        imdbRating = item.imdbRating, genres = item.genres,
-                                        runtime = item.runtime, director = item.director,
-                                        cast = emptyList(), videos = emptyList(),
-                                        country = item.country, awards = null,
-                                        language = item.language, links = item.links
-                                    ),
-                                    fallbackItemId = item.id,
-                                    fallbackItemType = item.apiType
-                                )
-                            }.getOrNull()
-                        } else null
 
                         val enrichment = tmdbDeferred.await()
-                        val mdbResult = mdbDeferred?.await()
 
                         var enriched = item
-
-                        // Attach full MDBList ratings (already filtered by user settings in repository).
-                        if (mdbResult != null) {
-                            enriched = enriched.copy(
-                                mdbListRatings = mdbResult.ratings,
-                                mdbListRatingOrder = mdbSettings.ratingOrder,
-                                imdbRating = mdbResult.ratings.imdb?.toFloat() ?: enriched.imdbRating
-                            )
-                        }
 
                         if (enrichment == null) return@withPermit enriched
 

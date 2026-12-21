@@ -59,15 +59,6 @@ class PlayerErrorCausesTest {
     }
 
     @Test
-    fun mpvConnectionFailuresNameTheServer() {
-        assertEquals(PlayerErrorCause.ServerUnreachable, PlayerErrorCauses.forMpvLoadFailure("[ffmpeg] tcp: Connection refused"))
-        assertEquals(PlayerErrorCause.ServerUnreachable, PlayerErrorCauses.forMpvLoadFailure("[ffmpeg] tls: Error in the pull function."))
-        assertEquals(PlayerErrorCause.ServerUnreachable, PlayerErrorCauses.forMpvLoadFailure("[ffmpeg] Connection reset by peer"))
-        assertNull(PlayerErrorCauses.forMpvLoadFailure("[ffmpeg] Invalid data found when processing input"))
-        assertNull(PlayerErrorCauses.forMpvLoadFailure(null))
-    }
-
-    @Test
     fun formatSummaryUsesOnlyNumbersAndCodecNames() {
         assertEquals("7680 × 4320 · HEVC · 60 fps", PlayerErrorCauses.formatSummary(7680, 4320, "video/hevc", 60f))
         assertEquals("3840 × 2160 · AV1 · 23.98 fps", PlayerErrorCauses.formatSummary(3840, 2160, "video/av01", 23.976f))

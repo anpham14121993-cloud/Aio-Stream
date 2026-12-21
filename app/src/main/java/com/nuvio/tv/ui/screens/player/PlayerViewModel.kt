@@ -20,11 +20,9 @@ import com.nuvio.tv.core.torrent.TorrentSettings
 import com.nuvio.tv.data.local.AudioDelayRouteDataStore
 import com.nuvio.tv.data.local.PlayerSettingsDataStore
 import com.nuvio.tv.data.local.DeviceLocalPlayerPreferences
-import com.nuvio.tv.data.local.MDBListSettingsDataStore
 import com.nuvio.tv.data.local.StreamLinkCacheDataStore
 import com.nuvio.tv.data.local.StreamBadgeSettingsDataStore
 import com.nuvio.tv.data.repository.ParentalGuideRepository
-import com.nuvio.tv.data.repository.MDBListRepository
 import com.nuvio.tv.data.repository.SkipIntroRepository
 import com.nuvio.tv.domain.repository.AddonRepository
 import com.nuvio.tv.domain.repository.MetaRepository
@@ -32,7 +30,6 @@ import com.nuvio.tv.domain.repository.StreamRepository
 import com.nuvio.tv.domain.repository.WatchProgressRepository
 import com.nuvio.tv.core.tmdb.TmdbService
 import com.nuvio.tv.core.tmdb.TmdbMetadataService
-import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.data.local.TmdbSettingsDataStore
 import com.nuvio.tv.data.local.TrailerSettingsDataStore
 import com.nuvio.tv.data.local.WatchedSeriesStateHolder
@@ -73,8 +70,6 @@ class PlayerViewModel @Inject constructor(
     private val tmdbService: TmdbService,
     private val tmdbMetadataService: TmdbMetadataService,
     private val tmdbSettingsDataStore: TmdbSettingsDataStore,
-    private val mdbListRepository: MDBListRepository,
-    private val mdbListSettingsDataStore: MDBListSettingsDataStore,
     private val trailerPlayerPool: com.nuvio.tv.core.player.TrailerPlayerPool,
     private val trailerService: TrailerService,
     private val trailerSettingsDataStore: TrailerSettingsDataStore,
@@ -149,8 +144,6 @@ class PlayerViewModel @Inject constructor(
         tmdbService = tmdbService,
         tmdbMetadataService = tmdbMetadataService,
         tmdbSettingsDataStore = tmdbSettingsDataStore,
-        mdbListRepository = mdbListRepository,
-        mdbListSettingsDataStore = mdbListSettingsDataStore,
         layoutPreferenceDataStore = layoutPreferenceDataStore,
         watchProgressRepository = watchProgressRepository,
         watchedSeriesStateHolder = watchedSeriesStateHolder,
@@ -279,16 +272,6 @@ class PlayerViewModel @Inject constructor(
     ): PlaybackStatsSample {
         val timeline = controller.playbackTimeline.value
         val positionRow = positionStatsRow(timeline.playbackPosition, timeline.duration, timeline.isLive)
-        val engine = controller.currentInternalPlayerEngine
-        val mpvActive = controller.isUsingMpvEngine() ||
-            (engine == InternalPlayerEngine.AUTO && controller.mpvView != null)
-        if (mpvActive) {
-            return PlaybackStatsSample(
-                isExoPlayer = false,
-                engineLabel = "libmpv",
-                sections = buildStatsSections(listOf(positionRow))
-            )
-        }
         val t = PlaybackStatsThresholds
         val nowMs = android.os.SystemClock.elapsedRealtime()
         val rows = mutableListOf(positionRow)
@@ -510,7 +493,6 @@ class PlayerViewModel @Inject constructor(
                 vs10LiveStatus == "RPU rejected" -> "RPU rejected by libdovi" to StatsDot.BAD
                 !vs10LiveStatus.isNullOrBlank() ->
                     listOfNotNull(vs10LiveStatus, peakText).joinToString(" · ") to StatsDot.GOOD
-                vs10Ui.isMpvEngine -> "Inactive (MPV engine)" to StatsDot.WARN
                 !vs10Ui.displayDvSupported -> "Inactive (display has no DV)" to StatsDot.WARN
                 vs10Ui.blockedByDvStripOrFel -> "Blocked (DV7 strip / FEL)" to StatsDot.WARN
                 liveSnap != null && !liveSnap.hdr10OrPlusActive && !liveSnap.nativeDvActive ->
@@ -1011,7 +993,6 @@ class PlayerViewModel @Inject constructor(
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
         val info = android.app.ActivityManager.MemoryInfo().also { am?.getMemoryInfo(it) }
         return thumbSettingsNote(
-            engine = controller.currentInternalPlayerEngine,
             settings = settings,
             nativeMemory = NuvioExoPlayerPerformanceHelper.enabled,
             totalRamMb = info.totalMem / (1024L * 1024L),
@@ -1076,10 +1057,6 @@ class PlayerViewModel @Inject constructor(
 
     fun attachHostActivity(activity: android.app.Activity?) {
         controller.attachHostActivity(activity)
-    }
-
-    fun attachMpvView(view: NuvioMpvSurfaceView?) {
-        controller.attachMpvView(view)
     }
 
     fun pauseForLifecycle() {

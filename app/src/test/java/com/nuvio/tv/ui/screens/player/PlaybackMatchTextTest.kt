@@ -62,7 +62,7 @@ class PlaybackMatchTextTest {
     }
 
     @Test
-    fun `reads atmos from mpv audio profile`() {
+    fun `reads atmos from audio profile`() {
         val info = PlayerMediaInfo(audioCodec = "TrueHD", audioProfiles = listOf("Dolby TrueHD + Dolby Atmos"))
         assertEquals(listOf("Atmos"), matchedNames(info))
     }
@@ -153,12 +153,12 @@ class PlaybackMatchTextTest {
     }
 
     @Test
-    fun `dts-hd takes ma and x from the release name on exoplayer and from the profile on mpv`() {
+    fun `dts-hd takes ma and x from the release name or audio profile`() {
         val exo = PlayerMediaInfo(audioCodec = "DTS-HD", audioChannels = 8)
         assertEquals(listOf("DTS-HD MA", "DTS-X"), filenameNames(exo, release = "Film.BluRay.DTS-HD.MA.7.1.DTS-X-GRP"))
         assertEquals(emptyList<String>(), filenameNames(exo))
-        val mpv = PlayerMediaInfo(audioCodec = "DTS", audioProfiles = listOf("DTS-HD MA + DTS:X"), audioChannels = 8)
-        assertEquals(listOf("DTS-HD MA", "DTS-X"), filenameNames(mpv))
+        val profiled = PlayerMediaInfo(audioCodec = "DTS", audioProfiles = listOf("DTS-HD MA + DTS:X"), audioChannels = 8)
+        assertEquals(listOf("DTS-HD MA", "DTS-X"), filenameNames(profiled))
     }
 
     @Test
@@ -236,7 +236,7 @@ class PlaybackMatchTextTest {
 
     @Test
     fun `nothing says sdr or dv only before the transfer is known`() {
-        // mpv before its first frame: size and DV from the file, no transfer yet.
+        // Before the transfer is known: size and DV from the file, no transfer yet.
         val early = PlayerMediaInfo(videoCodec = "HEVC", videoWidth = 3840, videoHeight = 2160, hdr = listOf("DV"))
         assertEquals(emptyList<String>(), filenameNames(early))
         assertEquals(emptyList<String>(), filenameNames(early.copy(hdr = emptyList())))
@@ -286,17 +286,6 @@ class PlaybackMatchTextTest {
         val profiles = exoAudioProfiles(format)
         assertTrue("DTS-HD MA should appear", profiles.contains("DTS-HD MA"))
         assertTrue("DTS:X should appear", profiles.contains("DTS:X"))
-    }
-
-    @Test
-    fun `pcm_s24le maps to PCM via mpv`() {
-        val info = mpvMediaInfo { name ->
-            when (name) {
-                "current-tracks/audio/codec" -> "pcm_s24le"
-                else -> null
-            }
-        }
-        assertEquals("PCM", info.audioCodec)
     }
 
     @Test

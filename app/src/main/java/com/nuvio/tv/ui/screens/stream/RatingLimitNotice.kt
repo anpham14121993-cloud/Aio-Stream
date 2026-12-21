@@ -8,29 +8,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
-import com.nuvio.tv.ui.tvhybrid.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Text
 import com.nuvio.tv.R
 import com.nuvio.tv.ui.components.NuvioDialog
 import com.nuvio.tv.ui.theme.NuvioTheme
-
-@Composable
-internal fun RatingLimitPartyDialog(
-    request: StreamScreenViewModel.RatingPinRequest,
-    title: String,
-    onDismiss: () -> Unit
-) {
-    RatingLimitNotice(
-        heading = stringResource(R.string.rating_limit_party_heading, request.profileName),
-        text = if (request.certification != null) {
-            stringResource(R.string.rating_limit_party_rated, title, request.certification, request.profileName, request.limit.label)
-        } else {
-            stringResource(R.string.rating_limit_party_unrated, title, request.profileName, request.limit.label)
-        },
-        onDismiss = onDismiss
-    )
-}
+import com.nuvio.tv.ui.tvhybrid.Button
 
 @Composable
 internal fun RatingLimitNotice(heading: String, text: String, onDismiss: () -> Unit) {

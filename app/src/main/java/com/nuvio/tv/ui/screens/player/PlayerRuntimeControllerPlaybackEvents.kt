@@ -14,7 +14,6 @@ import com.nuvio.tv.data.repository.ReportText
 import com.nuvio.tv.data.repository.cleanedFacts
 import com.nuvio.tv.data.repository.recorderSettingsFacts
 import com.nuvio.tv.data.repository.routeFactsFromCapabilities
-import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.data.local.NightModeLevel
 import com.nuvio.tv.data.local.rememberedNightModeLevel
 import com.nuvio.tv.data.local.SubtitleStyleSettings
@@ -153,9 +152,6 @@ internal fun PlayerRuntimeController.applyEffectiveAudioDelay() {
     audioDelayUs.set(totalMs.toLong() * 1000L)
     _exoPlayer?.getAssHandlerCompat()?.let { it.audioDelayUs = totalMs.toLong() * 1000L }
     _uiState.update { it.copy(audioDelayMs = totalMs) }
-    if (isUsingMpvEngine()) {
-        mpvView?.setAudioDelayMs(totalMs)
-    }
     applyStreamSubtitleOffset()
 }
 
@@ -202,14 +198,7 @@ internal fun PlayerRuntimeController.applyStreamSubtitleOffset() {
     _exoPlayer?.getAssHandlerCompat()?.let {
         it.subtitleDelayUs = subtitleDelayUs.get() + offsetUs
     }
-    if (isUsingMpvEngine()) {
-        mpvView?.setSubtitleDelayMs(mpvSubtitleDelayMs(state.subtitleDelayMs))
-    }
 }
-
-/** mpv has a single `sub-delay`: the user's subtitle delay plus the stream source offset. */
-internal fun PlayerRuntimeController.mpvSubtitleDelayMs(userDelayMs: Int): Int =
-    userDelayMs + (streamSubtitleDelayUs.get() / 1000L).toInt()
 
 internal fun PlayerRuntimeController.skipActiveInterval(): Boolean {
     return skipInterval(_uiState.value.activeSkipInterval ?: return false)
@@ -264,14 +253,11 @@ internal fun PlayerRuntimeController.applyAudioAmplification(db: Int) {
     // except when FFmpeg AC-3 transcoding keeps DSP active before the AC-3 encoder (Kodi MODE_TRANSCODE).
     val ac3DspActive = ffmpegAudioRenderer?.isAc3DspActive() == true
     val isAudioAmplificationAvailable =
-        isUsingMpvEngine() || (_exoPlayer != null && (!isAudioOutputBypassing || ac3DspActive))
+        _exoPlayer != null && (!isAudioOutputBypassing || ac3DspActive)
     val wasActive = gainAudioProcessor.isProcessingEnabled()
     gainAudioProcessor.setGainDb(if (isAudioAmplificationAvailable && !ac3DspActive) clampedDb else AUDIO_AMPLIFICATION_MIN_DB)
     onSoundProcessingChanged(wasActive)
 
-    if (isUsingMpvEngine()) {
-        mpvView?.applyAudioAmplificationDb(clampedDb, _uiState.value.nightMode)
-    }
     _uiState.update {
         it.copy(
             audioAmplificationDb = clampedDb,
@@ -288,9 +274,6 @@ internal fun PlayerRuntimeController.applyNightMode(level: NightModeLevel) {
     _uiState.update {
         it.copy(nightMode = level, nightModeLastOn = rememberedNightModeLevel(it.nightMode, level, it.nightModeLastOn))
     }
-    if (isUsingMpvEngine()) {
-        mpvView?.applyAudioAmplificationDb(_uiState.value.audioAmplificationDb, level)
-    }
     syncFfmpegAc3DspAndUpmix()
 }
 
@@ -301,7 +284,7 @@ internal fun PlayerRuntimeController.applyNightMode(level: NightModeLevel) {
  * configuration picks the setting up.
  */
 private fun PlayerRuntimeController.onSoundProcessingChanged(wasActive: Boolean) {
-    if (wasActive || !gainAudioProcessor.isProcessingEnabled() || isUsingMpvEngine() || isAudioOutputBypassing) return
+    if (wasActive || !gainAudioProcessor.isProcessingEnabled() || isAudioOutputBypassing) return
     playbackSpeedAwareAudioSink?.notifyAudioProcessingRequirementChanged()
     _exoPlayer?.let { player ->
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().build()
@@ -314,9 +297,6 @@ internal fun PlayerRuntimeController.applyCenterMixLevel(db: Int) {
     val wasActive = gainAudioProcessor.isProcessingEnabled()
     gainAudioProcessor.setCenterGainDb(clampedDb)
     onSoundProcessingChanged(wasActive)
-    if (isUsingMpvEngine()) {
-        mpvView?.applyDialogueBoostDb(clampedDb)
-    }
     _uiState.update { state ->
         state.copy(centerMixLevelDb = clampedDb)
     }
@@ -331,14 +311,12 @@ internal fun PlayerRuntimeController.updateAudioControlAvailability(
     val ac3DspActive = ffmpegAudioRenderer?.isAc3DspActive() == true
     // See applyAudioAmplification.
     val isAudioAmplificationAvailable =
-        isUsingMpvEngine() || (_exoPlayer != null && (!isAudioOutputBypassing || ac3DspActive))
+        _exoPlayer != null && (!isAudioOutputBypassing || ac3DspActive)
     val dialogueBoostState = dialogueBoostState(
-        isMpv = isUsingMpvEngine(),
         isBypassing = _exoPlayer != null && isAudioOutputBypassing,
         trackChannels = selectedTrack?.channelCount ?: 0,
         ffmpegDownmixActive = ffmpegAudioRenderer?.isCenterMixActive() == true,
         pcmChannels = gainAudioProcessor.pcmChannelCount,
-        mpvOutputChannels = if (isUsingMpvEngine()) mpvView?.audioOutputChannelCount() ?: 0 else 0,
         ffmpegAc3DspActive = ac3DspActive
     )
     val isCenterMixAvailable = dialogueBoostState == DialogueBoostState.AVAILABLE
@@ -425,131 +403,6 @@ internal fun PlayerRuntimeController.startProgressUpdates() {
     progressJob?.cancel()
     progressJob = scope.launch {
         while (isActive) {
-            if (isUsingMpvEngine()) {
-                val view = mpvView
-                if (view != null) {
-                    val pos = view.currentPositionMs().coerceAtLeast(0L)
-                    val playerDuration = view.durationMs().coerceAtLeast(0L)
-                    applyPendingMpvSeekIfNeeded(
-                        view = view,
-                        currentPositionMs = pos,
-                        durationMs = playerDuration
-                    )
-                    val playingNow = view.isPlayingNow()
-                    updateTtsPlaybackClock(mediaMs = pos, isPlaying = playingNow, speed = _uiState.value.playbackSpeed)
-                    ttsCoordinator.onPlaybackStateChanged(playingNow)
-                    val mpvSubText = view.currentSubtitleText()
-                    subtitleCueTracker.updateText(mpvSubText)
-                    if (!mpvSubText.isNullOrBlank()) {
-                        ttsCoordinator.onLiveCueText(mpvSubText, pos)
-                    }
-                    val cacheBuffering = view.isPausedForCacheNow() || view.isCoreIdleNow()
-                    var firstFrameReady = hasRenderedFirstFrame
-                        if (!firstFrameReady) {
-                            firstFrameReady = view.isPositionFromRequestedMedia() &&
-                                view.isPositionReportedByMpv() &&
-                                (pos > 0L || (playingNow && !cacheBuffering && playerDuration > 0L))
-                            if (firstFrameReady) {
-                                hasRenderedFirstFrame = true
-                                com.nuvio.tv.core.formatcheck.FormatCheckSession.onFirstFrame()
-                                playerSession.firstFrame()
-                                resetMpvStartupWatchdog()
-                                scheduleMpvStableProgressReset()
-                                val clickToFirstFrameMs = launchStartedAtElapsedMs
-                                    ?.let { (android.os.SystemClock.elapsedRealtime() - it).coerceAtLeast(0L) }
-                                    ?: -1L
-                                val initToFirstFrameMs = (System.currentTimeMillis() - playerInitializationStartedAtMs)
-                                    .coerceAtLeast(0L)
-                                val mpvStartupLine =
-                                    "PLAYBACK_STARTUP: clickToFirstFrameMs=$clickToFirstFrameMs " +
-                                        "initToFirstFrameMs=$initToFirstFrameMs playbackSpeed=${_uiState.value.playbackSpeed} " +
-                                        "currentPositionMs=$pos durationMs=$playerDuration engine=MPV " +
-                                        "host=${currentStreamUrl.safePlaybackEventsHost()}"
-                                playbackAnalyticsDiagnostics.recordRawEventLine(mpvStartupLine)
-                                TtffTrace.mirror(mpvStartupLine)
-                                finishLoadingDiagnostics("mpv_first_frame_ready")
-                                if (_uiState.value.postPlayDismissedForCurrentEpisode) {
-                                    _uiState.update { it.copy(postPlayDismissedForCurrentEpisode = false) }
-                                }
-                            }
-                        }
-                    maybeRunMpvStartupWatchdog(view)
-                    maybeRunMpvNoProgressCheck(view, pos, playingNow, cacheBuffering)
-                    if (playerDuration > lastKnownDuration) {
-                        lastKnownDuration = playerDuration
-                    }
-                    val displayPosition = pendingPreviewSeekPosition ?: pos
-                    val playingForWatchClock = playingNow && !cacheBuffering
-                    val cacheAheadMs = (view.demuxerCacheDurationSec() * 1000.0).toLong()
-                    mpvDurationGrowth = LivePlaybackUiPolicy.nextDurationGrowth(
-                        previous = mpvDurationGrowth,
-                        mediaKey = currentStreamUrl,
-                        durationMs = playerDuration,
-                        fromRequestedMedia = view.isPositionFromRequestedMedia()
-                    )
-                    publishPlaybackTimeline(
-                        currentPosition = displayPosition,
-                        playbackPosition = pos,
-                        duration = playerDuration,
-                        bufferedPosition = (pos + cacheAheadMs).coerceAtLeast(pos),
-                        playerReportsLive = view.isLiveStreamNow() || mpvDurationGrowth.grew,
-                        isPlaying = playingForWatchClock
-                    )
-                    recordMpvSample(pos, cacheAheadMs, playingNow, cacheBuffering) { view.frameDrops() }
-                    // Prefer the largest known duration; MPV can report a shorter one transiently.
-                    // The playerDuration check stays: lastKnownDuration can still hold the previous
-                    // stream's value until it resets.
-                    val effectiveDuration = maxOf(playerDuration, lastKnownDuration)
-                    val nearEnd = endDetectionArmed && playerDuration > 0L &&
-                        pos >= (effectiveDuration - PlayerNextEpisodeRules.NEAR_END_MS)
-                    val eofNow = view.isEofReached()
-                    if (!eofNow) mpvEofSeenClear = true
-                    val mpvEofReached = mpvEofSeenClear && eofNow
-                    val naturalEnded = !view.isLiveStreamNow() && (nearEnd || mpvEofReached) && shouldTreatAsNaturalPlaybackCompletion(
-                        hasRenderedFirstFrame = firstFrameReady,
-                        hasFatalError = !_uiState.value.error.isNullOrBlank(),
-                        durationMs = effectiveDuration
-                    ) && !isPlaceholderPlayback()
-                    val wasEnded = _uiState.value.playbackEnded
-                    _uiState.update { state ->
-                        state.copy(
-                            isPlaying = playingNow,
-                            isBuffering = if (naturalEnded) false else (!firstFrameReady || cacheBuffering),
-                            showLoadingOverlay = if (state.loadingOverlayEnabled) !firstFrameReady else false,
-                            // Snap the loading-logo fill to 100% once playback is
-                            // ready so the logo finishes filling on dismissal.
-                            loadingProgress = if (firstFrameReady && state.loadingProgress != null) 1f else state.loadingProgress,
-                            playbackEnded = naturalEnded
-                        )
-                    }
-                    // libmpv has no Media3 listener callbacks. Keep Android's active media
-                    // session in sync with the state sampled by this existing progress tick.
-                    refreshMpvMediaSession()
-                    updateMpvTracksOnTick()
-                    recomputeChapterSkipIntervalsIfNeeded()
-                    updateActiveSkipInterval(pos)
-                    if (!_playbackTimeline.value.isLive) {
-                        evaluatePostPlayOverlayVisibility(
-                            positionMs = pos,
-                            durationMs = playerDuration
-                        )
-                    }
-                    if (!naturalEnded && firstFrameReady && mpvEofReached && !view.isLiveStreamNow() &&
-                        isPlaceholderPlayback()
-                    ) {
-                        offerSourcesAfterPlaceholderEnded()
-                    }
-                    if (naturalEnded && !wasEnded) {
-                        // Short placeholders never set naturalEnded, so they cannot mark
-                        // watched or auto-advance (see #2819).
-                        handleNaturalPlaybackEnded()
-                    }
-                }
-                reportServerPlayback()
-                delay(if (isTtsEffectivelyActive()) 120L else 500L)
-                continue
-            }
-
             _exoPlayer?.let { player ->
                 val pos = player.currentPosition.coerceAtLeast(0L)
                 val playerPlaying = player.isPlaying
@@ -799,10 +652,6 @@ internal fun PlayerRuntimeController.stopProgressUpdates() {
     progressJob = null
 }
 
-internal fun PlayerRuntimeController.stopMpvProgressUpdatesForPause() {
-    if (MpvStartupWatchdogPolicy.progressTickMayStop(hasRenderedFirstFrame)) stopProgressUpdates()
-}
-
 internal fun PlayerRuntimeController.startWatchProgressSaving() {
     watchProgressSaveJob?.cancel()
     watchProgressSaveJob = scope.launch {
@@ -875,7 +724,7 @@ internal fun PlayerRuntimeController.openReportPanel(afterRecording: Boolean = f
     val state = _uiState.value
     if (!state.playbackIssueReportsEnabled || state.showReportPanel || state.playbackIssueReportStatus.isReportBusyOrDone) return
     val started = hasRenderedFirstFrame && state.error == null
-    reportPanelResumeOnClose = started && partyBridge?.inParty != true && hasActivePlayIntent()
+    reportPanelResumeOnClose = started && hasActivePlayIntent()
     if (reportPanelResumeOnClose) pauseForStillWatchingPrompt()
     val episode = if (state.currentSeason != null && state.currentEpisode != null) {
         " S${state.currentSeason} E${state.currentEpisode}"
@@ -988,7 +837,7 @@ internal fun PlayerRuntimeController.submitPlaybackIssueReport(choices: Playback
         videoSize = currentVideoSize,
         requestHeaders = currentHeaders,
         responseHeaders = currentStreamResponseHeaders,
-        playerEngine = currentInternalPlayerEngine.name,
+        playerEngine = "EXOPLAYER",
         loading = loadingInput,
         positionMs = timeline.currentPosition.takeIf { it > 0L },
         durationMs = timeline.duration.takeIf { it > 0L },
@@ -1075,9 +924,6 @@ private fun PlayerRuntimeController.buildPlaybackIssuePlaybackSettingsInput(): P
     val effectiveDecoderPriority = cachedDecoderPriority
     return PlaybackIssuePlaybackSettingsInput(
         playerPreference = settings.playerPreference.name,
-        internalPlayerEngine = settings.internalPlayerEngine.name,
-        resolvedInternalPlayerEngine = currentInternalPlayerEngine.name,
-        autoSwitchInternalPlayerOnError = settings.autoSwitchInternalPlayerOnError,
         decoderPriority = settings.decoderPriority,
         decoderPriorityName = decoderPriorityReportName(settings.decoderPriority),
         effectiveDecoderPriority = effectiveDecoderPriority,
@@ -1101,7 +947,7 @@ private fun PlayerRuntimeController.buildPlaybackIssuePlaybackSettingsInput(): P
         useForcedSubtitles = settings.subtitleStyle.useForcedSubtitles,
         showOnlyPreferredSubtitleLanguages = settings.subtitleStyle.showOnlyPreferredLanguages,
         useLibass = settings.useLibass,
-        activePlayerUsesLibass = requestedUseLibassByUser && !isUsingMpvEngine(),
+        activePlayerUsesLibass = requestedUseLibassByUser,
         libassRenderType = settings.libassRenderType.name,
         addonSubtitleStartupMode = "SIDECAR",
         externalPlayerForwardSubtitles = settings.externalPlayerForwardSubtitles,
@@ -1113,7 +959,6 @@ private fun PlayerRuntimeController.buildPlaybackIssuePlaybackSettingsInput(): P
         dv7HandlingMode = settings.dv7HandlingMode.name,
         dv7LibdoviModeOverride = settings.dv7LibdoviModeOverride,
         stripHdr10PlusSei = settings.stripHdr10PlusSei,
-        mpvHardwareDecodeMode = settings.mpvHardwareDecodeMode.name,
         frameRateMatchingMode = settings.frameRateMatchingMode.name,
         resolutionMatchingEnabled = settings.resolutionMatchingEnabled,
         resizeMode = settings.resizeMode,
@@ -1210,11 +1055,7 @@ internal fun PlayerRuntimeController.getEffectiveDuration(position: Long): Long 
     val effectiveDuration = maxOf(playerDuration, lastKnownDuration)
     if (effectiveDuration <= 0L) return 0L
 
-    val isEnded = if (isUsingMpvEngine()) {
-        position >= (effectiveDuration - 500L)
-    } else {
-        _exoPlayer?.playbackState == Player.STATE_ENDED || exoEndOverrunHandled || exoSourceEndReached
-    }
+    val isEnded = _exoPlayer?.playbackState == Player.STATE_ENDED || exoEndOverrunHandled || exoSourceEndReached
     if (!isEnded && effectiveDuration < position) return 0L
 
     return effectiveDuration
@@ -1240,7 +1081,7 @@ internal fun PlayerRuntimeController.isErrorCardPlayback(): Boolean = isErrorCar
 )
 
 /**
- * Handles a natural end-of-playback event for ExoPlayer / MPV.
+ * Handles a natural end-of-playback event for ExoPlayer.
  *
  * Short debrid placeholders and fatal-error states must not mark the episode
  * watched or trigger auto-play next.
@@ -1403,7 +1244,7 @@ fun PlayerRuntimeController.scheduleHideControls() {
             !_uiState.value.showSubtitleDelayOverlay &&
             !_uiState.value.showSubtitleTimingDialog &&
             !_uiState.value.showEpisodesPanel && !_uiState.value.showChaptersPanel && !_uiState.value.showSourcesPanel &&
-            !_uiState.value.showStreamInfoOverlay && !_uiState.value.showPartyPanel) {
+            !_uiState.value.showStreamInfoOverlay) {
             _uiState.update { it.copy(showControls = false) }
         }
     }
@@ -1456,9 +1297,6 @@ internal fun PlayerRuntimeController.setSubtitleDelayMs(targetMs: Int, showOverl
     _exoPlayer?.getAssHandlerCompat()?.let {
         it.subtitleDelayUs = newDelayMs.toLong() * 1000L + streamSubtitleDelayUs.get()
     }
-    if (isUsingMpvEngine()) {
-        mpvView?.setSubtitleDelayMs(mpvSubtitleDelayMs(newDelayMs))
-    }
     if (showOverlay) {
         _uiState.update {
             it.copy(
@@ -1502,9 +1340,7 @@ internal fun PlayerRuntimeController.schedulePauseOverlay() {
     if (pauseDetails.holdsOverlay(_uiState.value.showPauseOverlay)) return
     pauseOverlayJob?.cancel()
 
-    if (!_uiState.value.pauseOverlayEnabled || !hasRenderedFirstFrame || !userPausedManually ||
-        partyBridge?.partyPaused == true
-    ) {
+    if (!_uiState.value.pauseOverlayEnabled || !hasRenderedFirstFrame || !userPausedManually) {
         _uiState.update { it.copy(showPauseOverlay = false) }
         return
     }
@@ -1516,7 +1352,7 @@ internal fun PlayerRuntimeController.schedulePauseOverlay() {
         val anyPanelOpen = s.showSubtitleOverlay || s.showTtsOverlay || s.showVs10Overlay || s.showSubtitleStylePanel ||
             s.showSpeedDialog || s.showMoreDialog || s.showEpisodesPanel || s.showChaptersPanel ||
             s.showSourcesPanel || s.showAudioOverlay || s.showStreamInfoOverlay ||
-            s.showSubtitleTimingDialog || s.showSubtitleDelayOverlay || s.showPartyPanel
+            s.showSubtitleTimingDialog || s.showSubtitleDelayOverlay
         if (!s.isPlaying && s.pauseOverlayEnabled && s.error == null && !anyPanelOpen) {
             _uiState.update { it.copy(showPauseOverlay = true, showControls = false) }
         }
@@ -1529,14 +1365,11 @@ internal fun PlayerRuntimeController.schedulePauseOverlay() {
  * False when the user already paused, null when this start cannot be held.
  */
 internal fun PlayerRuntimeController.pauseForSeekThumbnails(): Boolean? {
-    if (isUsingMpvEngine()) return false
     if (openDeferredForThumbnails) {
         pauseIntent.holdForThumbnails()
         shouldEnforceAutoplayOnFirstReady = false
         return true
     }
-    // In a party the room decides when this box plays; a hold here would pause everyone.
-    if (partyBridge?.inParty == true) return null
     val player = _exoPlayer ?: return false
     // Already a user pause (or "start paused"): not ours to hold, and never ours to resume.
     if (pausedByUser) return false
@@ -1559,7 +1392,6 @@ internal fun PlayerRuntimeController.pauseForSeekThumbnails(): Boolean? {
  * the track choices stay; [loadAgainAfterSeekThumbnails] loads it again.
  */
 internal fun PlayerRuntimeController.letGoForSeekThumbnails(): Boolean {
-    if (isUsingMpvEngine() || partyBridge?.inParty == true) return false
     if (openDeferredForThumbnails) return true
     val player = _exoPlayer ?: return false
     if (player.playWhenReady || player.playbackState == Player.STATE_IDLE || player.playerError != null) return false
@@ -1594,16 +1426,7 @@ internal fun PlayerRuntimeController.deferFilmOpen(positionMs: Long) {
 
 private const val DEFERRED_OPEN_FAILSAFE_MS = 8_000L
 
-/**
- * A Blu-ray .m2ts / .mts goes on to MPV once ExoPlayer refuses it, and nothing can read it for a thumbnails screen,
- * so it opens at once instead of waiting out [DEFERRED_OPEN_FAILSAFE_MS].
- */
-internal fun PlayerRuntimeController.keepsDeferredOpenFor(fileName: String?): Boolean {
-    if (!UnsupportedFormatMpvFallbackPolicy.hasBlurayTransportStreamName(fileName)) return true
-    com.nuvio.tv.core.player.thumbnail.SeekThumbnails.deferredOpenEnded()
-    Log.i(PlayerRuntimeController.TAG, "prepare: Blu-ray transport stream, the film opens without the thumbnails screen")
-    return false
-}
+internal fun PlayerRuntimeController.keepsDeferredOpenFor(@Suppress("UNUSED_PARAMETER") fileName: String?): Boolean = true
 
 internal fun PlayerRuntimeController.openDeferredFilm(play: Boolean, why: String) {
     if (!openDeferredForThumbnails) return
@@ -1694,7 +1517,6 @@ fun PlayerRuntimeController.onEvent(
     event: PlayerEvent,
     showPlaybackControls: Boolean = true,
 ) {
-    if (partyBridge?.onPlayerEvent(event) == true) return
     if (showPlaybackControls && event != PlayerEvent.OnParentalGuideHide && event != PlayerEvent.OnToggleDetails &&
         event != PlayerEvent.OnCloseDetails
     ) {
@@ -1707,45 +1529,21 @@ fun PlayerRuntimeController.onEvent(
             scrubHoldPaused = false
             dropPausedThumbnail()
             var pausedNow = false
-            if (isUsingMpvEngine()) {
-                val playing = MpvStartupWatchdogPolicy.playPauseShouldPause(
-                    isPlaying = isPlaybackCurrentlyPlaying(),
-                    hasRenderedFirstFrame = hasRenderedFirstFrame
-                )
-                if (playing) {
+            _exoPlayer?.let { player ->
+                if (player.isPlaying) {
                     userPausedManually = true
                     pausedNow = true
-                    setPlaybackPaused(true)
-                    stopMpvProgressUpdatesForPause()
-                    stopWatchProgressSaving()
-                    // Same as Exo's pause: a paused player left alone can be killed by the system.
-                    saveWatchProgress()
+                    player.pause()
                     schedulePauseOverlay()
+                    schedulePausedOutputCheck()
+                    // A parked auto-restore subtitle attaches here,
+                    // while paused, so the reload lands invisibly.
+                    maybeAttachDeferredAddonSubtitle()
                 } else {
                     userPausedManually = false
                     cancelPauseOverlay()
-                    setPlaybackPaused(false)
-                    startProgressUpdates()
-                    startWatchProgressSaving()
-                    scheduleHideControls()
-                }
-            } else {
-                _exoPlayer?.let { player ->
-                    if (player.isPlaying) {
-                        userPausedManually = true
-                        pausedNow = true
-                        player.pause()
-                        schedulePauseOverlay()
-                        schedulePausedOutputCheck()
-                        // A parked auto-restore subtitle attaches here,
-                        // while paused, so the reload lands invisibly.
-                        maybeAttachDeferredAddonSubtitle()
-                    } else {
-                        userPausedManually = false
-                        cancelPauseOverlay()
-                        cancelPausedOutputCheck()
-                        player.play()
-                    }
+                    cancelPausedOutputCheck()
+                    player.play()
                 }
             }
             if (showPlaybackControls) {
@@ -2017,15 +1815,11 @@ fun PlayerRuntimeController.onEvent(
                 showPlaybackSpeedUnavailable()
                 return
             }
-            if (isUsingMpvEngine()) {
-                setPlaybackSpeedInternal(event.speed)
-            } else {
-                _exoPlayer?.let { player ->
-                    player.setPlaybackSpeed(event.speed)
-                    player.trackSelectionParameters = player.trackSelectionParameters
-                        .buildUpon()
-                        .build()
-                }
+            _exoPlayer?.let { player ->
+                player.setPlaybackSpeed(event.speed)
+                player.trackSelectionParameters = player.trackSelectionParameters
+                    .buildUpon()
+                    .build()
             }
             _uiState.update {
                 it.copy(
@@ -2102,7 +1896,6 @@ fun PlayerRuntimeController.onEvent(
                     showEpisodesPanel = false,
                     showChaptersPanel = false,
                     showSourcesPanel = false,
-                    showPartyPanel = false,
                     showStreamInfoOverlay = false,
                     showControls = true
                 )
@@ -2289,7 +2082,6 @@ fun PlayerRuntimeController.onEvent(
         PlayerEvent.OnRetry -> {
             hasRenderedFirstFrame = false
             endDetectionArmed = false
-            mpvEofSeenClear = false
             exoEndOverrunHandled = false
             hasRetriedCurrentStreamAfter416 = false
             playbackIssueReportRequestVersion.incrementAndGet()
@@ -2459,7 +2251,6 @@ fun PlayerRuntimeController.onEvent(
             if (_uiState.value.mobileAspectPolicyActive != event.active) {
                 _uiState.update { it.copy(mobileAspectPolicyActive = event.active) }
             }
-            mpvView?.setMobileResizeModes(event.active)
         }
         PlayerEvent.OnToggleAspectRatio -> {
             val state = _uiState.value
@@ -2514,20 +2305,6 @@ fun PlayerRuntimeController.onEvent(
                 _uiState.update { it.copy(showAspectRatioIndicator = false) }
             }
         }
-        PlayerEvent.OnSwitchInternalPlayerEngine -> {
-            logSwitchTrace(
-                stage = "event-switch-engine",
-                message = "requestedByUser=true"
-            )
-            switchInternalPlayerEngineManually()
-        }
-        PlayerEvent.OnSwitchToMpvPlayer -> {
-            logSwitchTrace(
-                stage = "event-switch-to-mpv",
-                message = "requestedByUser=true"
-            )
-            switchToInternalPlayerEngine(InternalPlayerEngine.MVP_PLAYER, reason = "user-error-dialog-switch-to-mpv")
-        }
         PlayerEvent.OnShowStreamInfo -> {
             val info = buildStreamInfoData()
             _uiState.update {
@@ -2540,28 +2317,6 @@ fun PlayerRuntimeController.onEvent(
         }
         PlayerEvent.OnDismissStreamInfo -> {
             _uiState.update { it.copy(showStreamInfoOverlay = false) }
-            scheduleHideControls()
-        }
-        PlayerEvent.OnShowPartyPanel -> {
-            _uiState.update {
-                it.copy(
-                    showPartyPanel = true,
-                    showAudioOverlay = false,
-                    showSubtitleOverlay = false,
-                    showTtsOverlay = false,
-                    showVs10Overlay = false,
-                    showSubtitleStylePanel = false,
-                    showSpeedDialog = false,
-                    showMoreDialog = false,
-                    showSubtitleTimingDialog = false,
-                    showSubtitleDelayOverlay = false,
-                    showStreamInfoOverlay = false,
-                    showControls = true
-                )
-            }
-        }
-        PlayerEvent.OnDismissPartyPanel -> {
-            _uiState.update { it.copy(showPartyPanel = false) }
             scheduleHideControls()
         }
         PlayerEvent.OnTogglePlaybackStats -> {
@@ -2577,11 +2332,7 @@ fun PlayerRuntimeController.onEvent(
             }
         }
         is PlayerEvent.OnSetTtsEnabled -> {
-            val playingNow = if (isUsingMpvEngine()) {
-                mpvView?.isPlayingNow() == true
-            } else {
-                _exoPlayer?.isPlaying == true
-            }
+            val playingNow = _exoPlayer?.isPlaying == true
             val posMs = currentPlaybackPositionMs()?.coerceAtLeast(0L) ?: currentTtsPlaybackPositionMs()
             if (event.enabled) {
                 updateTtsPlaybackClock(mediaMs = posMs, isPlaying = playingNow)
@@ -2657,8 +2408,7 @@ internal fun PlayerRuntimeController.buildStreamInfoData(): StreamInfoData {
     // Prefer the renderer's live format for the audio codec label: the dvmkv extractor
     // publishes a provisional core-DTS mime and may refine it to DTS-HD only after the
     // TrackGroup snapshot freezes, so the track-list value can understate the stream.
-    // The live format carries the refinement; the track-list value stays as fallback
-    // (and is the only value on the mpv engine, where the Exo player handle is null).
+    // The live format carries the refinement; the track-list value stays as fallback.
     val liveAudioCodec = _exoPlayer?.audioFormat?.let { format ->
         DtsStreamType.of(format)?.label
             ?: CustomDefaultTrackNameProvider.formatNameFromMime(format.sampleMimeType)
@@ -2695,11 +2445,7 @@ internal fun PlayerRuntimeController.buildStreamInfoData(): StreamInfoData {
             selectedSubtitle != null -> context.getString(R.string.stream_info_subtitle_source_embedded)
             else -> null
         },
-        playerEngine = when (currentInternalPlayerEngine) {
-            com.nuvio.tv.data.local.InternalPlayerEngine.EXOPLAYER -> context.getString(R.string.playback_engine_exoplayer)
-            com.nuvio.tv.data.local.InternalPlayerEngine.MVP_PLAYER -> context.getString(R.string.playback_engine_mvplayer)
-            com.nuvio.tv.data.local.InternalPlayerEngine.AUTO -> null
-        },
+        playerEngine = context.getString(R.string.playback_engine_exoplayer),
         serverPlayback = serverPlaybackSummary()
     )
 }
@@ -2763,13 +2509,12 @@ private fun PlayerRuntimeController.commitPendingSeek() {
 }
 
 /**
- * Seek keys while playing settle first ([SeekSettle]); paused, in a party or without thumbnails they seek on release,
- * except on Confirm with OK, where only a party seeks on release.
+ * Seek keys while playing settle first ([SeekSettle]); paused or without thumbnails they seek on release,
+ * except on Confirm with OK.
  */
 private fun PlayerRuntimeController.seekSettleApplies(): Boolean = SeekSettle.applies(
     open = seekSettle.open,
     userPaused = userPausedManually,
-    inParty = partyBridge?.inParty == true,
     playing = hasActivePlayIntent(),
     thumbnails = SeekThumbnails.pausesPlaybackWhileScrubbing(),
     mode = seekingMode
@@ -2849,13 +2594,6 @@ internal fun PlayerRuntimeController.dropSeekSettle() {
  */
 internal fun PlayerRuntimeController.holdPlaybackForScrub(always: Boolean = false) {
     if (scrubHoldPaused) return
-    if (isUsingMpvEngine()) {
-        if (!always || mpvView?.isPlayingNow() != true) return
-        scrubHoldPaused = true
-        setPlaybackPaused(true)
-        android.util.Log.d("ThumbWorker", "scrub: playback held while seeking")
-        return
-    }
     if (!always && !SeekThumbnails.pausesPlaybackWhileScrubbing()) return
     val player = _exoPlayer ?: return
     if (!player.playWhenReady) return
@@ -2875,11 +2613,7 @@ internal fun PlayerRuntimeController.releaseScrubHold() {
     if (!scrubHoldPaused) return
     scrubHoldPaused = false
     if (userPausedManually) return
-    if (isUsingMpvEngine()) {
-        if (mpvView?.isPlayingNow() == false) setPlaybackPaused(false)
-    } else {
-        _exoPlayer?.takeIf { !it.playWhenReady }?.play()
-    }
+    _exoPlayer?.takeIf { !it.playWhenReady }?.play()
     android.util.Log.d("ThumbWorker", "scrub: playback resumed")
 }
 
@@ -2985,8 +2719,8 @@ internal fun PlayerRuntimeController.schedulePendingPreviewSeekExpiry() {
 
 /** Selected native ownership is independent of factory preference or HUD labels. */
 internal fun PlayerRuntimeController.canChangePlaybackSpeed(): Boolean =
-    isUsingMpvEngine() || (!nativeVideoSelection.isSelected && !_uiState.value.tunnelingEnabled &&
-        _exoPlayer?.isTunnelingEnabled != true)
+    !nativeVideoSelection.isSelected && !_uiState.value.tunnelingEnabled &&
+        _exoPlayer?.isTunnelingEnabled != true
 
 private fun PlayerRuntimeController.showPlaybackSpeedUnavailable() {
     _uiState.update { it.copy(showSpeedDialog = false, showAspectRatioIndicator = true,

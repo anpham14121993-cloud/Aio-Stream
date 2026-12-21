@@ -176,7 +176,6 @@ internal fun presentedHeroScene(shown: ModernHeroSceneState, live: ModernHeroSce
                 yearText = live.preview?.yearText ?: shown.preview.yearText,
                 ageRatingText = live.preview?.ageRatingText ?: shown.preview.ageRatingText,
                 statusText = live.preview?.statusText ?: shown.preview.statusText,
-                mdbListRatings = live.preview?.mdbListRatings ?: shown.preview.mdbListRatings,
                 imdbText = live.preview?.imdbText ?: shown.preview.imdbText
             )
         )

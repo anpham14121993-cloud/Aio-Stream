@@ -317,8 +317,6 @@ internal fun playbackReportsSwitch(stored: Boolean?, reportsAvailable: Boolean):
 data class PlayerSettings(
     val playerPreference: PlayerPreference = PlayerPreference.INTERNAL,
     val controlLayout: PlayerControlLayout? = null,
-    val internalPlayerEngine: InternalPlayerEngine = InternalPlayerEngine.EXOPLAYER,
-    val autoSwitchInternalPlayerOnError: Boolean = false,
     val useLibass: Boolean = false,
     val libassRenderType: LibassRenderType = LibassRenderType.OVERLAY_OPEN_GL,
     val libassRenderScale: LibassRenderScale = LibassRenderScale.FULL,
@@ -336,7 +334,6 @@ data class PlayerSettings(
     val dtsHdTvPassthrough: Boolean = false,
     val iecAc3Eac3Mode: IecAc3Eac3Mode = IecAc3Eac3Mode.AUTO,
     val ac3FallbackToEac3: Boolean = true,
-    val mpvAc3TranscodeEnabled: Boolean = false,
     val ac3TranscodeStereoUpmix: Boolean = false,
     val ac3TranscodeKeepDsp: Boolean = true,
     val passthroughSteadyClock: Boolean = false,
@@ -400,9 +397,6 @@ data class PlayerSettings(
     // derived from the source RPU so non-DV HDR10 sinks tone-map correctly.
     // Default off; only affects P7/P8.1 strip output.
     val injectHdr10MetadataOnStrip: Boolean = false,
-    val mpvHi10pGnextSoftwareFallbackEnabled: Boolean = false,
-    val mpvHardwareDecodeMode: MpvHardwareDecodeMode = MpvHardwareDecodeMode.AUTO_SAFE,
-    val mpvDirectDecodeMode: MpvDirectDecodeMode = MpvDirectDecodeMode.AUTOMATIC,
     // Display settings
     val frameRateMatchingMode: FrameRateMatchingMode = FrameRateMatchingMode.OFF,
     val resolutionMatchingEnabled: Boolean = false,
@@ -638,16 +632,6 @@ enum class SubtitleOrganizationMode {
     NONE, BY_LANGUAGE, BY_ADDON
 }
 
-
-enum class MpvHardwareDecodeMode {
-    LEGACY_DIRECT_COPY, AUTO_SAFE, HARDWARE_COPY, HARDWARE_DIRECT, DISABLED
-}
-
-/** Whether MPV hands decoded video straight to the graphics chip (checked, with a fallback), always, or never. */
-enum class MpvDirectDecodeMode {
-    AUTOMATIC, ALWAYS, OFF
-}
-
 enum class AutoSkipSegmentType(val storedValue: String) {
     INTRO("intro"),
     RECAP("recap"),
@@ -670,12 +654,6 @@ enum class AutoSkipSegmentType(val storedValue: String) {
 
 enum class PlayerPreference {
     INTERNAL, EXTERNAL, ASK_EVERY_TIME
-}
-
-enum class InternalPlayerEngine {
-    EXOPLAYER,
-    MVP_PLAYER,
-    AUTO
 }
 
 enum class LibassRenderType {
@@ -942,8 +920,6 @@ class PlayerSettingsDataStore @Inject constructor(
     // Keys
     private val playerPreferenceKey = stringPreferencesKey("player_preference")
     private val controlLayoutKey = stringPreferencesKey("player_control_layout")
-    private val internalPlayerEngineKey = stringPreferencesKey("internal_player_engine")
-    private val autoSwitchInternalPlayerOnErrorKey = booleanPreferencesKey("auto_switch_internal_player_on_error")
     private val useLibassKey = booleanPreferencesKey("use_libass")
     private val libassRenderTypeKey = stringPreferencesKey("libass_render_type")
     private val libassRenderScaleKey = stringPreferencesKey("libass_render_scale")
@@ -967,7 +943,6 @@ class PlayerSettingsDataStore @Inject constructor(
     private val dtsHdTvPassthroughKey = booleanPreferencesKey("dts_hd_tv_passthrough")
     private val iecAc3Eac3ModeKey = stringPreferencesKey("iec_ac3_eac3_mode")
     private val ac3FallbackToEac3Key = booleanPreferencesKey("ac3_fallback_to_eac3")
-    private val mpvAc3TranscodeEnabledKey = booleanPreferencesKey("mpv_ac3_transcode_enabled")
     private val ac3TranscodeStereoUpmixKey = booleanPreferencesKey("ac3_transcode_stereo_upmix")
     private val ac3TranscodeKeepDspKey = booleanPreferencesKey("ac3_transcode_keep_dsp")
     private val passthroughSteadyClockKey = booleanPreferencesKey("passthrough_steady_clock")
@@ -1031,10 +1006,6 @@ class PlayerSettingsDataStore @Inject constructor(
     private val dv7LibdoviModeOverrideKey = intPreferencesKey("dv7_libdovi_mode_override")
     private val stripHdr10PlusSeiKey = booleanPreferencesKey("strip_hdr10plus_sei")
     private val injectHdr10MetadataOnStripKey = booleanPreferencesKey("inject_hdr10_metadata_on_strip")
-    private val mpvHi10pGnextSoftwareFallbackEnabledKey =
-        booleanPreferencesKey("mpv_hi10p_gnext_software_fallback_enabled")
-    private val mpvHardwareDecodeModeKey = stringPreferencesKey("mpv_hardware_decode_mode")
-    private val mpvDirectDecodeModeKey = stringPreferencesKey("mpv_direct_decode_mode")
     private val frameRateMatchingKey = booleanPreferencesKey("frame_rate_matching")
     private val frameRateMatchingModeKey = stringPreferencesKey("frame_rate_matching_mode")
     private val resolutionMatchingEnabledKey = booleanPreferencesKey("resolution_matching_enabled")
@@ -1457,10 +1428,6 @@ class PlayerSettingsDataStore @Inject constructor(
                 playerPreference = prefs.typed(playerPreferenceKey)?.let {
                     runCatching { PlayerPreference.valueOf(it) }.getOrDefault(PlayerPreference.INTERNAL)
                 } ?: PlayerPreference.INTERNAL,
-                internalPlayerEngine = prefs.typed(internalPlayerEngineKey)?.let {
-                    runCatching { InternalPlayerEngine.valueOf(it) }.getOrDefault(InternalPlayerEngine.EXOPLAYER)
-                } ?: InternalPlayerEngine.EXOPLAYER,
-                autoSwitchInternalPlayerOnError = prefs.typed(autoSwitchInternalPlayerOnErrorKey) ?: false,
                 useLibass = prefs.typed(useLibassKey) ?: false,
                 libassRenderType = prefs.typed(libassRenderTypeKey)?.let {
                     try { LibassRenderType.valueOf(it) } catch (e: Exception) { LibassRenderType.OVERLAY_OPEN_GL }
@@ -1491,7 +1458,6 @@ class PlayerSettingsDataStore @Inject constructor(
                     runCatching { IecAc3Eac3Mode.valueOf(raw) }.getOrNull()
                 } ?: IecAc3Eac3Mode.AUTO,
                 ac3FallbackToEac3 = prefs.typed(ac3FallbackToEac3Key) ?: true,
-                mpvAc3TranscodeEnabled = prefs.typed(mpvAc3TranscodeEnabledKey) ?: false,
                 ac3TranscodeStereoUpmix = prefs.typed(ac3TranscodeStereoUpmixKey) ?: false,
                 ac3TranscodeKeepDsp = prefs.typed(ac3TranscodeKeepDspKey) ?: true,
                 passthroughSteadyClock = prefs.typed(passthroughSteadyClockKey) ?: false,
@@ -1591,12 +1557,6 @@ class PlayerSettingsDataStore @Inject constructor(
                 dv7LibdoviModeOverride = (prefs.typed(dv7LibdoviModeOverrideKey) ?: -1).coerceIn(-1, 4),
                 stripHdr10PlusSei = prefs.typed(stripHdr10PlusSeiKey) ?: false,
                 injectHdr10MetadataOnStrip = prefs.typed(injectHdr10MetadataOnStripKey) ?: false,
-                mpvHi10pGnextSoftwareFallbackEnabled =
-                    prefs.typed(mpvHi10pGnextSoftwareFallbackEnabledKey) ?: false,
-                mpvHardwareDecodeMode = parseMpvHardwareDecodeMode(prefs.typed(mpvHardwareDecodeModeKey)),
-                mpvDirectDecodeMode = prefs.typed(mpvDirectDecodeModeKey)
-                    ?.let { stored -> MpvDirectDecodeMode.entries.firstOrNull { it.name == stored } }
-                    ?: MpvDirectDecodeMode.AUTOMATIC,
                 frameRateMatchingMode = prefs.typed(frameRateMatchingModeKey)?.let {
                     runCatching { FrameRateMatchingMode.valueOf(it) }.getOrNull()
                 } ?: if (prefs.typed(frameRateMatchingKey) == true) FrameRateMatchingMode.START_STOP else FrameRateMatchingMode.OFF,
@@ -1822,18 +1782,6 @@ class PlayerSettingsDataStore @Inject constructor(
         }
     }
 
-    suspend fun setInternalPlayerEngine(engine: InternalPlayerEngine) {
-        store().edit { prefs ->
-            prefs[internalPlayerEngineKey] = engine.name
-        }
-    }
-
-    suspend fun setAutoSwitchInternalPlayerOnError(enabled: Boolean) {
-        store().edit { prefs ->
-            prefs[autoSwitchInternalPlayerOnErrorKey] = enabled
-        }
-    }
-
     // Audio settings setters
 
     suspend fun setDecoderPriority(priority: Int) {
@@ -1946,12 +1894,6 @@ class PlayerSettingsDataStore @Inject constructor(
     suspend fun setAc3FallbackToEac3(enabled: Boolean) {
         store().edit { prefs ->
             prefs[ac3FallbackToEac3Key] = enabled
-        }
-    }
-
-    suspend fun setMpvAc3TranscodeEnabled(enabled: Boolean) {
-        store().edit { prefs ->
-            prefs[mpvAc3TranscodeEnabledKey] = enabled
         }
     }
 
@@ -2593,9 +2535,6 @@ class PlayerSettingsDataStore @Inject constructor(
     private fun parseSubtitleOrganizationMode(value: String?): SubtitleOrganizationMode {
         return when (value) { "BY_LANGUAGE" -> SubtitleOrganizationMode.BY_LANGUAGE; "BY_ADDON" -> SubtitleOrganizationMode.BY_ADDON; else -> SubtitleOrganizationMode.NONE }
     }
-    private fun parseMpvHardwareDecodeMode(value: String?): MpvHardwareDecodeMode {
-        return when (value) { "HARDWARE_COPY" -> MpvHardwareDecodeMode.HARDWARE_COPY; "HARDWARE_DIRECT" -> MpvHardwareDecodeMode.HARDWARE_DIRECT; "DISABLED" -> MpvHardwareDecodeMode.DISABLED; "LEGACY_DIRECT_COPY" -> MpvHardwareDecodeMode.LEGACY_DIRECT_COPY; else -> MpvHardwareDecodeMode.AUTO_SAFE }
-    }
 
     /**
      * The preferred subtitle language as stored, except that an off saved by the player in earlier versions
@@ -2695,24 +2634,6 @@ class PlayerSettingsDataStore @Inject constructor(
             ResolvedSubtitlePreferredLanguage(migratedFromForced, isSystemDefault = false)
         } else {
             ResolvedSubtitlePreferredLanguage(resolveDeviceSubtitleLanguage(), isSystemDefault = true)
-        }
-    }
-
-    suspend fun setMpvHardwareDecodeMode(mode: MpvHardwareDecodeMode) {
-        store().edit { prefs ->
-            prefs[mpvHardwareDecodeModeKey] = mode.name
-        }
-    }
-
-    suspend fun setMpvDirectDecodeMode(mode: MpvDirectDecodeMode) {
-        store().edit { prefs ->
-            prefs[mpvDirectDecodeModeKey] = mode.name
-        }
-    }
-
-    suspend fun setMpvHi10pGnextSoftwareFallbackEnabled(enabled: Boolean) {
-        store().edit { prefs ->
-            prefs[mpvHi10pGnextSoftwareFallbackEnabledKey] = enabled
         }
     }
 

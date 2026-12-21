@@ -42,13 +42,12 @@ internal fun rememberPlayerBadges(viewModel: PlayerViewModel, uiState: PlayerUiS
         uiState.showControls,
         uiState.isBuffering,
         uiState.currentStreamUrl,
-        uiState.internalPlayerEngine,
         selectedAudio?.index
     ) {
         // Read while it buffers too: the tracks are known before the first frame, so the row is
         // filled in by the time playback starts. Buffering stays a key so the end of it reads at once.
         if (!enabled || !uiState.showControls) return@LaunchedEffect
-        // Read again while the row shows: adaptive streams change resolution, and mpv knows the picture only once decoded.
+        // Read again while the row shows: adaptive streams change resolution.
         var quickReads = 0
         while (true) {
             val info = viewModel.playerMediaInfo().keepingAudioOf(mediaInfo, audioSelected = selectedAudio != null)

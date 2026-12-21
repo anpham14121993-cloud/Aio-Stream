@@ -11,7 +11,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nuvio.tv.R
 import com.nuvio.tv.ui.screens.player.SourceFailoverSelection
-import com.nuvio.tv.core.party.PartyPlayerRule
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.core.torrent.TorrentSettings
 import com.nuvio.tv.core.torrent.TorrentService
@@ -106,7 +105,6 @@ class StreamScreenViewModel @Inject constructor(
     private val torrentService: TorrentService,
     private val serverStreams: ServerStreams,
     private val serverPlayback: ServerPlayback,
-    private val partyRuntime: com.nuvio.tv.core.party.PartyRuntime,
     private val profileManager: com.nuvio.tv.core.profile.ProfileManager,
     private val scoutMixSession: com.nuvio.tv.core.player.ScoutMixSession,
     savedStateHandle: SavedStateHandle,
@@ -156,17 +154,9 @@ class StreamScreenViewModel @Inject constructor(
                 certification = check.certification,
                 limit = check.limit
             )
-            if (partyHostMedia != null) {
-                runCatching { partyRuntime.party.leaveParty() }
-                _partyBlocked.value = request
-            } else {
-                _ratingPin.value = request
-            }
+            _ratingPin.value = request
         }
     }
-
-    private val _partyBlocked = MutableStateFlow<RatingPinRequest?>(null)
-    val partyBlocked: StateFlow<RatingPinRequest?> = _partyBlocked.asStateFlow()
 
     fun clearRatingPinError() {
         _ratingPinError.value = null
@@ -265,10 +255,7 @@ class StreamScreenViewModel @Inject constructor(
     private val pickForMe: Boolean = !manualSelection &&
         savedStateHandle.get<String>("pickForMe")?.toBooleanStrictOrNull() == true
     private val streamCacheKey: String = "${contentType.lowercase()}|$videoId"
-    private val partyHostMedia: com.nuvio.tv.core.party.PartyMedia? =
-        partyRuntime.guestMediaFor(videoId, season, episode)
-    private val autoSelectionOff: Boolean = manualSelection || partyHostMedia != null
-    private var partyPickDone = false
+    private val autoSelectionOff: Boolean = manualSelection
     private val copyPrePick = StreamCopyPrePick(
         context, serverPlayback, debridSettingsDataStore.settings,
         identity = videoId,
@@ -277,9 +264,6 @@ class StreamScreenViewModel @Inject constructor(
         season = season,
         episode = episode,
     )
-
-    /** Set while this picker is choosing a source for a watch party: rows show how they compare with the host's file. */
-    val partyFingerprint: com.nuvio.tv.core.party.PartyFingerprint? = partyHostMedia?.fingerprint
 
     private val _uiState = MutableStateFlow(
         StreamScreenUiState(
@@ -309,12 +293,8 @@ class StreamScreenViewModel @Inject constructor(
 
     val streamBadgeSettings = streamBadgeSettingsDataStore.settings
 
-    private val partyState = partyRuntime.state
-
-    val playerPreference = combine(
-        playerSettingsDataStore.playerSettings.map { it.playerPreference },
-        partyState.map { it.isActive }
-    ) { saved, partyActive -> PartyPlayerRule.preferenceFor(saved, partyActive) }
+    val playerPreference = playerSettingsDataStore.playerSettings
+        .map { it.playerPreference }
         .distinctUntilChanged()
 
     val p2pEnabled = torrentSettings.settings
@@ -592,10 +572,7 @@ class StreamScreenViewModel @Inject constructor(
                     resolvedAutoPlayTarget = true
                     val isCachedTorrent = cached.infoHash != null && cached.url.isNullOrBlank()
                     if (!isCachedTorrent) streamLinkCacheDataStore.markReplayed(streamCacheKey, cached)
-                    val showOverlay = PartyPlayerRule.preferenceFor(
-                        playerSettings.playerPreference,
-                        partyState.value.isActive
-                    ) == PlayerPreference.EXTERNAL
+                    val showOverlay = playerSettings.playerPreference == PlayerPreference.EXTERNAL
                     updateUiStateIfChanged {
                         it.copy(
                             autoPlayPlaybackInfo = StreamPlaybackInfo(
@@ -768,17 +745,6 @@ class StreamScreenViewModel @Inject constructor(
                 // holds, so a divergent pick is structurally excluded rather
                 // than detected. src=live with a reason is the honest fallback
                 // and must not be read as a win.
-                val partyPick = partyHostMedia?.takeIf { !partyPickDone }?.let { host ->
-                    com.nuvio.tv.core.party.PartyStreamMatcher
-                        .pick(host.fingerprint, allStreams) { it.partyFingerprint() }
-                        ?.let(allStreams::get)
-                }
-                if (partyPick != null) {
-                    partyPickDone = true
-                } else if (isAllLoaded && !partyPickDone && partyHostMedia?.sharedUrl != null) {
-                    partyPickDone = true
-                    updateUiStateIfChanged { it.copy(autoPlayPlaybackInfo = partySharedLinkPlayback(partyHostMedia)) }
-                }
                 // A server set to go first wins as soon as it answers with the title.
                 val serverFirst = if (
                     directAutoPlayFlowEnabledForSession && serverFirstNames.isNotEmpty() &&
@@ -791,7 +757,7 @@ class StreamScreenViewModel @Inject constructor(
                         }
                     }.takeUnless { resolvedAutoPlayTarget || autoPlayHandledForSession }
                 } else null
-                val selectedAutoPlayStream = partyPick ?: serverFirst ?: earlyBingeGroupMatch ?: if (!shouldAutoSelect) {
+                val selectedAutoPlayStream = serverFirst ?: earlyBingeGroupMatch ?: if (!shouldAutoSelect) {
                     null
                 } else {
                     val gateT0 = SystemClock.elapsedRealtime()
@@ -1249,10 +1215,10 @@ class StreamScreenViewModel @Inject constructor(
         return order.apply(all)
     }
 
-    /** The source list is up for the user to pick from: no automatic pick, no watch party pick, the app in front. */
+    /** The source list is up for the user to pick from: no automatic pick, the app in front. */
     private fun copyListShown(): Boolean {
         val ui = _uiState.value
-        return partyHostMedia == null && hostInForeground.value && !ui.isLoading && ui.allStreams.isNotEmpty() &&
+        return hostInForeground.value && !ui.isLoading && ui.allStreams.isNotEmpty() &&
             !ui.isDirectAutoPlayFlow && !ui.showDirectAutoPlayOverlay && !ui.externalPlayerOverlayVisible &&
             ui.autoPlayStream == null && ui.autoPlayPlaybackInfo == null
     }
@@ -1733,35 +1699,6 @@ class StreamScreenViewModel @Inject constructor(
     /**
      * Gets the selected stream for playback
      */
-    private fun partySharedLinkPlayback(host: com.nuvio.tv.core.party.PartyMedia): StreamPlaybackInfo =
-        StreamPlaybackInfo(
-            url = host.sharedUrl,
-            title = title,
-            streamName = host.streamName ?: host.addonName ?: title,
-            year = year,
-            isExternal = false,
-            isTorrent = false,
-            infoHash = null,
-            ytId = null,
-            headers = null,
-            contentId = contentId ?: videoId.substringBefore(":"),
-            contentType = contentType,
-            contentName = contentName ?: title,
-            poster = poster,
-            backdrop = backdrop,
-            logo = logo,
-            videoId = videoId,
-            season = season,
-            episode = episode,
-            episodeTitle = episodeName,
-            bingeGroup = null,
-            profileId = playbackProfileId,
-            filename = host.fingerprint.filename,
-            videoHash = host.fingerprint.videoHash,
-            videoSize = host.fingerprint.sizeBytes,
-            contentLanguage = contentLanguage
-        )
-
     fun getStreamForPlayback(stream: Stream, saveLastLink: Boolean = true): StreamPlaybackInfo {
         cancelStreamsLoad()
         val playbackInfo = StreamPlaybackInfo(

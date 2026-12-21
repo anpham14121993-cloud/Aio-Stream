@@ -56,12 +56,4 @@ class MobilePlayerAspectPolicyTest {
             )
         )
     }
-
-    @Test
-    fun mobileMpvPanscan_matchesNuvioMobileValues() {
-        assertEquals(0.0, mobileMpvPanscan(AspectMode.ORIGINAL), 0.0001)
-        assertEquals(1.0, mobileMpvPanscan(AspectMode.STRETCH), 0.0001)
-        assertEquals(0.5, mobileMpvPanscan(AspectMode.FULL_SCREEN), 0.0001)
-        assertEquals(0.5, mobileMpvPanscan(AspectMode.SLIGHT_ZOOM), 0.0001)
-    }
 }

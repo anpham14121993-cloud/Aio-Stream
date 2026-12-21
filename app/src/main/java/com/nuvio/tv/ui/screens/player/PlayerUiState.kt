@@ -10,7 +10,6 @@ import com.nuvio.tv.core.streams.CompiledStreamBadgeFilter
 import com.nuvio.tv.core.streams.StreamBadgePlacement
 import com.nuvio.tv.core.tts.TtsSettingsState
 import com.nuvio.tv.data.local.FrameRateMatchingMode
-import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.data.local.LibassRenderType
 import com.nuvio.tv.data.local.LibassRenderMode
 import com.nuvio.tv.data.local.StreamAutoPlayMode
@@ -204,7 +203,6 @@ data class PlayerUiState(
     val error: String? = null,
     val errorCard: PlayerErrorCard? = null,
     val errorCardBeforeSources: PlayerErrorCard? = null,
-    val showSwitchToMpvErrorAction: Boolean = false,
     val playbackIssueReportStatus: PlaybackIssueReportStatus = PlaybackIssueReportStatus.Idle,
     val playbackIssueReportId: String? = null,
     val playbackIssueReportError: String? = null,
@@ -241,14 +239,11 @@ data class PlayerUiState(
     // Stream source badge
     val showStreamSourceIndicator: Boolean = false,
     val streamSourceIndicatorText: String = "",
-    val showPlayerEngineSwitchInfo: Boolean = false,
-    val playerEngineSwitchInfoText: String = "",
     // Frame rate matching
     val detectedFrameRateRaw: Float = 0f,
     val detectedFrameRateSource: FrameRateSource? = null,
     val detectedFrameRate: Float = 0f,
     val afrProbeRunning: Boolean = false,
-    val internalPlayerEngine: InternalPlayerEngine = InternalPlayerEngine.EXOPLAYER,
     val frameRateMatchingMode: FrameRateMatchingMode = FrameRateMatchingMode.OFF,
     val useLibass: Boolean = false,
     val libassRenderType: LibassRenderType = LibassRenderType.OVERLAY_OPEN_GL,
@@ -266,7 +261,6 @@ data class PlayerUiState(
     val aspectRatioIndicatorText: String = "",
     // Stream info overlay
     val showStreamInfoOverlay: Boolean = false,
-    val showPartyPanel: Boolean = false,
     val streamInfoData: StreamInfoData? = null,
     // Live playback stats overlay
     val showPlaybackStatsOverlay: Boolean = false,
@@ -342,8 +336,7 @@ data class Vs10PlayerState(
     val customContrast: Int = 3,
     val customSaturation: Int = 4,
     val displayDvSupported: Boolean = true,
-    val blockedByDvStripOrFel: Boolean = false,
-    val isMpvEngine: Boolean = false
+    val blockedByDvStripOrFel: Boolean = false
 )
 
 data class PlaybackTimelineState(
@@ -518,12 +511,8 @@ sealed class PlayerEvent {
     data object OnResetSubtitleDefaults : PlayerEvent()
     data class OnSetMobileAspectPolicy(val active: Boolean) : PlayerEvent()
     data object OnToggleAspectRatio : PlayerEvent()
-    data object OnSwitchInternalPlayerEngine : PlayerEvent()
-    data object OnSwitchToMpvPlayer : PlayerEvent()
     data object OnShowStreamInfo : PlayerEvent()
     data object OnDismissStreamInfo : PlayerEvent()
-    data object OnShowPartyPanel : PlayerEvent()
-    data object OnDismissPartyPanel : PlayerEvent()
     data object OnTogglePlayerStatsHud : PlayerEvent()
     data object OnToggleTorrentStats : PlayerEvent()
     data object OnTogglePlaybackStats : PlayerEvent()

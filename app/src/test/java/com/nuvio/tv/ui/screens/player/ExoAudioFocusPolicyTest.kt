@@ -20,6 +20,6 @@ class ExoAudioFocusPolicyTest {
 
     @Test
     fun `screen pause and resume never touch audio focus`() {
-        assertFalse(File(folder, "PlayerRuntimeControllerMpv.kt").readText().contains("setAudioAttributes"))
+        assertFalse(File(folder, "PlayerRuntimeControllerPlaybackControls.kt").readText().contains("setAudioAttributes"))
     }
 }

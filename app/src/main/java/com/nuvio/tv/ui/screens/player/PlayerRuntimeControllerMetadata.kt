@@ -197,15 +197,12 @@ private suspend fun PlayerRuntimeController.enrichDescriptionFromTmdb(id: String
                         contentOriginalLanguage = tmdbLang
                     )
                     if (resolved.isNotEmpty()) {
+                        preferredAudioLanguages = resolved
                         _exoPlayer?.let { player ->
                             player.trackSelectionParameters = player.trackSelectionParameters
                                 .buildUpon()
                                 .setPreferredAudioLanguages(*resolved.toTypedArray())
                                 .build()
-                        }
-                        if (isUsingMpvEngine()) {
-                            mpvPreferredAudioLanguages = resolved
-                            mpvView?.applyAudioLanguagePreferences(resolved)
                         }
                     }
                 }

@@ -88,7 +88,7 @@ internal fun PlayerRuntimeController.recordLoadingDiagnosticEvent(
     recordLoadingDiagnosticRawEventLine(
         "STARTUP_STAGE: seq=$startupPhaseSequence phase=$phase elapsedMs=$elapsedMs " +
             "phaseElapsedMs=$phaseElapsedMs clickElapsedMs=${clickElapsedMs ?: -1L} " +
-            "engine=$currentInternalPlayerEngine host=${currentStreamUrl.safePlaybackRawHost()} " +
+            "host=${currentStreamUrl.safePlaybackRawHost()} " +
             "message=${message?.compactTraceValue() ?: "n/a"} progress=${progress ?: -1f} " +
             "detail=${detail?.compactTraceValue() ?: "n/a"}"
     )
@@ -157,7 +157,6 @@ internal fun PlayerRuntimeController.buildPlaybackIssueLoadingInput(reportReason
         exoPlaybackStateName = player?.playbackState?.playbackStateName(),
         exoIsLoading = player?.isLoading,
         exoPlayWhenReady = player?.playWhenReady,
-        mpvAttached = mpvView != null,
         startupRetryCount = startupRetryCount,
         errorRetryCount = errorRetryCount,
         timeoutRecoveryAttempts = timeoutRecoveryAttempts,

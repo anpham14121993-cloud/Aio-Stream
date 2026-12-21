@@ -2,7 +2,6 @@ package com.nuvio.tv.ui.screens.player
 
 import androidx.compose.runtime.Immutable
 import com.nuvio.tv.domain.model.ContentType
-import com.nuvio.tv.domain.model.MDBListRatings
 import com.nuvio.tv.domain.model.MetaPreview
 import kotlin.math.ceil
 
@@ -27,7 +26,6 @@ data class PostPlayRecommendation(
     val country: String? = null,
     val language: String? = null,
     val contentLanguage: String? = null,
-    val mdbListRatings: MDBListRatings? = null,
     val showStandardRatings: Boolean = true,
     val trailerVideoUrl: String? = null,
     val trailerAudioUrl: String? = null
@@ -48,8 +46,7 @@ data class PostPlayRecommendationUiState(
     val hasReturnedToPlayer: Boolean = false,
     val countdownSeconds: Int? = null,
     val isTrailerPlaying: Boolean = false,
-    val hasAutoPlayedTrailer: Boolean = false,
-    val mdbListRatingOrder: List<String> = com.nuvio.tv.domain.model.MDBListSettings.DEFAULT_RATING_ORDER
+    val hasAutoPlayedTrailer: Boolean = false
 ) {
     val canNavigatePrevious: Boolean
         get() = !isChangingRecommendation && recommendationIndex > 0
@@ -81,7 +78,6 @@ internal fun PlayerUiState.blocksPostPlayRecommendation(): Boolean {
         showChaptersPanel ||
         showSourcesPanel ||
         showChaptersPanel ||
-        showPartyPanel ||
         showAudioOverlay ||
         showSubtitleOverlay ||
         showSubtitleStylePanel ||

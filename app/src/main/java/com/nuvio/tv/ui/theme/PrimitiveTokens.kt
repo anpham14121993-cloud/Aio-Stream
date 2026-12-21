@@ -49,5 +49,4 @@ object NuvioPrimitives {
     val trakt = Color(0xFFED1C24)
     val tmdb = Color(0xFF01B4E4)
     val imdb = Color(0xFFF5C518)
-    val mdblist = Color(0xFF7DD3FC)
 }

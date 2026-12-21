@@ -15,7 +15,6 @@ REQUIRED = {
     "libdav1dJNI.so",
     "libnuvio_engine.so",
     "libnuviothumb.so",
-    "libmpv.so",
     "libmediainfo.so",
     "libquickjs.so",
 }

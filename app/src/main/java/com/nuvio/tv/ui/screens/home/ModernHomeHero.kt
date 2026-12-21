@@ -393,8 +393,6 @@ internal fun HeroTitleBlock(
     portraitMode: Boolean,
     descriptionMaxLines: Int,
     showImdbRatings: Boolean,
-    mdbListShowOnHero: Boolean = false,
-    mdbListRatingOrder: List<String> = com.nuvio.tv.domain.model.MDBListSettings.DEFAULT_RATING_ORDER,
     trailerPlaying: () -> Boolean = { false },
     descriptionAutoScrollEnabled: Boolean = false,
     modifier: Modifier = Modifier
@@ -442,8 +440,6 @@ internal fun HeroTitleBlock(
             portraitMode = portraitMode,
             descriptionMaxLines = descriptionMaxLines,
             showImdbRatings = showImdbRatings,
-            mdbListShowOnHero = mdbListShowOnHero,
-            mdbListRatingOrder = mdbListRatingOrder,
             trailerPlaying = trailerPlaying,
             descriptionAutoScrollEnabled = descriptionAutoScrollEnabled
         )
@@ -458,8 +454,6 @@ private fun HeroTitleContent(
     portraitMode: Boolean,
     descriptionMaxLines: Int,
     showImdbRatings: Boolean,
-    mdbListShowOnHero: Boolean = false,
-    mdbListRatingOrder: List<String> = com.nuvio.tv.domain.model.MDBListSettings.DEFAULT_RATING_ORDER,
     trailerPlaying: () -> Boolean = { false },
     descriptionAutoScrollEnabled: Boolean = false
 ) {
@@ -567,11 +561,9 @@ private fun HeroTitleContent(
         val secondaryDetails = secondaryMeta.details
         val hasSecondaryBadge = ageRatingBadge != null || statusBadge != null
         val hasImdbRatingForLayout = !preview.imdbText.isNullOrBlank()
-        val hasMdbListRatings = mdbListShowOnHero && preview.mdbListRatings != null && !preview.mdbListRatings.isEmpty()
-        // When MDBList ratings are shown, don't reserve space for standalone IMDb badge.
-        val reserveImdbInPrimary = !hasMdbListRatings && !preview.isSeries && !hasSecondaryBadge && hasImdbRatingForLayout
+        val reserveImdbInPrimary = !preview.isSeries && !hasSecondaryBadge && hasImdbRatingForLayout
         val reserveImdbInPrimaryWithHighlight = reserveImdbInPrimary && secondaryHighlightText == null
-        val reserveImdbInSecondary = !hasMdbListRatings && hasImdbRatingForLayout &&
+        val reserveImdbInSecondary = hasImdbRatingForLayout &&
             (preview.isSeries || hasSecondaryBadge || secondaryHighlightText != null)
         val showImdbInPrimaryWithHighlight = showImdbRatings && reserveImdbInPrimaryWithHighlight
         val showImdbInSecondary = showImdbRatings && reserveImdbInSecondary
@@ -655,13 +647,13 @@ private fun HeroTitleContent(
             }
         }
 
-        if (secondaryHighlightText != null || ageRatingBadge != null || reserveImdbInSecondary || statusBadge != null || secondaryDetails.isNotEmpty() || hasMdbListRatings) {
+        if (secondaryHighlightText != null || ageRatingBadge != null || reserveImdbInSecondary || statusBadge != null || secondaryDetails.isNotEmpty()) {
             val semiBoldLabelMedium = remember(labelMedium) { labelMedium.copy(fontWeight = FontWeight.SemiBold) }
             val secondaryTrailingContent: @Composable () -> Unit = {
-                if (secondaryHighlightText != null && (hasSecondaryBadge || reserveImdbInSecondary || secondaryDetails.isNotEmpty() || hasMdbListRatings)) {
+                if (secondaryHighlightText != null && (hasSecondaryBadge || reserveImdbInSecondary || secondaryDetails.isNotEmpty())) {
                     HeroMetaDivider(
                         scale = metaScale,
-                        visible = hasSecondaryBadge || showImdbInSecondary || secondaryDetails.isNotEmpty() || hasMdbListRatings
+                        visible = hasSecondaryBadge || showImdbInSecondary || secondaryDetails.isNotEmpty()
                     )
                 }
                 if (ageRatingBadge != null && statusBadge != null) {
@@ -687,10 +679,10 @@ private fun HeroTitleContent(
                         )
                     }
                 }
-                if ((ageRatingBadge != null || statusBadge != null) && (reserveImdbInSecondary || secondaryDetails.isNotEmpty() || hasMdbListRatings)) {
+                if ((ageRatingBadge != null || statusBadge != null) && (reserveImdbInSecondary || secondaryDetails.isNotEmpty())) {
                     HeroMetaDivider(
                         scale = metaScale,
-                        visible = showImdbInSecondary || secondaryDetails.isNotEmpty() || hasMdbListRatings
+                        visible = showImdbInSecondary || secondaryDetails.isNotEmpty()
                     )
                 }
                 if (reserveImdbInSecondary) {
@@ -720,16 +712,6 @@ private fun HeroTitleContent(
                     if (index < secondaryDetails.lastIndex) {
                         HeroMetaDivider(metaScale)
                     }
-                }
-                if (showImdbRatings && hasMdbListRatings) {
-                    if (showImdbInSecondary || secondaryDetails.isNotEmpty()) {
-                        HeroMetaDivider(metaScale)
-                    }
-                    com.nuvio.tv.ui.components.MDBListRatingsRow(
-                        ratings = preview.mdbListRatings!!,
-                        maxItems = 3,
-                        order = mdbListRatingOrder
-                    )
                 }
             }
             if (isCompactHero) {

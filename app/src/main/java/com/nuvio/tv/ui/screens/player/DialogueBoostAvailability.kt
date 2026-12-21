@@ -5,34 +5,27 @@ enum class DialogueBoostState {
     AVAILABLE,
     PASSTHROUGH,
     STEREO_TRACK,
-    MIXED_TO_STEREO,
-    MPV_MULTICHANNEL
+    MIXED_TO_STEREO
 }
 
 /**
  * Dialogue boost raises the centre channel, so it needs the separate channels in decoded sound:
  * the FFmpeg downmix applies it while mixing to stereo, and the PCM processor applies it to 5.1
- * and 7.1 output. On mpv it goes into mpv's own downmix to stereo.
+ * and 7.1 output.
  *
  * @param trackChannels channel count of the selected track, 0 when unknown
  * @param pcmChannels channel count of the decoded PCM the processor last saw, 0 when unknown
- * @param mpvOutputChannels channel count mpv sends to the device, 0 when unknown
  */
 internal fun dialogueBoostState(
-    isMpv: Boolean,
     isBypassing: Boolean,
     trackChannels: Int,
     ffmpegDownmixActive: Boolean,
     pcmChannels: Int,
-    mpvOutputChannels: Int,
     ffmpegAc3DspActive: Boolean = false
 ): DialogueBoostState {
-    if (!isMpv && ffmpegAc3DspActive) return DialogueBoostState.AVAILABLE
-    if (!isMpv && isBypassing) return DialogueBoostState.PASSTHROUGH
+    if (ffmpegAc3DspActive) return DialogueBoostState.AVAILABLE
+    if (isBypassing) return DialogueBoostState.PASSTHROUGH
     if (trackChannels in 1..2) return DialogueBoostState.STEREO_TRACK
-    if (isMpv) {
-        return if (mpvOutputChannels > 2) DialogueBoostState.MPV_MULTICHANNEL else DialogueBoostState.AVAILABLE
-    }
     if (ffmpegDownmixActive && trackChannels > 2) return DialogueBoostState.AVAILABLE
     if (PcmDynamics.centerChannelIndex(pcmChannels) >= 0) return DialogueBoostState.AVAILABLE
     return if (trackChannels > 2 || pcmChannels in 1..2) {

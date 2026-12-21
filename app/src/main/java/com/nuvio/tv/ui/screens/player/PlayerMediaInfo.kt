@@ -20,7 +20,7 @@ data class PlayerMediaInfo(
     val audioTrackId: String? = null,
     val audioLanguage: String? = null,
     val hdr: List<String> = emptyList(),
-    /** False until the player knows the transfer, as mpv only does once it decodes a frame; until then no SDR. */
+    /** False until the player knows the transfer; until then no SDR. */
     val hdrKnown: Boolean = false,
     val bitDepth: Int? = null
 ) {
@@ -29,17 +29,14 @@ data class PlayerMediaInfo(
         get() = videoWidth != null && audioCodec != null && audioChannels != null
 }
 
-internal fun PlayerRuntimeController.playerMediaInfo(): PlayerMediaInfo =
-    if (isUsingMpvEngine()) {
-        mpvView?.readPlayerMediaInfo() ?: PlayerMediaInfo()
-    } else {
-        val player = _exoPlayer
-        // The decoders' formats arrive with the first data; the selected tracks are known before that.
-        exoMediaInfo(
-            player?.videoFormat ?: player?.selectedTrackFormat(C.TRACK_TYPE_VIDEO),
-            player?.audioFormat ?: player?.selectedTrackFormat(C.TRACK_TYPE_AUDIO)
-        )
-    }
+internal fun PlayerRuntimeController.playerMediaInfo(): PlayerMediaInfo {
+    val player = _exoPlayer
+    // The decoders' formats arrive with the first data; the selected tracks are known before that.
+    return exoMediaInfo(
+        player?.videoFormat ?: player?.selectedTrackFormat(C.TRACK_TYPE_VIDEO),
+        player?.audioFormat ?: player?.selectedTrackFormat(C.TRACK_TYPE_AUDIO)
+    )
+}
 
 /** The one selected track of [type]; null for an adaptive group, where the variant playing is not known yet. */
 private fun Player.selectedTrackFormat(type: Int): Format? {
@@ -63,34 +60,6 @@ internal fun urlFileName(url: String?): String? = url
 internal fun PlayerRuntimeController.playingReleaseText(): String =
     listOfNotNull(currentFilename, _uiState.value.currentStreamName, currentStreamDescription)
         .joinToString(" ")
-
-internal fun mpvMediaInfo(property: (String) -> String?): PlayerMediaInfo {
-    val gamma = property("video-params/gamma")
-    return PlayerMediaInfo(
-        videoCodec = property("current-tracks/video/codec")?.let(::mpvCodecLabel),
-        // Decoded values once there are frames; the file's own track values before that.
-        videoWidth = mpvInt(property, "video-params/w") ?: mpvInt(property, "current-tracks/video/demux-w"),
-        videoHeight = mpvInt(property, "video-params/h") ?: mpvInt(property, "current-tracks/video/demux-h"),
-        audioCodec = property("current-tracks/audio/codec")?.let(::mpvCodecLabel),
-        audioProfiles = listOfNotNull(property("current-tracks/audio/codec-profile")),
-        audioChannels = mpvInt(property, "audio-params/channel-count")
-            ?: mpvInt(property, "current-tracks/audio/demux-channel-count"),
-        audioTrackId = property("current-tracks/audio/id"),
-        audioLanguage = property("current-tracks/audio/lang"),
-        hdr = buildList {
-            if (!property("current-tracks/video/dolby-vision-profile").isNullOrBlank()) add("DV")
-            when (gamma) {
-                "pq" -> add("HDR10")
-                "hlg" -> add("HLG")
-            }
-        },
-        hdrKnown = gamma != null,
-        bitDepth = property("video-params/pixelformat")?.let(::mpvBitDepth)
-    )
-}
-
-private fun mpvInt(property: (String) -> String?, name: String): Int? =
-    property(name)?.toIntOrNull()?.takeIf { it > 0 }
 
 private fun exoMediaInfo(video: Format?, audio: Format?): PlayerMediaInfo =
     PlayerMediaInfo(
@@ -186,25 +155,3 @@ internal fun Format.dynamicRangeKnown(): Boolean =
         sampleMimeType !in HDR_CAPABLE_VIDEO
 
 private val HDR_CAPABLE_VIDEO = setOf(MimeTypes.VIDEO_H265, MimeTypes.VIDEO_AV1, MimeTypes.VIDEO_VP9)
-
-private fun mpvBitDepth(pixelFormat: String): Int? = when {
-    pixelFormat.contains("12") -> 12
-    pixelFormat.contains("10") -> 10
-    else -> null
-}
-
-private fun mpvCodecLabel(codec: String): String? =
-    when (val c = codec.trim().lowercase()) {
-        "" -> null
-        "h264" -> "AVC"
-        "ac3" -> "AC-3"
-        "eac3" -> "E-AC-3"
-        "truehd" -> "TrueHD"
-        "opus" -> "Opus"
-        "vorbis" -> "Vorbis"
-        "dts" -> "DTS"
-        else -> when {
-            c.startsWith("pcm") -> "PCM"
-            else -> codec.trim().uppercase()
-        }
-    }

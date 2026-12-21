@@ -50,12 +50,12 @@ internal fun audioTrackRowText(
     return AudioTrackRowText(title = title, subtitle = subtitle)
 }
 
-/** ExoPlayer codec names pass through; mpv's FFmpeg names get the same spelling ExoPlayer uses. */
+/** ExoPlayer codec names pass through; PCM variants display as "PCM". */
 internal fun audioCodecDisplayName(codec: String?): String? {
     val raw = codec?.trim()?.takeIf { it.isNotEmpty() } ?: return null
     val lower = raw.lowercase()
     if (lower.startsWith("pcm_")) return "PCM"
-    return MPV_CODEC_NAMES[lower] ?: raw
+    return raw
 }
 
 internal fun sampleRateLabel(sampleRate: Int): String? {
@@ -77,18 +77,3 @@ internal fun trackRoleFromRoleFlags(roleFlags: Int, containerMimeType: String?):
 
 private val COMMENTARY_HINTS = listOf("comment", "coment", "komment", "koment")
 private val AUDIO_DESCRIPTION_HINTS = listOf("descri", "deskript", "narrat")
-
-private val MPV_CODEC_NAMES = mapOf(
-    "ac3" to "AC-3",
-    "eac3" to "E-AC-3",
-    "truehd" to "TrueHD",
-    "mlp" to "MLP",
-    "dts" to "DTS",
-    "aac" to "AAC",
-    "flac" to "FLAC",
-    "alac" to "ALAC",
-    "opus" to "Opus",
-    "vorbis" to "Vorbis",
-    "mp3" to "MP3",
-    "mp2" to "MP2"
-)

@@ -112,7 +112,7 @@ internal fun PlaybackSettingsSections(
                     PlaybackSection.SUBTITLES -> "Ngôn ngữ, cỡ chữ, màu sắc, phụ đề addon & chuyên sâu"
                     PlaybackSection.TTS -> "Tự đọc phụ đề tiếng Việt, giọng đọc, tốc độ & ấm tiếng"
                     PlaybackSection.STREAM_SELECTION -> "Chọn nguồn, tập tiếp theo, bỏ qua intro, giao diện phát & phím bấm"
-                    PlaybackSection.PLAYER -> "Chọn ExoPlayer / MPV, bộ đệm mạng & P2P"
+                    PlaybackSection.PLAYER -> "Trình phát, bộ đệm mạng & P2P"
                     else -> stringResource(section.description)
                 }
                 SettingsCollapsibleSection(
@@ -240,9 +240,7 @@ private fun PlaybackSectionContent(
                 expanded = networkExpanded,
                 onToggle = { networkExpanded = !networkExpanded }
             ) {
-                if (playerSettings.usesExoPlayerEngine) {
-                    PlaybackBufferNetworkSection(playerSettings, onUpdate, onMemorySettingChanged)
-                }
+                PlaybackBufferNetworkSection(playerSettings, onUpdate, onMemorySettingChanged)
                 PlaybackP2pSection(p2p, onUpdate, onOpenDialog, onClearTorrentCache)
             }
         }
@@ -375,14 +373,6 @@ internal fun PlaybackSettingsDialogs(
             currentPreference = settings.playerPreference,
             onPreferenceSelected = { preference ->
                 onUpdate { setPlayerPreference(preference) }
-                onDismiss()
-            },
-            onDismiss = onDismiss
-        )
-        PlaybackDialog.INTERNAL_ENGINE -> InternalPlayerEngineDialog(
-            currentEngine = settings.internalPlayerEngine,
-            onEngineSelected = { engine ->
-                onUpdate { setInternalPlayerEngine(engine) }
                 onDismiss()
             },
             onDismiss = onDismiss

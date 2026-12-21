@@ -94,10 +94,8 @@ private fun PlayerRuntimeController.samplePausedOutput(player: ExoPlayer): Pause
 private fun PlayerRuntimeController.pausedOutputCheckApplies(player: ExoPlayer): Boolean {
     return _exoPlayer === player &&
         !isReleasingPlayer &&
-        !isUsingMpvEngine() &&
         userPausedManually &&
         !scrubHoldPaused &&
-        partyBridge?.inParty != true &&
         !player.playWhenReady &&
         player.isCurrentMediaItemSeekable &&
         player.playbackState == Player.STATE_READY

@@ -1,6 +1,5 @@
 package com.nuvio.tv.ui.screens.settings
 
-import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.data.local.PlayerSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,18 +19,16 @@ class SettingsStructureTest {
                 PlaybackSection.STREAM_SELECTION,
                 PlaybackSection.PLAYER
             ),
-            visiblePlaybackSections(PlayerSettings(internalPlayerEngine = InternalPlayerEngine.EXOPLAYER))
+            visiblePlaybackSections(PlayerSettings())
         )
     }
 
     @Test
     fun `buffer and network is consolidated inside player section`() {
-        val exo = visiblePlaybackSections(PlayerSettings(internalPlayerEngine = InternalPlayerEngine.EXOPLAYER))
-        val mpv = visiblePlaybackSections(PlayerSettings(internalPlayerEngine = InternalPlayerEngine.MVP_PLAYER))
-        assertTrue(PlaybackSection.PLAYER in exo)
-        assertTrue(PlaybackSection.PLAYER in mpv)
-        assertFalse(PlaybackSection.BUFFER_NETWORK in exo)
-        assertFalse(PlaybackSection.P2P in exo)
+        val sections = visiblePlaybackSections(PlayerSettings())
+        assertTrue(PlaybackSection.PLAYER in sections)
+        assertFalse(PlaybackSection.BUFFER_NETWORK in sections)
+        assertFalse(PlaybackSection.P2P in sections)
     }
 
     @Test

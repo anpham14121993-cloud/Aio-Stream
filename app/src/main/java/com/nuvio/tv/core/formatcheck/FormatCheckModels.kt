@@ -47,15 +47,14 @@ data class FormatClip(
     fun questionFor(settings: FormatCheckSettings) = if (decodedByApp(settings)) questionWhenDecoded else question
 }
 
-enum class FormatVerdict { PLAYED, PLAYED_SLOW, PLAYED_MPV, CONFIRMED, NOT_AS_EXPECTED, FAILED, NOT_TESTED }
+enum class FormatVerdict { PLAYED, PLAYED_SLOW, CONFIRMED, NOT_AS_EXPECTED, FAILED, NOT_TESTED }
 
 enum class DolbyVisionRoute { NATIVE_FEL, CONVERTED, STRIPPED }
 
-enum class FormatSettingNote { TUNNELING, MAIN_PLAYER_USED, AUDIO_OFF, NO_PASSTHROUGH, FORCE_AC3, DV_MODE, DV5_CONVERT, HDR10_PLUS_STRIPPED, CLOSED_APP_LAST_RUN }
+enum class FormatSettingNote { TUNNELING, AUDIO_OFF, NO_PASSTHROUGH, FORCE_AC3, DV_MODE, DV5_CONVERT, HDR10_PLUS_STRIPPED, CLOSED_APP_LAST_RUN }
 
 data class FormatCheckSettings(
     val tunneling: Boolean = false,
-    val mpvChosen: Boolean = false,
     val forceAc3: Boolean = false,
     val dolbyVisionNotAuto: Boolean = false,
     val dv5Convert: Boolean = false,
@@ -74,7 +73,6 @@ object FormatCheckSettingNotes {
     private val HDR10_PLUS = "fc08"
 
     fun forClip(clip: FormatClip, settings: FormatCheckSettings): List<FormatSettingNote> = buildList {
-        if (settings.mpvChosen) add(FormatSettingNote.MAIN_PLAYER_USED)
         if (settings.tunneling) add(FormatSettingNote.TUNNELING)
         clip.audioRoute?.let { route ->
             if (!clip.decodedByApp(settings)) {
@@ -94,7 +92,6 @@ data class ClipObservation(
     val error: String? = null,
     val decoder: String? = null,
     val droppedFrames: Int = 0,
-    val movedToMpv: Boolean = false,
     val passthrough: Boolean? = null,
     val dolbyVisionRoute: DolbyVisionRoute? = null
 )
@@ -123,7 +120,6 @@ object FormatCheckVerdicts {
     fun of(observation: ClipObservation, audioOnly: Boolean = false, dolbyVision: Boolean = false): FormatVerdict = when {
         !observation.firstFrame -> FormatVerdict.FAILED
         observation.error != null -> FormatVerdict.FAILED
-        observation.movedToMpv -> FormatVerdict.PLAYED_MPV
         dolbyVision && observation.dolbyVisionRoute == DolbyVisionRoute.STRIPPED -> FormatVerdict.NOT_AS_EXPECTED
         !audioOnly && observation.droppedFrames >= SLOW_DROPPED_FRAMES -> FormatVerdict.PLAYED_SLOW
         else -> FormatVerdict.PLAYED
@@ -147,7 +143,7 @@ object FormatCheckVerdicts {
     fun isFine(verdict: FormatVerdict) = verdict == FormatVerdict.PLAYED || verdict == FormatVerdict.CONFIRMED
 
     fun isCatch(verdict: FormatVerdict) = verdict == FormatVerdict.PLAYED_SLOW ||
-        verdict == FormatVerdict.PLAYED_MPV || verdict == FormatVerdict.NOT_AS_EXPECTED
+        verdict == FormatVerdict.NOT_AS_EXPECTED
 
     fun canTestAgain(verdict: FormatVerdict) = !isFine(verdict)
 }

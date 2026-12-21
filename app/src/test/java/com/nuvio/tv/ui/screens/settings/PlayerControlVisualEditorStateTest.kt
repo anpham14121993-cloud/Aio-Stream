@@ -26,21 +26,6 @@ class PlayerControlVisualEditorStateTest {
         assertSame(s.draft, s.beginMove().cancelMove().draft)
         assertNull(s.beginMove().place().draft.layout); assertEquals("v9|future", s.beginMove().place().draft.snapshot.serialized)
     }
-    @Test fun `moving past a report button the build does not draw takes one press and keeps its saved slot`() {
-        val engine = PlayerControlAction.ENGINE; val report = PlayerControlAction.REPORT
-        fun right(s: PlayerControlVisualEditorState) = s.draft.preview.entries.filter { it.group == PlayerControlGroup.RIGHT }.map { it.action }
-        val draft = PlayerControlLayoutDraft(PlayerControlLayoutSnapshot(1, null, null))
-        val hidden = PlayerControlVisualEditorState(draft, offered = PlayerControlAction.offered(reportsAvailable = false)).select(engine).beginMove()
-        val before = right(hidden)
-        assertEquals(listOf(engine, report, info), before.takeLast(3))
-        val moved = hidden.step(1)
-        assertEquals(listOf(info, report, engine), right(moved).takeLast(3))
-        assertEquals(before.indexOf(report), right(moved).indexOf(report))
-        assertEquals(before, right(moved.step(-1)))
-        assertTrue(moved.draft.layout!!.encode().contains("report,right,1"))
-        val shown = PlayerControlVisualEditorState(draft, offered = PlayerControlAction.offered(reportsAvailable = true)).select(engine).beginMove()
-        assertEquals(listOf(report, engine, info), right(shown.step(1)).takeLast(3))
-    }
     @Test fun `leftmost boundary is a no op preserving original defaults`() {
         val s = original().beginMove(); assertSame(s, s.step(-1)); assertNull(s.step(-1).draft.layout)
     }
@@ -69,9 +54,9 @@ class PlayerControlVisualEditorStateTest {
         val restored = moved.cancelMove(); assertSame(prior.draft, restored.draft); assertSame(prior.draft.snapshot, restored.draft.snapshot)
         assertFalse(restored.moving)
     }
-    @Test fun `hidden controls move without becoming visible and all sixteen remain editable`() {
+    @Test fun `hidden controls move without becoming visible and all actions remain editable`() {
         var s = original().select(info).beginMove()
-        repeat(14) { s = s.step(-1) }
+        repeat(10) { s = s.step(-1) }
         assertEquals(PlayerControlGroup.CENTRE, group(s, info)); assertFalse(s.draft.preview.entries.single { it.action == info }.visible)
         assertEquals(PlayerControlAction.entries.toSet(), s.draft.preview.entries.map { it.action }.toSet())
     }

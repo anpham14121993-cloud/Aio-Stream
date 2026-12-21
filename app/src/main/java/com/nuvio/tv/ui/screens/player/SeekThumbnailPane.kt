@@ -362,7 +362,7 @@ internal fun seekThumbnailHintCovered(state: PlayerUiState): Boolean =
     state.showPauseOverlay || state.showSourcesPanel || state.showEpisodesPanel || state.showChaptersPanel ||
         state.showAudioOverlay || state.showSubtitleOverlay || state.showSubtitleStylePanel ||
         state.showSubtitleTimingDialog || state.showSubtitleDelayOverlay || state.showSpeedDialog ||
-        state.showMoreDialog || state.showStreamInfoOverlay || state.showPartyPanel ||
+        state.showMoreDialog || state.showStreamInfoOverlay ||
         state.postPlayMode != null
 
 /** While paused on a small box, shows how far a 4K title's thumbnails are. */

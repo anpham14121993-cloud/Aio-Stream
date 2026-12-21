@@ -162,7 +162,6 @@ android {
         buildConfigField("String", "IMDB_TAPFRAME_API_BASE_URL", "\"${localProperties.getProperty("IMDB_TAPFRAME_API_BASE_URL", "")}\"")
         buildConfigField("String", "SIMKL_CLIENT_ID", buildConfigString(resolveProperty(devProperties, localProperties, "SIMKL_CLIENT_ID")))
         buildConfigField("String", "SIMKL_APP_NAME", buildConfigString(resolveProperty(devProperties, localProperties, "SIMKL_APP_NAME", "nuvio")))
-        buildConfigField("String", "MDBLIST_API_KEY", buildConfigString(resolveProperty(devProperties, localProperties, "MDBLIST_API_KEY", env("MDBLIST_API_KEY") ?: "")))
         buildConfigField("String", "TMDB_API_KEY", buildConfigString(resolveProperty(devProperties, localProperties, "TMDB_API_KEY", env("TMDB_API_KEY") ?: "b97222227e0440713868b5d5b71898b0")))
         buildConfigField("String", "TMDB_FALLBACK_API_KEY", buildConfigString(resolveProperty(devProperties, localProperties, "TMDB_FALLBACK_API_KEY", env("TMDB_FALLBACK_API_KEY") ?: "c8af09ffecd8ade9a74ba402c4d27485")))
         buildConfigField("String", "TVDB_API_KEY", "\"${localProperties.getProperty("TVDB_API_KEY", "")}\"")
@@ -558,7 +557,6 @@ dependencies {
     // Local nextlib-mediainfo fork (static FFmpeg; no libav*.so in final AAR)
     implementation(files("libs/nextlib-mediainfo-local.aar"))
     implementation(libs.onnxruntime.android)
-    implementation("io.github.abdallahmehiz:mpv-android-lib:0.1.12")
     implementation("dev.chrisbanes.haze:haze-android:1.7.2") {
         exclude(group = "org.jetbrains.compose.ui")
         exclude(group = "org.jetbrains.compose.foundation")
@@ -581,7 +579,6 @@ dependencies {
     implementation(libs.supabase.auth)
     implementation(libs.supabase.postgrest)
     implementation(libs.supabase.storage)
-    implementation(libs.supabase.realtime)
     implementation(libs.ktor.client.okhttp)
 
     // Kotlinx Serialization

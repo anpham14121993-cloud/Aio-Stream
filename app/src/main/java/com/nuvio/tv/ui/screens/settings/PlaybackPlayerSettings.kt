@@ -5,7 +5,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.nuvio.tv.R
 import com.nuvio.tv.data.local.AutoSkipSegmentType
-import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.data.local.PlayerPreference
 import com.nuvio.tv.data.local.PlayerSettings
 
@@ -23,29 +22,6 @@ internal fun PlaybackPlayerSection(
         subtitle = null,
         value = playerPreferenceLabel(settings.playerPreference),
         onClick = { onOpenDialog(PlaybackDialog.PLAYER_PREFERENCE) }
-    )
-    SettingsActionRow(
-        title = stringResource(R.string.playback_internal_player_engine),
-        subtitle = null,
-        value = internalEngineLabel(settings.internalPlayerEngine),
-        enabled = !usesExternalPlayer,
-        onClick = { onOpenDialog(PlaybackDialog.INTERNAL_ENGINE) }
-    )
-    // Excludes falling back to the next source: both react to the same failure. Only the switch
-    // that is off is locked, so both stay reachable if both ended up on.
-    val blockedBySourceFallback = settings.streamAutoPlayFallbackActive && !settings.autoSwitchInternalPlayerOnError
-    SettingsToggleRow(
-        title = stringResource(R.string.playback_auto_switch_internal_player_on_error),
-        subtitle = stringResource(
-            if (blockedBySourceFallback) {
-                R.string.playback_auto_switch_internal_player_blocked_by_fallback
-            } else {
-                R.string.playback_auto_switch_internal_player_on_error_sub
-            }
-        ),
-        checked = settings.autoSwitchInternalPlayerOnError,
-        onToggle = { onUpdate { setAutoSwitchInternalPlayerOnError(!settings.autoSwitchInternalPlayerOnError) } },
-        enabled = !usesExternalPlayer && !blockedBySourceFallback
     )
     if (!usesExternalPlayer) {
         SettingsToggleRow(
@@ -210,13 +186,6 @@ private fun playerPreferenceLabel(preference: PlayerPreference): String = when (
 }
 
 @Composable
-private fun internalEngineLabel(engine: InternalPlayerEngine): String = when (engine) {
-    InternalPlayerEngine.EXOPLAYER -> stringResource(R.string.playback_engine_exoplayer)
-    InternalPlayerEngine.MVP_PLAYER -> stringResource(R.string.playback_engine_mvplayer)
-    InternalPlayerEngine.AUTO -> stringResource(R.string.playback_player_auto)
-}
-
-@Composable
 internal fun PlayerPreferenceDialog(
     currentPreference: PlayerPreference,
     onPreferenceSelected: (PlayerPreference) -> Unit,
@@ -233,41 +202,6 @@ internal fun PlayerPreferenceDialog(
         options = options,
         selectedValue = currentPreference,
         onOptionSelected = onPreferenceSelected,
-        onDismiss = onDismiss,
-        width = 420.dp,
-        maxHeight = 320.dp
-    )
-}
-
-@Composable
-internal fun InternalPlayerEngineDialog(
-    currentEngine: InternalPlayerEngine,
-    onEngineSelected: (InternalPlayerEngine) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val options = listOf(
-        SettingsPickerOption(
-            InternalPlayerEngine.EXOPLAYER,
-            stringResource(R.string.playback_engine_exoplayer),
-            stringResource(R.string.playback_engine_exoplayer_desc)
-        ),
-        SettingsPickerOption(
-            InternalPlayerEngine.MVP_PLAYER,
-            stringResource(R.string.playback_engine_mvplayer),
-            stringResource(R.string.playback_engine_mvplayer_desc)
-        ),
-        SettingsPickerOption(
-            InternalPlayerEngine.AUTO,
-            stringResource(R.string.playback_player_auto),
-            stringResource(R.string.playback_player_auto_desc)
-        )
-    )
-
-    SettingsSingleChoiceDialog(
-        title = stringResource(R.string.playback_internal_player_engine),
-        options = options,
-        selectedValue = currentEngine,
-        onOptionSelected = onEngineSelected,
         onDismiss = onDismiss,
         width = 420.dp,
         maxHeight = 320.dp

@@ -838,8 +838,6 @@ fun ModernHomeContent(
                             poster = enrichedItem.poster,
                             backdrop = enrichedItem.backdropUrl,
                             imageUrl = heroCarouselItem?.heroPreview?.imageUrl,
-                            mdbListRatings = enrichedItem.mdbListRatings,
-                            mdbListRatingOrder = enrichedItem.mdbListRatingOrder,
                             frozenBackdropUrl = heroCarouselItem?.heroPreview?.frozenBackdropUrl,
                             frozenLogoUrl = heroCarouselItem?.heroPreview?.frozenLogoUrl
                         )
@@ -1196,8 +1194,6 @@ fun ModernHomeContent(
                     onFirstFrameRendered = onFirstFrameRenderedLambda,
                     portraitMode = !useLandscapePosters,
                     showImdbRatings = uiState.homeImdbRatingsVisibility.showRatings,
-                    mdbListShowOnHero = uiState.mdbListShowOnHero,
-                    mdbListRatingOrder = uiState.mdbListRatingOrder,
                     trailerShowing = heroTrailerShowing,
                     descriptionMaxLines = heroDescriptionMaxLines,
                     descriptionAutoScrollEnabled = uiState.heroDescriptionAutoScrollEnabled,
@@ -1215,8 +1211,6 @@ fun ModernHomeContent(
                         com.nuvio.tv.ui.components.HeroCarousel(
                             items = mobileHeroItems.asStable(),
                             showImdbRatings = uiState.homeImdbRatingsVisibility.showRatings,
-                            mdbListShowOnHero = uiState.mdbListShowOnHero,
-                            mdbListRatingOrder = uiState.mdbListRatingOrder,
                             descriptionAutoScrollEnabled = uiState.heroDescriptionAutoScrollEnabled,
                             onItemClick = { item ->
                                 onNavigateToDetail(item.id, item.apiType, "")
@@ -1245,8 +1239,6 @@ fun ModernHomeContent(
                                 onFirstFrameRendered = onFirstFrameRenderedLambda,
                                 portraitMode = !useLandscapePosters,
                                 showImdbRatings = uiState.homeImdbRatingsVisibility.showRatings,
-                                mdbListShowOnHero = uiState.mdbListShowOnHero,
-                                mdbListRatingOrder = uiState.mdbListRatingOrder,
                                 trailerShowing = heroTrailerShowing,
                                 descriptionMaxLines = heroDescriptionMaxLines,
                                 descriptionAutoScrollEnabled = uiState.heroDescriptionAutoScrollEnabled,
@@ -1507,8 +1499,6 @@ private fun ModernHomeHero(
     onFirstFrameRendered: () -> Unit,
     portraitMode: Boolean,
     showImdbRatings: Boolean,
-    mdbListShowOnHero: Boolean,
-    mdbListRatingOrder: List<String>,
     trailerShowing: () -> Boolean,
     descriptionMaxLines: Int,
     descriptionAutoScrollEnabled: Boolean,
@@ -1537,8 +1527,6 @@ private fun ModernHomeHero(
         logoPending = { heroSceneState().logoPending },
         portraitMode = portraitMode,
         showImdbRatings = showImdbRatings,
-        mdbListShowOnHero = mdbListShowOnHero,
-        mdbListRatingOrder = mdbListRatingOrder,
         trailerPlaying = {
             val state = heroSceneState()
             trailerShowing() && !state.featheredTrailer && state.fullScreenBackdrop

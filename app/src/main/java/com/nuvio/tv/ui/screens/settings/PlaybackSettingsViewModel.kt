@@ -8,7 +8,6 @@ import com.nuvio.tv.data.local.DeviceLocalPlayerPreferences
 import com.nuvio.tv.data.local.LibassRenderScale
 import com.nuvio.tv.data.local.LibassRenderType
 import com.nuvio.tv.data.local.LibassRenderMode
-import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.data.local.Dv7HandlingMode
 import com.nuvio.tv.data.local.SurroundFormatMode
 import com.nuvio.tv.data.local.SurroundChannelTarget
@@ -28,8 +27,6 @@ import com.nuvio.tv.data.local.StreamAutoPlayMode
 import com.nuvio.tv.data.local.StreamAutoPlaySource
 import com.nuvio.tv.data.local.AudioOutputChannels
 import com.nuvio.tv.data.local.AutoSkipSegmentType
-import com.nuvio.tv.data.local.MpvHardwareDecodeMode
-import com.nuvio.tv.data.local.MpvDirectDecodeMode
 import com.nuvio.tv.data.local.SubtitleOrganizationMode
 import com.nuvio.tv.data.local.TrailerSettings
 import com.nuvio.tv.data.local.TrailerSettingsDataStore
@@ -102,14 +99,6 @@ class PlaybackSettingsViewModel @Inject constructor(
         playerSettingsDataStore.setPlayerPreference(preference)
     }
 
-    suspend fun setInternalPlayerEngine(engine: InternalPlayerEngine) {
-        playerSettingsDataStore.setInternalPlayerEngine(engine)
-    }
-
-    suspend fun setAutoSwitchInternalPlayerOnError(enabled: Boolean) {
-        playerSettingsDataStore.setAutoSwitchInternalPlayerOnError(enabled)
-    }
-
     suspend fun setExternalPlayerForwardSubtitles(enabled: Boolean) {
         playerSettingsDataStore.setExternalPlayerForwardSubtitles(enabled)
     }
@@ -170,10 +159,6 @@ class PlaybackSettingsViewModel @Inject constructor(
 
     suspend fun setAc3FallbackToEac3(enabled: Boolean) {
         playerSettingsDataStore.setAc3FallbackToEac3(enabled)
-    }
-
-    suspend fun setMpvAc3TranscodeEnabled(enabled: Boolean) {
-        playerSettingsDataStore.setMpvAc3TranscodeEnabled(enabled)
     }
 
     suspend fun setAc3TranscodeStereoUpmix(enabled: Boolean) {
@@ -383,19 +368,6 @@ class PlaybackSettingsViewModel @Inject constructor(
         playerSettingsDataStore.setFrameRateMatchingMode(FrameRateMatchingMode.OFF)
         playerSettingsDataStore.setResolutionMatchingEnabled(false)
     }
-
-    suspend fun setMpvHardwareDecodeMode(mode: MpvHardwareDecodeMode) {
-        playerSettingsDataStore.setMpvHardwareDecodeMode(mode)
-    }
-
-    suspend fun setMpvDirectDecodeMode(mode: MpvDirectDecodeMode) {
-        playerSettingsDataStore.setMpvDirectDecodeMode(mode)
-    }
-
-    suspend fun setMpvHi10pGnextSoftwareFallbackEnabled(enabled: Boolean) {
-        playerSettingsDataStore.setMpvHi10pGnextSoftwareFallbackEnabled(enabled)
-    }
-
 
     suspend fun setDv5ToDv81Enabled(enabled: Boolean) {
         playerSettingsDataStore.setDv5ToDv81Enabled(enabled)

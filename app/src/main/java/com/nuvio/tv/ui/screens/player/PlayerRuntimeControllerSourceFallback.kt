@@ -15,9 +15,7 @@ private const val SOURCE_FALLBACK_POLL_INTERVAL_MS = 500L
 
 /**
  * Treats a source that shows no first frame within the configured start-up time as failed, so it
- * falls back to the next matching source. It has an effect only where that fallback applies. It
- * runs for both engines; the mpv startup watchdog keeps its own limits, so whichever fires first
- * starts the fallback.
+ * falls back to the next matching source. It has an effect only where that fallback applies.
  */
 internal fun PlayerRuntimeController.scheduleSourceStartupTimeout() {
     sourceStartupTimeoutJob?.cancel()
@@ -52,13 +50,13 @@ internal fun PlayerRuntimeController.showErrorUnlessSourceFallback(errorMessage:
 /**
  * When the auto-selected source fails before playback starts, quietly plays the next source that
  * auto source selection would pick, up to the configured number of further sources. It never
- * applies to a source the user picked, and it excludes the engine switch on error.
+ * applies to a source the user picked.
  *
  * Returns `true` when a fallback was started and the error must not be shown yet.
  */
 internal fun PlayerRuntimeController.tryFallbackToNextSourceAfterError(errorMessage: String): Boolean {
     if (sourceFallbackJob?.isActive == true) return true
-    if (!streamAutoPlayFallbackActive || autoSwitchInternalPlayerOnErrorEnabled) return false
+    if (!streamAutoPlayFallbackActive) return false
     if (hasRenderedFirstFrame) return false
     val failedUrl = currentStreamUrl
     if (failedUrl.isBlank() || failedUrl != autoSelectedSourceUrl) return false

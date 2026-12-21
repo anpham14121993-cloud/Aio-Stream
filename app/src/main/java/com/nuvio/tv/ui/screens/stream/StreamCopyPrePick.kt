@@ -13,7 +13,6 @@ import com.nuvio.tv.core.player.thumbnail.CopySourceBooks
 import com.nuvio.tv.core.player.thumbnail.MemoryGovernor
 import com.nuvio.tv.core.player.thumbnail.SeekThumbnailPreferences
 import com.nuvio.tv.core.player.thumbnail.ThumbStore
-import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.data.local.PlayerPreference
 import com.nuvio.tv.data.local.PlayerSettings
 import com.nuvio.tv.data.mediaserver.ServerPlayback
@@ -136,8 +135,7 @@ internal class StreamCopyPrePick(
             prepare = SeekThumbnailPreferences.prepareMode(context),
             mode = SeekThumbnailPreferences.mode(context),
             exactIdentity = identity.isNotBlank(),
-            internalExoPlayer = player.playerPreference != PlayerPreference.EXTERNAL &&
-                player.internalPlayerEngine == InternalPlayerEngine.EXOPLAYER,
+            internalExoPlayer = player.playerPreference != PlayerPreference.EXTERNAL,
             listShown = streams.isNotEmpty(),
             picked = pickMade,
         )

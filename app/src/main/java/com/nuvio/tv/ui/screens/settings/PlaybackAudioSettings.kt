@@ -53,7 +53,6 @@ internal fun PlaybackAudioSection(
     onOpenDialog: (PlaybackDialog) -> Unit
 ) {
     val enabled = settings.playerPreference != PlayerPreference.EXTERNAL
-    val isExoEngine = settings.usesExoPlayerEngine
 
     SettingsNote(text = stringResource(R.string.audio_passthrough_info))
 
@@ -81,15 +80,13 @@ internal fun PlaybackAudioSection(
         onClick = { onOpenDialog(PlaybackDialog.SECONDARY_AUDIO_LANGUAGE) }
     )
 
-    if (isExoEngine) {
-        SettingsToggleRow(
-            title = stringResource(R.string.audio_skip_silence),
-            subtitle = stringResource(R.string.audio_skip_silence_sub),
-            checked = settings.skipSilence,
-            onToggle = { onUpdate { setSkipSilence(!settings.skipSilence) } },
-            enabled = enabled
-        )
-    }
+    SettingsToggleRow(
+        title = stringResource(R.string.audio_skip_silence),
+        subtitle = stringResource(R.string.audio_skip_silence_sub),
+        checked = settings.skipSilence,
+        onToggle = { onUpdate { setSkipSilence(!settings.skipSilence) } },
+        enabled = enabled
+    )
 
     SettingsToggleRow(
         title = stringResource(R.string.audio_remember_delay_per_device),
@@ -98,18 +95,6 @@ internal fun PlaybackAudioSection(
         onToggle = { onUpdate { setRememberAudioDelayPerDevice(!settings.rememberAudioDelayPerDevice) } },
         enabled = enabled
     )
-
-    if (settings.usesMpvEngine && com.nuvio.tv.ui.monolith.isTvFormFactor()) {
-        SettingsToggleRow(
-            title = stringResource(R.string.audio_mpv_ac3_transcode),
-            subtitle = stringResource(R.string.audio_mpv_ac3_transcode_sub),
-            checked = settings.mpvAc3TranscodeEnabled || settings.forceOpticalPassthrough,
-            onToggle = { onUpdate { setMpvAc3TranscodeEnabled(!settings.mpvAc3TranscodeEnabled) } },
-            enabled = enabled
-        )
-    }
-
-    if (!isExoEngine) return
 
     SettingsSectionLabel(text = stringResource(R.string.audio_advanced_section))
     SettingsNote(text = stringResource(R.string.audio_advanced_warning), tone = SettingsNoteTone.Warning)

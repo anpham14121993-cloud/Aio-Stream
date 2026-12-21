@@ -99,25 +99,20 @@ class AudioTrackRowTextTest {
     }
 
     @Test
-    fun `mpv codec names get the usual spelling`() {
-        assertEquals("AC-3", audioCodecDisplayName("ac3"))
-        assertEquals("E-AC-3", audioCodecDisplayName("eac3"))
-        assertEquals("TrueHD", audioCodecDisplayName("truehd"))
-        assertEquals("DTS", audioCodecDisplayName("dts"))
+    fun `audio codec display name normalizes PCM and passes through ExoPlayer names`() {
         assertEquals("PCM", audioCodecDisplayName("pcm_s24le"))
-        assertEquals("FLAC", audioCodecDisplayName("flac"))
         assertEquals("DTS-HD", audioCodecDisplayName("DTS-HD"))
-        assertEquals("wmapro", audioCodecDisplayName("wmapro"))
+        assertEquals("AC-3", audioCodecDisplayName("AC-3"))
         assertNull(audioCodecDisplayName(" "))
     }
 
     @Test
-    fun `mpv track with title`() {
+    fun `exo track with title`() {
         val track = TrackInfo(
             index = 1,
-            name = "Commentary by Ridley Scott (ac3 2ch)",
+            name = "Commentary by Ridley Scott (AC-3 2ch)",
             language = "eng",
-            codec = "ac3",
+            codec = "AC-3",
             channelCount = 2,
             title = "Commentary by Ridley Scott"
         )

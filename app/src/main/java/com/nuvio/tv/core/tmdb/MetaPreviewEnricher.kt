@@ -2,9 +2,6 @@ package com.nuvio.tv.core.tmdb
 
 import android.util.Log
 import com.nuvio.tv.core.util.ArcDispatchers
-import com.nuvio.tv.data.repository.MDBListRepository
-import com.nuvio.tv.domain.model.MDBListSettings
-import com.nuvio.tv.domain.model.Meta
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.TmdbSettings
 import kotlinx.coroutines.CancellationException
@@ -22,18 +19,13 @@ private const val ENRICHMENT_CONCURRENCY = 4
 @Singleton
 class MetaPreviewEnricher @Inject constructor(
     private val tmdbService: TmdbService,
-    private val tmdbMetadataService: TmdbMetadataService,
-    private val mdbListRepository: MDBListRepository
+    private val tmdbMetadataService: TmdbMetadataService
 ) {
     suspend fun enrich(
         items: List<MetaPreview>,
-        settings: TmdbSettings,
-        mdbSettings: MDBListSettings? = null
+        settings: TmdbSettings
     ): List<MetaPreview> {
         if (items.isEmpty()) return items
-        val mdbEnabled = mdbSettings != null &&
-            mdbListRepository.isAvailable(mdbSettings) &&
-            mdbSettings.showOnHero
 
         return coroutineScope {
             val semaphore = Semaphore(ENRICHMENT_CONCURRENCY)
@@ -41,7 +33,7 @@ class MetaPreviewEnricher @Inject constructor(
                 async(ArcDispatchers.background) {
                     semaphore.withPermit {
                         try {
-                            enrichItem(item, settings, mdbSettings.takeIf { mdbEnabled })
+                            enrichItem(item, settings)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
@@ -56,8 +48,7 @@ class MetaPreviewEnricher @Inject constructor(
 
     private suspend fun enrichItem(
         item: MetaPreview,
-        settings: TmdbSettings,
-        mdbSettings: MDBListSettings?
+        settings: TmdbSettings
     ): MetaPreview = coroutineScope {
         val tmdbDeferred = async {
             val tmdbId = tmdbService.ensureTmdbId(item.id, item.apiType) ?: return@async null
@@ -70,29 +61,10 @@ class MetaPreviewEnricher @Inject constructor(
                 language = settings.language
             )
         }
-        val mdbDeferred = mdbSettings?.let {
-            async {
-                runCatching {
-                    mdbListRepository.getRatingsForMeta(
-                        meta = item.toRatingsMeta(),
-                        fallbackItemId = item.id,
-                        fallbackItemType = item.apiType
-                    )
-                }.getOrNull()
-            }
-        }
 
         val enrichment = tmdbDeferred.await()
-        val mdbResult = mdbDeferred?.await()
 
         var enriched = item
-        if (mdbResult != null && mdbSettings != null) {
-            enriched = enriched.copy(
-                mdbListRatings = mdbResult.ratings,
-                mdbListRatingOrder = mdbSettings.ratingOrder,
-                imdbRating = mdbResult.ratings.imdb?.toFloat() ?: enriched.imdbRating
-            )
-        }
 
         if (enrichment == null) return@coroutineScope enriched
 
@@ -125,16 +97,4 @@ class MetaPreviewEnricher @Inject constructor(
 
         enriched
     }
-
-    private fun MetaPreview.toRatingsMeta(): Meta = Meta(
-        id = id, type = type, name = name,
-        poster = poster, posterShape = posterShape,
-        background = background, logo = logo,
-        description = description, releaseInfo = releaseInfo,
-        imdbRating = imdbRating, genres = genres,
-        runtime = runtime, director = director,
-        cast = emptyList(), videos = emptyList(),
-        country = country, awards = null,
-        language = language, links = links
-    )
 }

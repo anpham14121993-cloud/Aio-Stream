@@ -140,12 +140,6 @@ internal object PlayerErrorCauses {
         return sizeBytes * 8L / (runtimeMinutes * 60L)
     }
 
-    /** An MPV start that failed on the connection itself, read from its log: the server refused, closed or can't be found. */
-    fun forMpvLoadFailure(logLine: String?): PlayerErrorCause? {
-        val log = logLine?.lowercase() ?: return null
-        return PlayerErrorCause.ServerUnreachable.takeIf { MPV_CONNECTION_FAILURE.containsMatchIn(log) }
-    }
-
     /** "25 KB", "8 MB", "1.2 GB": numbers and units only, so it needs no translation. */
     fun sizeText(bytes: Long): String = when {
         bytes >= 1_000_000_000L -> String.format(Locale.ROOT, "%.1f GB", bytes / 1_000_000_000.0)
@@ -162,11 +156,6 @@ internal object PlayerErrorCauses {
     const val SILENT_MAX_BYTES = 256L * 1024L
     private const val SLOW_MIN_ELAPSED_MS = 5_000L
     private const val MIN_RUNTIME_MINUTES = 20
-
-    private val MPV_CONNECTION_FAILURE = Regex(
-        "connection refused|connection reset|connection closed|broken pipe|failed to resolve|name or service not known|" +
-            "no address associated|network is unreachable|tls: |ssl: |handshake"
-    )
 
     /** "3840 × 2160 · HEVC · 59.94 fps": only numbers and codec names, so it needs no translation. */
     fun formatSummary(width: Int, height: Int, sampleMimeType: String?, frameRate: Float): String? {

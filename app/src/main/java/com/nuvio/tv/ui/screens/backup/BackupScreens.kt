@@ -403,11 +403,11 @@ internal fun BackupSignInPrompt(onSignIn: () -> Unit, onNotNow: () -> Unit) {
     val focus = remember { FocusRequester() }
     NuvioDialog(
         onDismiss = onNotNow,
-        title = stringResource(R.string.party_nuvio_signin),
+        title = stringResource(R.string.backup_nuvio_signin),
         subtitle = stringResource(R.string.backup_signin_prompt_body)
     ) {
         SettingsDialogActionRow {
-            SettingsDialogActionButton(stringResource(R.string.party_not_now), onNotNow)
+            SettingsDialogActionButton(stringResource(R.string.backup_not_now), onNotNow)
             SettingsDialogActionButton(
                 stringResource(R.string.auth_signin_title),
                 onSignIn,

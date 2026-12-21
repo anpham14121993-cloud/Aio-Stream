@@ -69,13 +69,11 @@ import com.nuvio.tv.ui.util.rememberRawSvgPainter
 private const val NuvioRepositoryUrl = "https://github.com/ysosrs123/NuvioTV-Fork"
 private const val TmdbUrl = "https://www.themoviedb.org"
 private const val TvMazeUrl = "https://www.tvmaze.com"
-private const val MdbListUrl = "https://mdblist.com"
 private const val IntroDbUrl = "https://introdb.app/"
 private const val ImdbDatasetsUrl = "https://developer.imdb.com/non-commercial-datasets/"
 private const val TrashGuidesUrl = "https://github.com/TRaSH-Guides/Guides"
 private const val ApacheLicenseUrl = "https://www.apache.org/licenses/LICENSE-2.0"
 private const val HazeLicenseUrl = "https://github.com/chrisbanes/haze/blob/1.7.2/LICENSE"
-private const val LibMpvAndroidUrl = "https://github.com/jarnedemeulemeester/libmpv-android"
 private const val LibDoviUrl = "https://github.com/quietvoid/dovi_tool"
 private const val FfmpegUrl = "https://ffmpeg.org/legal.html"
 private const val Dav1dUrl = "https://code.videolan.org/videolan/dav1d"
@@ -208,13 +206,6 @@ private fun LicensesAttributionsDetailsPanel(
                             title = stringResource(R.string.licenses_attributions_haze_title),
                             body = stringResource(R.string.licenses_attributions_haze_body),
                             url = HazeLicenseUrl
-                        )
-                    )
-                    AttributionDetailRow(
-                        item = LicenseAttributionItem(
-                            title = stringResource(R.string.licenses_attributions_avatars_title),
-                            body = stringResource(R.string.licenses_attributions_avatars_body),
-                            url = "https://www.dicebear.com/licenses/"
                         )
                     )
                     AttributionDetailRow(
@@ -409,12 +400,6 @@ private fun dataAttributionItems() = listOfNotNull(
         null
     },
     LicenseAttributionItem(
-        title = stringResource(R.string.licenses_attributions_mdblist_title),
-        body = stringResource(R.string.licenses_attributions_mdblist_body),
-        url = MdbListUrl,
-        logo = LicenseLogo.Raw(R.raw.mdblist_logo)
-    ),
-    LicenseAttributionItem(
         title = stringResource(R.string.licenses_attributions_introdb_title),
         body = stringResource(R.string.licenses_attributions_introdb_body),
         url = IntroDbUrl,
@@ -438,11 +423,6 @@ private fun playbackLicenseItems() = listOf(
         title = stringResource(R.string.licenses_attributions_exoplayer_title),
         body = stringResource(R.string.licenses_attributions_exoplayer_body),
         url = ApacheLicenseUrl
-    ),
-    LicenseAttributionItem(
-        title = stringResource(R.string.licenses_attributions_libmpv_title),
-        body = stringResource(R.string.licenses_attributions_libmpv_body),
-        url = LibMpvAndroidUrl
     ),
     LicenseAttributionItem(
         title = stringResource(R.string.licenses_attributions_libdovi_title),

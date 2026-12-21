@@ -35,8 +35,6 @@ data class MetaPreview(
     val seasonCount: Int? = null,
     val voteCount: Int? = null,
     val sourceAddonBaseUrl: String? = null,
-    val mdbListRatings: MDBListRatings? = null,
-    val mdbListRatingOrder: List<String> = MDBListSettings.DEFAULT_RATING_ORDER,
     val scoutReason: String? = null,
     val originalLanguage: String? = null,
     val tmdbGenreIds: List<Int>? = null

@@ -38,8 +38,7 @@ class SeekThumbnailHintCoveredTest {
             { it.copy(showSubtitleDelayOverlay = true) },
             { it.copy(showSpeedDialog = true) },
             { it.copy(showMoreDialog = true) },
-            { it.copy(showStreamInfoOverlay = true) },
-            { it.copy(showPartyPanel = true) }
+            { it.copy(showStreamInfoOverlay = true) }
         )
         covering.forEachIndexed { index, open ->
             assertTrue("case $index", seekThumbnailHintCovered(open(paused)))

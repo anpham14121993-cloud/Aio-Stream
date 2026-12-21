@@ -12,7 +12,7 @@ internal class AssessmentInputs private constructor(
     fun sameAs(other: AssessmentInputs): Boolean = settings == other.settings && source == other.source
     companion object {
         fun capture(s: PlayerSettings, d: LastPlaybackDiagnostics) = AssessmentInputs(
-            listOf(s.internalPlayerEngine, s.nuvioPerformanceModeEnabled,
+            listOf(s.nuvioPerformanceModeEnabled,
                 s.bufferEngineEnabled, s.parallelNetworkEnabled, s.bufferBudgetManaged,
                 s.allowLargeTargetBuffer, s.bufferSettings, s.useParallelConnections,
                 s.parallelConnectionCount, s.parallelChunkSizeKb,

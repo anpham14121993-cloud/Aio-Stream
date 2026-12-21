@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.Groups
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,13 +21,11 @@ import com.nuvio.tv.ui.theme.NuvioTheme
 @Composable
 internal fun ContentDiscoverySettingsContent(
     onNavigateToAddons: () -> Unit,
-    onNavigateToWatchParty: () -> Unit,
     initialFocusRequester: FocusRequester?
 ) {
     var lastOpenedRow by rememberSaveable { mutableStateOf(ContentDiscoveryRow.ADDONS) }
     ContentDiscoveryHub(
         onNavigateToAddons = { lastOpenedRow = ContentDiscoveryRow.ADDONS; onNavigateToAddons() },
-        onNavigateToWatchParty = { lastOpenedRow = ContentDiscoveryRow.WATCH_PARTY; onNavigateToWatchParty() },
         initialFocusRequester = initialFocusRequester,
         initialFocusRow = contentDiscoveryFocusRow(lastOpenedRow)
     )
@@ -37,7 +34,6 @@ internal fun ContentDiscoverySettingsContent(
 @Composable
 private fun ContentDiscoveryHub(
     onNavigateToAddons: () -> Unit,
-    onNavigateToWatchParty: () -> Unit,
     initialFocusRequester: FocusRequester?,
     initialFocusRow: ContentDiscoveryRow
 ) {
@@ -60,18 +56,11 @@ private fun ContentDiscoveryHub(
                 leadingIcon = Icons.Default.Extension,
                 modifier = Modifier.initialFocus(ContentDiscoveryRow.ADDONS)
             )
-            SettingsActionRow(
-                title = stringResource(R.string.party_title),
-                subtitle = stringResource(R.string.party_settings_row_subtitle),
-                onClick = onNavigateToWatchParty,
-                leadingIcon = Icons.Default.Groups,
-                modifier = Modifier.initialFocus(ContentDiscoveryRow.WATCH_PARTY)
-            )
         }
     }
 }
 
-internal enum class ContentDiscoveryRow { ADDONS, WATCH_PARTY }
+internal enum class ContentDiscoveryRow { ADDONS }
 
 /** The row that takes focus when the page comes back: the one the user last opened. */
 internal fun contentDiscoveryFocusRow(lastOpened: ContentDiscoveryRow): ContentDiscoveryRow = lastOpened

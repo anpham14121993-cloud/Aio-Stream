@@ -71,9 +71,7 @@ data class HomeUiState(
     val homeRows: List<HomeRow> = emptyList(),
     val customPosterUrlPattern: String = "",
     val customPosterEnabledScreens: Set<com.nuvio.tv.core.poster.CustomPosterScreen> =
-        com.nuvio.tv.core.poster.CustomPosterScreen.ALL,
-    val mdbListShowOnHero: Boolean = false,
-    val mdbListRatingOrder: List<String> = com.nuvio.tv.domain.model.MDBListSettings.DEFAULT_RATING_ORDER
+        com.nuvio.tv.core.poster.CustomPosterScreen.ALL
 )
 
 @Immutable
@@ -91,7 +89,6 @@ sealed class ContinueWatchingItem {
         override val shufflePlayback: Boolean = false,
         val originalPoster: String? = null,
         val customLandscapePoster: String? = null,
-        val mdbListRatings: com.nuvio.tv.domain.model.MDBListRatings? = null,
         val episodesLeft: Int? = null
     ) : ContinueWatchingItem()
 
@@ -145,7 +142,6 @@ data class NextUpInfo(
     val seedSeason: Int? = null,
     val seedEpisode: Int? = null,
     val contentLanguage: String? = null,
-    val mdbListRatings: com.nuvio.tv.domain.model.MDBListRatings? = null,
     /** Shown on the card in place of the usual Next up or air date text. */
     val badgeLabel: String? = null,
     /** A Coming up card for a show only the Upcoming row knows, so removing it from Home works like there. */

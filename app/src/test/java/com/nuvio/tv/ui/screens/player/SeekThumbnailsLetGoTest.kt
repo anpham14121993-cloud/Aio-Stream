@@ -22,19 +22,15 @@ class SeekThumbnailsLetGoTest {
     private val runtime = mockk<PlayerRuntimeController>(relaxed = true)
 
     @Before fun setUp() {
-        mockkStatic("com.nuvio.tv.ui.screens.player.PlayerRuntimeControllerMpvKt")
         mockkStatic("com.nuvio.tv.ui.screens.player.PlayerRuntimeControllerErrorRecoveryKt")
         every { runtime.scheduleOwnedPlaybackRecovery(any(), any(), any()) } just runs
-        every { runtime.isUsingMpvEngine() } returns false
         every { runtime._exoPlayer } returns player
-        every { runtime.partyBridge } returns null
         every { player.playWhenReady } returns false
         every { player.playbackState } returns Player.STATE_READY
         every { player.playerError } returns null
     }
 
     @After fun tearDown() {
-        unmockkStatic("com.nuvio.tv.ui.screens.player.PlayerRuntimeControllerMpvKt")
         unmockkStatic("com.nuvio.tv.ui.screens.player.PlayerRuntimeControllerErrorRecoveryKt")
     }
 
@@ -54,15 +50,6 @@ class SeekThumbnailsLetGoTest {
         assertFalse(runtime.letGoForSeekThumbnails())
         every { player.playerError } returns null
         every { player.playbackState } returns Player.STATE_IDLE
-        assertFalse(runtime.letGoForSeekThumbnails())
-        verify(exactly = 0) { player.stop() }
-    }
-
-    @Test fun mpvAndPartiesAreLeftAlone() {
-        every { runtime.isUsingMpvEngine() } returns true
-        assertFalse(runtime.letGoForSeekThumbnails())
-        every { runtime.isUsingMpvEngine() } returns false
-        every { runtime.partyBridge } returns mockk(relaxed = true) { every { inParty } returns true }
         assertFalse(runtime.letGoForSeekThumbnails())
         verify(exactly = 0) { player.stop() }
     }

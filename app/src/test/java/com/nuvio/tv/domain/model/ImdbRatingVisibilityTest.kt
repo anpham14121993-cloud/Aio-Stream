@@ -11,31 +11,6 @@ class ImdbRatingVisibilityTest {
     fun `overall visibility controls home and standard detail ratings`() {
         assertTrue(HomeImdbRatingsVisibility.SHOW_ALL.showRatings)
         assertFalse(HomeImdbRatingsVisibility.HIDE_ALL.showRatings)
-
-        assertTrue(
-            HomeImdbRatingsVisibility.SHOW_ALL.showStandardDetailRatings(
-                isMdbListActive = false
-            )
-        )
-        assertFalse(
-            HomeImdbRatingsVisibility.HIDE_ALL.showStandardDetailRatings(
-                isMdbListActive = false
-            )
-        )
-    }
-
-    @Test
-    fun `active mdblist takes priority over overall detail visibility`() {
-        assertFalse(
-            HomeImdbRatingsVisibility.SHOW_ALL.showStandardDetailRatings(
-                isMdbListActive = true
-            )
-        )
-        assertFalse(
-            HomeImdbRatingsVisibility.HIDE_ALL.showStandardDetailRatings(
-                isMdbListActive = true
-            )
-        )
     }
 
     @Test

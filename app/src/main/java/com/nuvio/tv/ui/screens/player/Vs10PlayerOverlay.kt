@@ -116,7 +116,6 @@ internal fun Vs10PlayerOverlay(
             PanelEyebrow(text = stringResource(R.string.vs10_osd_eyebrow))
 
             val statusBanner = when {
-                vs10State.isMpvEngine -> stringResource(R.string.vs10_osd_mpv_warning)
                 !vs10State.displayDvSupported -> stringResource(R.string.vs10_osd_no_dv_warning)
                 vs10State.blockedByDvStripOrFel -> stringResource(R.string.vs10_osd_blocked_warning)
                 vs10State.mode == Vs10Mode.OFF -> stringResource(R.string.vs10_osd_off_notice)
@@ -125,8 +124,7 @@ internal fun Vs10PlayerOverlay(
                 !isHdrVideo -> stringResource(R.string.vs10_osd_sdr_notice)
                 else -> stringResource(R.string.vs10_osd_active_hint)
             }
-            val isBannerWarning = vs10State.isMpvEngine ||
-                !vs10State.displayDvSupported ||
+            val isBannerWarning = !vs10State.displayDvSupported ||
                 vs10State.blockedByDvStripOrFel ||
                 (vs10State.mode == Vs10Mode.HDR_ONLY && !vs10State.applyHdr10 && !vs10State.applyHdr10Plus)
             Text(

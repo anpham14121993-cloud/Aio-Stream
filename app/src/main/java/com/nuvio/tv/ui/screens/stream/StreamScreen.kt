@@ -426,13 +426,6 @@ fun StreamScreen(
         }
     }
 
-    val partyBlocked by viewModel.partyBlocked.collectAsState()
-    partyBlocked?.let { request ->
-        Box(modifier = Modifier.fillMaxSize().background(NuvioTheme.colors.Background)) {
-            RatingLimitPartyDialog(request = request, title = uiState.title, onDismiss = onBackPress)
-        }
-        return
-    }
     val ratingPin by viewModel.ratingPin.collectAsState()
     ratingPin?.let { request ->
         val ratingPinError by viewModel.ratingPinError.collectAsState()
@@ -539,7 +532,6 @@ fun StreamScreen(
                         resumeText = resumeText,
                         error = uiState.error,
                         streams = uiState.filteredStreams,
-                        partyFingerprint = viewModel.partyFingerprint,
                         availableAddons = uiState.availableAddons,
                         sourceChips = uiState.sourceChips,
                         selectedAddonFilter = uiState.selectedAddonFilter,
@@ -858,7 +850,6 @@ private fun RightStreamSection(
     resumeText: String?,
     error: String?,
     streams: List<Stream>,
-    partyFingerprint: com.nuvio.tv.core.party.PartyFingerprint? = null,
     availableAddons: List<String>,
     sourceChips: List<SourceChipItem>,
     selectedAddonFilter: String?,
@@ -1062,7 +1053,6 @@ private fun RightStreamSection(
                     else -> {
                         StreamsList(
                             streams = streams,
-                            partyFingerprint = partyFingerprint,
                             onStreamSelected = onStreamSelected,
                             onStreamFocused = onStreamFocused,
                             focusedStreamIndex = focusedStreamIndex,
@@ -1222,7 +1212,6 @@ private fun EmptyState() {
 @Composable
 private fun StreamsList(
     streams: List<Stream>,
-    partyFingerprint: com.nuvio.tv.core.party.PartyFingerprint? = null,
     onStreamSelected: (Stream) -> Unit,
     onStreamFocused: (Stream) -> Unit = {},
     focusedStreamIndex: Int = 0,
@@ -1398,7 +1387,6 @@ private fun StreamsList(
             Box(modifier = Modifier.padding(vertical = NuvioTheme.spacing.xs)) {
                 StreamCard(
                     stream = stream,
-                    partyLabel = partyFingerprint?.let { partyMatchLabel(it, stream) },
                     showFileSizeBadges = showFileSizeBadges,
                     showAddonLogo = showAddonLogo,
                     badgePlacement = badgePlacement,
@@ -1434,7 +1422,6 @@ private fun StreamsList(
 @Composable
 private fun StreamCard(
     stream: Stream,
-    partyLabel: String? = null,
     showFileSizeBadges: Boolean,
     showAddonLogo: Boolean,
     badgePlacement: StreamBadgePlacement,
@@ -1518,13 +1505,6 @@ private fun StreamCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)
             ) {
-                if (partyLabel != null) {
-                    Text(
-                        text = partyLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = NuvioTheme.extendedColors.textSecondary
-                    )
-                }
                 if (hasBadges && badgePlacement == StreamBadgePlacement.TOP) {
                     if (stream.badges.isNotEmpty() || (showFileSizeBadges && stream.behaviorHints?.videoSize != null)) {
                         StreamBadgeChips(

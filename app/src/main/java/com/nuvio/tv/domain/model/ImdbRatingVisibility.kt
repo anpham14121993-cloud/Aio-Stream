@@ -6,9 +6,6 @@ enum class HomeImdbRatingsVisibility {
 
     val showRatings: Boolean
         get() = this == SHOW_ALL
-
-    fun showStandardDetailRatings(isMdbListActive: Boolean): Boolean =
-        showRatings && !isMdbListActive
 }
 
 enum class DetailImdbRatingsVisibility {

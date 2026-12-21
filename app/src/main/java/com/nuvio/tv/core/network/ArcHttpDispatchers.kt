@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicInteger
 object ArcHttpDispatchers {
     const val SMALL_IMAGE_REQUESTS = 12
     const val SMALL_SHARED_REQUESTS = 16
-    /** Every API client shares this host limit on 32-bit: add-ons on one host, TMDB, Trakt and a Party socket. */
+    /** Every API client shares this host limit on 32-bit: add-ons on one host, TMDB and Trakt. */
     const val SMALL_SHARED_REQUESTS_PER_HOST = 8
     private const val SMALL_STACK_BYTES = 512L * 1024
 

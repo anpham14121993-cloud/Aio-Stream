@@ -72,9 +72,6 @@ internal fun PlayerRuntimeController.releasePlayer(
 
     releaseMediaSession()
     progressJob?.cancel()
-    mpvTrackRefreshJob?.cancel()
-    mpvTrackRefreshJob = null
-    mpvTrackRefreshInProgress = false
     hideControlsJob?.cancel()
     watchProgressSaveJob?.cancel()
     seekProgressSyncJob?.cancel()
@@ -85,21 +82,14 @@ internal fun PlayerRuntimeController.releasePlayer(
     hideStreamSourceIndicatorJob?.cancel()
     hideStreamSourceIndicatorJob = null
     _uiState.update { it.copy(showStreamSourceIndicator = false) }
-    hidePlayerEngineSwitchInfoJob?.cancel()
     hideSubtitleDelayOverlayJob?.cancel()
     subtitleAutoSyncLoadJob?.cancel()
     cancelAutomaticSubtitleSync() // AutoSync hook
-    mpvAddonSubtitleSelectionJob?.cancel()
-    mpvAddonSubtitleSelectionJob = null
-    pendingMpvAddonSubtitleBody?.second?.complete(null)
-    pendingMpvAddonSubtitleBody = null
     stopSidecarAddonSubtitle(clearView = true)
     subtitleTimingRefreshJob?.cancel()
     subtitleTimingRefreshJob = null
     playbackPreparationJob?.cancel()
     playbackPreparationJob = null
-    delayMpvResumeSeekUntilVideoTrack = false
-    mpvMediaLoadPrepared = false
     nextEpisodeAutoPlayJob?.cancel()
     nextEpisodeAutoPlayJob = null
     cancelNextEpisodePreload()
@@ -111,9 +101,6 @@ internal fun PlayerRuntimeController.releasePlayer(
     errorRetryJob = null
     stableProgressResetJob?.cancel()
     stableProgressResetJob = null
-    mpvStableProgressResetJob?.cancel()
-    mpvStableProgressResetJob = null
-    releaseMpvPlayer()
     // Ordering: notifyAudioSessionUpdate(false) above
     // reads _exoPlayer.audioSessionId and MUST run before _exoPlayer is nulled
     // below, or the audio-effect close broadcast silently no-ops and the

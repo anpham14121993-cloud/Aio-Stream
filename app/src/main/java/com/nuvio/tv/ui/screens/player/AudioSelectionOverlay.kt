@@ -469,7 +469,6 @@ private fun AudioControlsContent(
             DialogueBoostState.PASSTHROUGH -> R.string.audio_night_mode_unavailable
             DialogueBoostState.STEREO_TRACK -> R.string.audio_dialogue_boost_stereo
             DialogueBoostState.MIXED_TO_STEREO -> R.string.audio_dialogue_boost_mixed
-            DialogueBoostState.MPV_MULTICHANNEL -> R.string.audio_dialogue_boost_mpv_multichannel
         }
     )
 

@@ -167,7 +167,6 @@ data class PlaybackIssueLoadingInput(
     val exoPlaybackStateName: String?,
     val exoIsLoading: Boolean?,
     val exoPlayWhenReady: Boolean?,
-    val mpvAttached: Boolean,
     val startupRetryCount: Int,
     val errorRetryCount: Int,
     val timeoutRecoveryAttempts: Int,
@@ -203,9 +202,6 @@ data class PlaybackIssueErrorInput(
 
 data class PlaybackIssuePlaybackSettingsInput(
     val playerPreference: String,
-    val internalPlayerEngine: String,
-    val resolvedInternalPlayerEngine: String,
-    val autoSwitchInternalPlayerOnError: Boolean,
     val decoderPriority: Int,
     val decoderPriorityName: String,
     val effectiveDecoderPriority: Int,
@@ -241,7 +237,6 @@ data class PlaybackIssuePlaybackSettingsInput(
     val dv7HandlingMode: String,
     val dv7LibdoviModeOverride: Int,
     val stripHdr10PlusSei: Boolean,
-    val mpvHardwareDecodeMode: String,
     val frameRateMatchingMode: String,
     val resolutionMatchingEnabled: Boolean,
     val resizeMode: Int,
@@ -385,7 +380,6 @@ class PlaybackIssueReportRepository @Inject constructor(
             exoPlaybackStateName = exoPlaybackStateName.cleanText(80),
             exoIsLoading = exoIsLoading,
             exoPlayWhenReady = exoPlayWhenReady,
-            mpvAttached = mpvAttached,
             startupRetryCount = startupRetryCount.coerceAtLeast(0),
             errorRetryCount = errorRetryCount.coerceAtLeast(0),
             timeoutRecoveryAttempts = timeoutRecoveryAttempts.coerceAtLeast(0),
@@ -443,9 +437,6 @@ class PlaybackIssueReportRepository @Inject constructor(
     private fun PlaybackIssuePlaybackSettingsInput.toDto(): PlaybackIssuePlaybackSettingsDto =
         PlaybackIssuePlaybackSettingsDto(
             playerPreference = playerPreference.limit(60),
-            internalPlayerEngine = internalPlayerEngine.limit(60),
-            resolvedInternalPlayerEngine = resolvedInternalPlayerEngine.limit(60),
-            autoSwitchInternalPlayerOnError = autoSwitchInternalPlayerOnError,
             decoderPriority = decoderPriority.coerceIn(0, 2),
             decoderPriorityName = decoderPriorityName.limit(80),
             effectiveDecoderPriority = effectiveDecoderPriority.coerceIn(0, 2),
@@ -481,7 +472,6 @@ class PlaybackIssueReportRepository @Inject constructor(
             dv7HandlingMode = dv7HandlingMode.limit(80),
             dv7LibdoviModeOverride = dv7LibdoviModeOverride.coerceIn(-1, 4),
             stripHdr10PlusSei = stripHdr10PlusSei,
-            mpvHardwareDecodeMode = mpvHardwareDecodeMode.limit(80),
             frameRateMatchingMode = frameRateMatchingMode.limit(80),
             resolutionMatchingEnabled = resolutionMatchingEnabled,
             resizeMode = resizeMode.coerceIn(0, 4),

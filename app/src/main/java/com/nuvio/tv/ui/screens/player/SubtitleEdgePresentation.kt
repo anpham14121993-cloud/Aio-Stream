@@ -79,38 +79,3 @@ internal class SubtitleEdgeSpan(
 
     override fun hashCode(): Int = (31 * strokeRatio.hashCode() + shadowColor) * 31 + shadowScale.hashCode()
 }
-
-/** libass shadow offset of the size-2 shadow, matched to ExoPlayer's. */
-internal const val MPV_SUBTITLE_SHADOW_OFFSET = 1.5
-
-internal data class MpvSubtitleEdges(
-    val outlineSize: Double, val shadowOffset: Double,
-    val borderStyle: String, val backColor: Int
-)
-
-internal fun mpvSubtitleOutlineSize(size: SubtitleOutlineSize): Double = when (size) {
-    SubtitleOutlineSize.OFF -> 0.0
-    SubtitleOutlineSize.THIN -> 0.5
-    SubtitleOutlineSize.NORMAL -> 1.0
-    SubtitleOutlineSize.MEDIUM -> 1.5
-    SubtitleOutlineSize.THICK -> 2.0
-}
-
-internal fun mpvSubtitleEdges(style: SubtitleStyleSettings, ass: Boolean): MpvSubtitleEdges {
-    // sub-ass-override=no leaves authored ASS styles intact.
-    val size = style.effectiveOutlineSize
-    val outline = when {
-        size == SubtitleOutlineSize.OFF -> 0.0
-        ass -> style.outlineWidth.coerceIn(1, 6).toDouble()
-        else -> mpvSubtitleOutlineSize(size)
-    }
-    // libass has no text shadow inside a background box, so the box wins when one is set.
-    if (hasSubtitleBackground(style)) return MpvSubtitleEdges(outline, 5.0, "background-box", style.backgroundColor)
-    if (style.effectiveShadowEnabled) {
-        return MpvSubtitleEdges(
-            outline, MPV_SUBTITLE_SHADOW_OFFSET * subtitleShadowScale(style.shadowSize),
-            "outline-and-shadow", subtitleShadowColor(style.shadowOpacity)
-        )
-    }
-    return MpvSubtitleEdges(outline, 0.0, "outline-and-shadow", style.backgroundColor)
-}

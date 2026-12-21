@@ -1,8 +1,6 @@
 package com.nuvio.tv.ui.screens.player
 
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -36,19 +34,5 @@ class ErrorCardGapsTest {
         listOf("video_track_unsupported", "video_never_decoded", "video_track_unreadable").forEach {
             assertFalse(it, watchdogChecksLoad(it, 0L))
         }
-    }
-
-    @Test
-    fun `an MPV start card uses only a fresh HTTP status`() {
-        assertEquals(404, mpvStartCardEvidence(404, httpFresh = true, logLine = null, source = "end_file").first)
-        assertNull(mpvStartCardEvidence(404, httpFresh = false, logLine = null, source = "end_file").first)
-    }
-
-    @Test
-    fun `a stalled MPV start ignores the old log line`() {
-        val line = "tcp: Connection reset by peer"
-        assertNull(mpvStartCardEvidence(null, httpFresh = false, logLine = line, source = "startup_stall").second)
-        assertNull(mpvStartCardEvidence(null, httpFresh = false, logLine = line, source = "startup_absolute").second)
-        assertEquals(line, mpvStartCardEvidence(null, httpFresh = false, logLine = line, source = "end_file").second)
     }
 }

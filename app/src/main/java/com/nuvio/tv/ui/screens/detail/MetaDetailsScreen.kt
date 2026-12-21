@@ -136,7 +136,6 @@ import com.nuvio.tv.domain.model.MetaCastMember
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.MetaTrailer
 import com.nuvio.tv.domain.model.resolveContentLanguage
-import com.nuvio.tv.domain.model.MDBListRatings
 import com.nuvio.tv.domain.model.NextToWatch
 import com.nuvio.tv.domain.model.Video
 import com.nuvio.tv.domain.model.WatchProgress
@@ -963,7 +962,6 @@ fun MetaDetailsScreen(
                     episodeRatingsError = uiState.episodeRatingsError,
                     heroSourceSignal = heroSourceSignal,
                     heroSourceLineEnabled = heroSourceLineEnabled,
-                    mdbListRatingOrder = uiState.mdbListRatingOrder,
                     onSeasonSelected = { viewModel.onEvent(MetaDetailsEvent.OnSeasonSelected(it)) },
                     onEpisodeClick = playEpisode,
                     onEpisodeManualPlayClick = playEpisodeManually,
@@ -1283,7 +1281,6 @@ private fun MetaDetailsContent(
     episodeRatingsError: String?,
     heroSourceSignal: State<com.nuvio.tv.core.stream.SourcePrefetchSignal?>,
     heroSourceLineEnabled: Boolean = false,
-    mdbListRatingOrder: List<String> = com.nuvio.tv.domain.model.MDBListSettings.DEFAULT_RATING_ORDER,
     onSeasonSelected: (Int) -> Unit,
     onEpisodeClick: (Video) -> Unit,
     onEpisodeManualPlayClick: (Video) -> Unit,
@@ -2542,7 +2539,7 @@ private fun MetaDetailsContent(
                     onHeroDrawn()
                 }) {
                     val ratings = ratingState.value
-                    val showStandardOverallRatings = overallRatingsVisibility.showStandardDetailRatings(ratings.active)
+                    val showStandardOverallRatings = overallRatingsVisibility.showRatings
                     HeroContentSection(
                         meta = meta,
                         heroLogoUrl = heroLogoUrl,
@@ -2562,8 +2559,6 @@ private fun MetaDetailsContent(
                         isMovieWatched = isMovieWatched,
                         isMovieWatchedPending = isMovieWatchedPending,
                         onToggleMovieWatched = onToggleMovieWatched,
-                        mdbListRatings = ratings.ratings.takeIf { ratings.active },
-                        mdbListRatingOrder = mdbListRatingOrder,
                         sourceSignal = heroSourceSignal.value,
                         sourceLineEnabled = heroSourceLineEnabled,
                         hideMetaInfoImdb = !showStandardOverallRatings,

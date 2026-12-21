@@ -109,20 +109,19 @@ class SeekSettleTest {
 
     @Test
     fun theWaitOnlyComesWhileThumbnailsRun() {
-        assertTrue(SeekSettle.applies(open = false, userPaused = false, inParty = false, playing = true, thumbnails = true))
-        assertFalse(SeekSettle.applies(open = false, userPaused = false, inParty = false, playing = true, thumbnails = false))
+        assertTrue(SeekSettle.applies(open = false, userPaused = false, playing = true, thumbnails = true))
+        assertFalse(SeekSettle.applies(open = false, userPaused = false, playing = true, thumbnails = false))
     }
 
     @Test
-    fun pausedOrInAParty_theSeekGoesOnRelease() {
-        assertFalse(SeekSettle.applies(open = false, userPaused = true, inParty = false, playing = true, thumbnails = true))
-        assertFalse(SeekSettle.applies(open = false, userPaused = false, inParty = true, playing = true, thumbnails = true))
-        assertFalse(SeekSettle.applies(open = false, userPaused = false, inParty = false, playing = false, thumbnails = true))
+    fun pausedOrNotPlaying_theSeekGoesOnRelease() {
+        assertFalse(SeekSettle.applies(open = false, userPaused = true, playing = true, thumbnails = true))
+        assertFalse(SeekSettle.applies(open = false, userPaused = false, playing = false, thumbnails = true))
     }
 
     @Test
     fun anOpenRun_goesOnEvenWhenThumbnailsStop() {
-        assertTrue(SeekSettle.applies(open = true, userPaused = false, inParty = false, playing = true, thumbnails = false))
+        assertTrue(SeekSettle.applies(open = true, userPaused = false, playing = true, thumbnails = false))
     }
 
     @Test
@@ -137,26 +136,20 @@ class SeekSettleTest {
 
     @Test
     fun fast_seeksOnReleaseLikeTheOfficialApp() {
-        assertFalse(SeekSettle.applies(open = false, userPaused = false, inParty = false, playing = true,
+        assertFalse(SeekSettle.applies(open = false, userPaused = false, playing = true,
             thumbnails = true, mode = SeekingMode.FAST))
-        assertTrue(SeekSettle.applies(open = false, userPaused = false, inParty = false, playing = true,
+        assertTrue(SeekSettle.applies(open = false, userPaused = false, playing = true,
             thumbnails = true, mode = SeekingMode.GENTLE))
     }
 
     @Test
     fun confirm_waitsForOkPausedOrPlayingWithOrWithoutThumbnails() {
         for (paused in listOf(false, true)) for (playing in listOf(false, true)) for (thumbs in listOf(false, true)) {
-            assertTrue(SeekSettle.applies(open = false, userPaused = paused, inParty = false, playing = playing,
+            assertTrue(SeekSettle.applies(open = false, userPaused = paused, playing = playing,
                 thumbnails = thumbs, mode = SeekingMode.CONFIRM))
         }
         assertTrue(SeekSettle.waitsWhilePaused(SeekingMode.CONFIRM))
         assertFalse(SeekSettle.waitsWhilePaused(SeekingMode.BALANCED))
-    }
-
-    @Test
-    fun confirm_inAPartyStillSeeksOnRelease() {
-        assertFalse(SeekSettle.applies(open = false, userPaused = false, inParty = true, playing = true,
-            thumbnails = true, mode = SeekingMode.CONFIRM))
     }
 
     @Test

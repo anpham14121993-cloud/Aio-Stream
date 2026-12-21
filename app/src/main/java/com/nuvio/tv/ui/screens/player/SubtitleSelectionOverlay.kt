@@ -118,7 +118,6 @@ internal fun SubtitleSelectionOverlay(
     installedSubtitleAddonOrder: List<String>,
     isLoadingAddons: Boolean,
     useLibass: Boolean = false,
-    isUsingMpv: Boolean = false,
     ttsSettings: TtsSettingsState = TtsSettingsState(),
     ttsSuppressedByVietnameseAudio: Boolean = false,
     onInternalTrackSelected: (Int) -> Unit,
@@ -231,17 +230,16 @@ internal fun SubtitleSelectionOverlay(
         }
     }
     // Style controls are disabled while an ASS/SSA track is
-    // selected under libass or MPV (they render the embedded styling themselves).
+    // selected under libass (it renders the embedded styling itself).
     val isStyleDisabledByLibass = remember(
         useLibass,
-        isUsingMpv,
         flatOptions,
         currentSelectedOptionId,
         sessionInternalTracks,
         selectedInternalIndex,
         selectedAddonSubtitle
     ) {
-        if (!useLibass && !isUsingMpv) return@remember false
+        if (!useLibass) return@remember false
         val selectedOption = flatOptions.firstOrNull { it.id == currentSelectedOptionId }
         val isAss = when (selectedOption?.kind) {
             SubtitleOptionKind.INTERNAL -> {
@@ -384,7 +382,7 @@ internal fun SubtitleSelectionOverlay(
                 val codec = sessionInternalTracks.getOrNull(selectedInternalIndex)?.codec.orEmpty().lowercase(java.util.Locale.US)
                 val bitmapTrack = selectedAddonSubtitle == null && isBitmapSubtitleCodec(codec)
                 if (bitmapTrack) {
-                    Text(stringResource(if (isUsingMpv) R.string.subtitle_bitmap_mpv_note else R.string.subtitle_bitmap_style_note), style = MaterialTheme.typography.bodySmall,
+                    Text(stringResource(R.string.subtitle_bitmap_style_note), style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = .7f), modifier = Modifier.padding(bottom = 8.dp))
                 }
                 SubtitleStyleRail(
@@ -398,7 +396,7 @@ internal fun SubtitleSelectionOverlay(
                     onEvent = onEvent,
                     isStyleDisabledByLibass = isStyleDisabledByLibass,
                     bitmapTrack = bitmapTrack,
-                    bitmapScaleAvailable = !isUsingMpv
+                    bitmapScaleAvailable = true
                 )
             } else if (flatOptions.isEmpty() && sessionIsLoadingAddons) {
                 OverlayLoadingCard(text = stringResource(R.string.subtitle_loading_addon))
@@ -508,7 +506,7 @@ private fun SubtitleStyleRail(
     fun sizeEvent(value: Int): PlayerEvent = if (bitmapTrack) PlayerEvent.OnSetSubtitleBitmapSize(value) else PlayerEvent.OnSetSubtitleSize(value)
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val moveLeftKey = if (isRtl) android.view.KeyEvent.KEYCODE_DPAD_RIGHT else android.view.KeyEvent.KEYCODE_DPAD_LEFT
-    // libass and MPV render ASS/SSA styling themselves, so the user style controls
+    // libass renders ASS/SSA styling itself, so the user style controls
     // are inert for those tracks: events are dropped and cards dimmed. Cards stay
     // focusable so D-pad can still leave the editor. The delay still applies to them.
     val dispatchStyleEvent: (PlayerEvent) -> Unit = { event ->

@@ -159,7 +159,7 @@ class SettingsSearchTest {
 
     private val pagesWithoutSearch = setOf(
         "AppIconPicker.kt", "DebugSettingsScreen.kt", "DeviceAssessmentScreen.kt", "FloppyAccountDialog.kt",
-        "FormatCheckScreen.kt", "MdbListLibraryListsDialog.kt", "MediaServerSettingsScreen.kt",
+        "FormatCheckScreen.kt", "MediaServerSettingsScreen.kt",
         "MediaServersSettingsScreen.kt", "PlexSignInDialog.kt", "SettingsDesignSystem.kt",
         "SettingsSectionComponents.kt", "SiloSignInDialog.kt", "TrackingProviderDialogs.kt"
     )

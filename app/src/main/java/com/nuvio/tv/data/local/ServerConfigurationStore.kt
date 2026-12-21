@@ -28,8 +28,7 @@ class ServerConfigurationStore @Inject constructor(
             publishableKey = publishableKey,
             capabilities = ServerCapabilities(
                 emailPasswordAuth = emailPasswordAuth,
-                tvLogin = tvLogin,
-                watchParty = preferences.getBoolean(KEY_WATCH_PARTY, false)
+                tvLogin = tvLogin
             ),
             isCustom = true,
             discoveryUrl = preferences.getString(KEY_DISCOVERY_URL, null),
@@ -48,7 +47,6 @@ class ServerConfigurationStore @Inject constructor(
             .putString(KEY_PUBLISHABLE_KEY, configuration.publishableKey)
             .putBoolean(KEY_EMAIL_PASSWORD_AUTH, configuration.capabilities.emailPasswordAuth)
             .putBoolean(KEY_TV_LOGIN, configuration.capabilities.tvLogin)
-            .putBoolean(KEY_WATCH_PARTY, configuration.capabilities.watchParty)
             .putString(KEY_DISCOVERY_URL, configuration.discoveryUrl)
             .commit()
     }
@@ -64,8 +62,7 @@ class ServerConfigurationStore @Inject constructor(
         publishableKey = BuildConfig.SUPABASE_ANON_KEY,
         capabilities = ServerCapabilities(
             emailPasswordAuth = true,
-            tvLogin = true,
-            watchParty = true
+            tvLogin = true
         ),
         isCustom = false,
         fallbackBackendUrl = BuildConfig.SUPABASE_FALLBACK_URL.trim().trimEnd('/').takeIf { it.isNotBlank() },
@@ -81,7 +78,6 @@ class ServerConfigurationStore @Inject constructor(
         const val KEY_PUBLISHABLE_KEY = "publishable_key"
         const val KEY_EMAIL_PASSWORD_AUTH = "email_password_auth"
         const val KEY_TV_LOGIN = "tv_login"
-        const val KEY_WATCH_PARTY = "watch_party"
         const val KEY_DISCOVERY_URL = "discovery_url"
     }
 }

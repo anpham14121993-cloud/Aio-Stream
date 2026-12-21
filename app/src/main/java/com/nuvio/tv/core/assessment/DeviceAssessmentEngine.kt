@@ -15,7 +15,6 @@ import com.nuvio.tv.core.player.LastPlaybackDiagnostics
 import com.nuvio.tv.core.player.VodCacheSizing
 import com.nuvio.tv.data.local.Dv7HandlingMode
 import com.nuvio.tv.data.local.FrameRateMatchingMode
-import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.data.local.PlayerSettings
 import com.nuvio.tv.data.local.VodCacheSizeMode
 import com.nuvio.tv.ui.screens.player.AudioOutputRouteDetector
@@ -289,30 +288,6 @@ object DeviceAssessmentEngine {
         }
 
         // --- Tier 2: calculated from device facts ---
-
-        // The whole assessed feature set (buffers, parallel network, VOD
-        // cache, DV pipeline) is the ExoPlayer path; under the MVP player
-        // none of it takes effect, so say so before recommending any of it.
-        val engineOk = settings.internalPlayerEngine == InternalPlayerEngine.EXOPLAYER ||
-            settings.internalPlayerEngine == InternalPlayerEngine.AUTO
-        val engineLabel = when (settings.internalPlayerEngine) {
-            InternalPlayerEngine.EXOPLAYER -> s(R.string.assessment_value_engine_exo)
-            InternalPlayerEngine.AUTO -> s(R.string.assessment_value_engine_auto)
-            InternalPlayerEngine.MVP_PLAYER -> s(R.string.assessment_value_engine_mvp)
-        }
-        items += AssessmentItem(
-            key = "engine",
-            title = s(R.string.assessment_item_engine),
-            currentValue = engineLabel,
-            // When the engine is right, the row ENDORSES the current value
-            // (green tick) instead of a vague no-change.
-            recommendedValue = if (engineOk) engineLabel
-            else s(R.string.assessment_value_engine_exo),
-            grounds = if (engineOk) s(R.string.assessment_grounds_engine_ok)
-            else s(R.string.assessment_grounds_engine_switch),
-            tier = AssessmentTier.CALCULATED,
-            changeNeeded = !engineOk
-        )
 
         // Custom network is only needed for the parallel connections recommended above.
         val networkRecommended = AssessmentBufferRules.networkRecommendation(
@@ -729,8 +704,7 @@ object DeviceAssessmentEngine {
         )
 
         // Machine-actionable plan: mirrors the CALCULATED/MEASURED rows
-        // above, null when no change or the row is VERIFY. The Internal
-        // Engine row stays advisory (switching players is not a knob).
+        // above, null when no change or the row is VERIFY.
         val afrPlan = when {
             !display.apiSupported -> null
             display.supportsFrameRateSwitching ->

@@ -308,7 +308,7 @@ private fun PlayerRuntimeController.refreshServerTracks() {
 private fun ServerTrack.toTrackInfo() = TrackInfo(index = index, name = label, language = language, isSelected = selected)
 
 private fun PlayerRuntimeController.applyPreferredServerAudio(tracks: List<TrackInfo>) {
-    val preferred = mpvPreferredAudioLanguages.firstNotNullOfOrNull { target ->
+    val preferred = preferredAudioLanguages.firstNotNullOfOrNull { target ->
         tracks.firstOrNull { PlayerSubtitleUtils.matchesLanguageCode(it.language, target) }
     } ?: return
     if (!preferred.isSelected) switchServerAudio(preferred.index)

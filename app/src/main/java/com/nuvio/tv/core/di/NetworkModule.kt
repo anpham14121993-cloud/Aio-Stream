@@ -5,7 +5,6 @@ import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.core.network.NoDelaySocketFactory
 import com.nuvio.tv.core.network.ReportTransport
 import com.nuvio.tv.data.remote.api.AniSkipApi
-import com.nuvio.tv.data.remote.api.AnimeSkipApi
 import com.nuvio.tv.data.remote.api.AddonApi
 import com.nuvio.tv.data.remote.api.AuthDiagnosticReportApi
 import com.nuvio.tv.data.remote.api.GitHubReleaseApi
@@ -13,7 +12,6 @@ import com.nuvio.tv.data.remote.api.SupportersApi
 import com.nuvio.tv.data.remote.api.TrailerApi
 import com.nuvio.tv.data.remote.api.IntroDbApi
 import com.nuvio.tv.data.remote.api.ImdbTapframeApi
-import com.nuvio.tv.data.remote.api.MDBListApi
 import com.nuvio.tv.data.remote.api.ParentalGuideApi
 import com.nuvio.tv.data.remote.api.ReportRelayApi
 import com.nuvio.tv.data.remote.api.SeriesGraphApi
@@ -62,7 +60,7 @@ private fun normalizedBaseUrl(rawUrl: String, fallback: String): String {
 private fun buildAcceptLanguageHeader(): String = "vi-VN,vi;q=0.9"
 
 /**
- * Masks credentials in a line about to be logged (query keys such as MDBList `apikey`, addon
+ * Masks credentials in a line about to be logged (query keys such as `apikey`, addon
  * configs and keys in the path), keeping the rest of the URL so logs stay useful.
  */
 internal fun redactCredentialQueryParams(message: String): String = message.redactLinksForLog()
@@ -340,21 +338,6 @@ object NetworkModule {
     fun provideAniSkipApi(@Named("aniSkip") retrofit: Retrofit): AniSkipApi =
         retrofit.create(AniSkipApi::class.java)
 
-    @Provides
-    @Singleton
-    @Named("animeSkipGql")
-    fun provideAnimeSkipGqlRetrofit(okHttpClient: OkHttpClient, moshi: Moshi): Retrofit =
-        Retrofit.Builder()
-            .baseUrl("https://api.anime-skip.com/")
-            .client(okHttpClient)
-            .addConverterFactory(MoshiConverterFactory.create(moshi))
-            .build()
-
-    @Provides
-    @Singleton
-    fun provideAnimeSkipApi(@Named("animeSkipGql") retrofit: Retrofit): AnimeSkipApi =
-        retrofit.create(AnimeSkipApi::class.java)
-
     // --- GitHub Releases API (in-app updates) ---
 
     @Provides
@@ -444,23 +427,6 @@ object NetworkModule {
     @Singleton
     fun provideTrailerApi(@Named("trailer") retrofit: Retrofit): TrailerApi =
         retrofit.create(TrailerApi::class.java)
-
-    // --- MDBList API ---
-
-    @Provides
-    @Singleton
-    @Named("mdblist")
-    fun provideMDBListRetrofit(okHttpClient: OkHttpClient, moshi: Moshi): Retrofit =
-        Retrofit.Builder()
-            .baseUrl("https://api.mdblist.com/")
-            .client(okHttpClient)
-            .addConverterFactory(MoshiConverterFactory.create(moshi))
-            .build()
-
-    @Provides
-    @Singleton
-    fun provideMDBListApi(@Named("mdblist") retrofit: Retrofit): MDBListApi =
-        retrofit.create(MDBListApi::class.java)
 
     // --- SeriesGraph API ---
 

@@ -134,8 +134,6 @@ class FolderDetailViewModel @Inject constructor(
     private val tmdbService: com.nuvio.tv.core.tmdb.TmdbService,
     private val tmdbMetadataService: com.nuvio.tv.core.tmdb.TmdbMetadataService,
     private val tmdbSettingsDataStore: com.nuvio.tv.data.local.TmdbSettingsDataStore,
-    private val mdbListRepository: com.nuvio.tv.data.repository.MDBListRepository,
-    private val mdbListSettingsDataStore: com.nuvio.tv.data.local.MDBListSettingsDataStore,
     private val metaRepository: com.nuvio.tv.domain.repository.MetaRepository,
     private val trailerService: TrailerService,
     private val tmdbCollectionSourceResolver: TmdbCollectionSourceResolver,
@@ -183,13 +181,6 @@ class FolderDetailViewModel @Inject constructor(
     private val prefetchedTmdbIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val prefetchedExternalMetaIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
-    // MDBList batch prefetch for folder detail (follow-layout modern hero)
-    private val mdbBatchNegativeIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
-    private var mdbBatchJob: Job? = null
-    @Volatile private var mdbBatchHasFired = false
-    @Volatile private var mdbLastFocusedRowKey: String? = null
-    @Volatile private var currentMdbListSettings: com.nuvio.tv.domain.model.MDBListSettings? = null
-
     private val _rowsFocusState = MutableStateFlow(com.nuvio.tv.ui.screens.home.HomeScreenFocusState())
     val rowsFocusState: StateFlow<com.nuvio.tv.ui.screens.home.HomeScreenFocusState> = _rowsFocusState.asStateFlow()
 
@@ -204,9 +195,6 @@ class FolderDetailViewModel @Inject constructor(
         loadFolder()
         observeWatchedStatusCombined()
         observeTrailerPlaybackFailures()
-        viewModelScope.launch {
-            mdbListSettingsDataStore.settings.distinctUntilChanged().collect { currentMdbListSettings = it }
-        }
     }
 
     private fun observeWatchedStatusCombined() {
@@ -612,13 +600,10 @@ class FolderDetailViewModel @Inject constructor(
                         showFullReleaseDate = s.showFullReleaseDate,
                         movieWatchedStatus = s.movieWatchedStatus,
                         heroEnrichmentEnabled = computedHeroEnrichmentEnabled,
-                        classicFocusGradientEnabled = s.classicFocusGradientEnabled,
-                        mdbListShowOnHero = currentMdbListSettings?.showOnHero ?: false,
-                        mdbListRatingOrder = currentMdbListSettings?.enabledRatingOrder() ?: com.nuvio.tv.domain.model.MDBListSettings.DEFAULT_RATING_ORDER
+                        classicFocusGradientEnabled = s.classicFocusGradientEnabled
                     )
                     s.copy(followLayoutHomeState = homeState.copy(modernHomePresentation = modernPresentation))
                 }
-                scheduleMdbBatchPrefetch()
             }
         } else {
             _uiState.update { s ->
@@ -650,101 +635,11 @@ class FolderDetailViewModel @Inject constructor(
                     showFullReleaseDate = s.showFullReleaseDate,
                     movieWatchedStatus = s.movieWatchedStatus,
                     heroEnrichmentEnabled = false,
-                    classicFocusGradientEnabled = s.classicFocusGradientEnabled,
-                    mdbListShowOnHero = currentMdbListSettings?.showOnHero ?: false,
-                    mdbListRatingOrder = currentMdbListSettings?.enabledRatingOrder() ?: com.nuvio.tv.domain.model.MDBListSettings.DEFAULT_RATING_ORDER
+                    classicFocusGradientEnabled = s.classicFocusGradientEnabled
                 )
                 s.copy(followLayoutHomeState = homeState)
             }
-            scheduleMdbBatchPrefetch()
         }
-    }
-
-    fun onFocusedRowChanged(rowKey: String?) {
-        if (rowKey == null) return
-        mdbLastFocusedRowKey = rowKey
-        val state = _uiState.value
-        if (state.viewMode != FolderViewMode.FOLLOW_LAYOUT || state.homeLayout != HomeLayout.MODERN) return
-        val settings = currentMdbListSettings
-        if (settings == null || !mdbListRepository.isAvailable(settings) || !settings.showOnHero) return
-
-        val isFirst = !mdbBatchHasFired
-        mdbBatchJob?.cancel()
-        mdbBatchJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            if (!isFirst) kotlinx.coroutines.delay(250)
-            mdbBatchHasFired = true
-            val homeState = _uiState.value.followLayoutHomeState ?: return@launch
-            val allRows = homeState.modernHomePresentation.rows.list
-            val focusedIdx = allRows.indexOfFirst { it.key == rowKey }
-            if (focusedIdx < 0) return@launch
-
-            val targetRowKeys = mutableListOf(rowKey)
-            if (focusedIdx + 1 < allRows.size) {
-                targetRowKeys.add(allRows[focusedIdx + 1].key)
-            }
-
-            val nearbyItems = targetRowKeys.flatMap { rk ->
-                allRows.firstOrNull { it.key == rk }?.items?.list.orEmpty().mapNotNull { it.metaPreview }
-            }
-            val itemsToFetch = mdbRatingsToFetch(nearbyItems, mdbBatchNegativeIds)
-
-            if (itemsToFetch.isEmpty()) return@launch
-            val anyRated = java.util.concurrent.atomic.AtomicBoolean(false)
-            val ratingOrder = settings.enabledRatingOrder()
-            try {
-                fetchMdbRatings(
-                    items = itemsToFetch,
-                    noRating = mdbBatchNegativeIds,
-                    lookup = { item ->
-                        val meta = com.nuvio.tv.domain.model.Meta(
-                            id = item.id, type = item.type, name = item.name,
-                            poster = item.poster, posterShape = item.posterShape,
-                            background = item.background, logo = item.logo,
-                            description = item.description, releaseInfo = item.releaseInfo,
-                            imdbRating = item.imdbRating, genres = item.genres,
-                            runtime = item.runtime, director = item.director,
-                            cast = emptyList(), videos = emptyList(),
-                            country = item.country, awards = null,
-                            language = item.language, links = item.links
-                        )
-                        mdbListRepository.getRatingsForMeta(
-                            meta = meta, fallbackItemId = item.id, fallbackItemType = item.apiType
-                        )
-                    },
-                    onRated = { item, result ->
-                        anyRated.set(true)
-                        updateItemInTabs(item.id) { current ->
-                            current.copy(
-                                mdbListRatings = result.ratings,
-                                mdbListRatingOrder = ratingOrder,
-                                imdbRating = result.ratings.imdb?.toFloat() ?: current.imdbRating
-                            )
-                        }
-                        val existing = _enrichedPreviews.value[item.id]
-                        if (existing != null) {
-                            val enriched = _uiState.value.tabs
-                                .firstNotNullOfOrNull { tab -> tab.catalogRow?.items?.firstOrNull { it.id == item.id } }
-                            if (enriched != null) {
-                                publishEnrichedPreview(item.id, enriched)
-                            }
-                        }
-                    }
-                )
-            } finally {
-                // Moving on cancels the batch: still show the ratings that already landed.
-                if (anyRated.get()) rebuildFollowLayoutState()
-            }
-        }
-    }
-
-    private fun scheduleMdbBatchPrefetch() {
-        val state = _uiState.value
-        if (state.viewMode != FolderViewMode.FOLLOW_LAYOUT || state.homeLayout != HomeLayout.MODERN) return
-        val homeState = state.followLayoutHomeState ?: return
-        val rowKey = mdbLastFocusedRowKey
-            ?: homeState.modernHomePresentation.rows.list.firstOrNull()?.key
-            ?: return
-        onFocusedRowChanged(rowKey)
     }
 
     private fun roundRobinMerge(lists: List<List<MetaPreview>>): List<MetaPreview> {
@@ -1473,29 +1368,23 @@ class FolderDetailViewModel @Inject constructor(
     }
 
     private fun publishEnrichedPreview(itemId: String, item: MetaPreview) {
-        val withRatings = if (item.mdbListRatings == null) {
-            val existingRatings = _enrichedPreviews.value[itemId]?.mdbListRatings
-            val tabsRatings = if (existingRatings == null) {
-                _uiState.value.tabs
-                    .firstNotNullOfOrNull { tab -> tab.catalogRow?.items?.firstOrNull { it.id == itemId } }
-                    ?.mdbListRatings
-            } else null
-            val ratings = existingRatings ?: tabsRatings
-            if (ratings != null) {
-                val order = _enrichedPreviews.value[itemId]?.mdbListRatingOrder
-                    ?: _uiState.value.tabs
-                        .firstNotNullOfOrNull { tab -> tab.catalogRow?.items?.firstOrNull { it.id == itemId } }
-                        ?.mdbListRatingOrder
-                    ?: currentMdbListSettings?.enabledRatingOrder()
-                    ?: com.nuvio.tv.domain.model.MDBListSettings.DEFAULT_RATING_ORDER
-                item.copy(
-                    mdbListRatings = ratings,
-                    mdbListRatingOrder = order,
-                    imdbRating = ratings.imdb?.toFloat() ?: item.imdbRating
-                )
-            } else item
-        } else item
-        _enrichedPreviews.update { it + (itemId to withRatings) }
+        _enrichedPreviews.update { it + (itemId to item) }
+    }
+
+    /** Every copy of [itemId] in [items] transformed, or null when nothing changed. A row can list the same title twice. */
+    private fun replaceEveryCopy(
+        items: List<MetaPreview>,
+        itemId: String,
+        transform: (MetaPreview) -> MetaPreview
+    ): List<MetaPreview>? {
+        var changed = false
+        val updated = items.map { item ->
+            if (item.id != itemId) return@map item
+            val merged = transform(item)
+            if (merged != item) changed = true
+            merged
+        }
+        return if (changed) updated else null
     }
 
     private fun updateItemInTabs(itemId: String, transform: (MetaPreview) -> MetaPreview) {

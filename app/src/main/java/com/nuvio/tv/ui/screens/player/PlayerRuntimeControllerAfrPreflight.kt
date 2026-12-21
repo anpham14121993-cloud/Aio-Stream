@@ -33,8 +33,7 @@ internal const val AFR_PREFLIGHT_MIN_STAGE_MS = 2_000L
  * exists (instant). No NextLib probe, no MediaExtractor probe: on a cache miss
  * the frame rate comes from ExoPlayer's own track format after prepare (see
  * PlayerRuntimeControllerAfrTrack.kt), so the blocking-native-probe hang on
- * non-faststart MP4s is structurally impossible on this path. The full probing
- * preflight below remains in use for the MPV engine only.
+ * non-faststart MP4s is structurally impossible on this path.
  */
 /**
  * Derives a video frame rate from the prewarm's already-held head bytes
@@ -79,7 +78,6 @@ internal suspend fun PlayerRuntimeController.runAfrCachePreflightIfEnabled(
 ) {
     fun isStale() = !afrPreflightGate.isCurrent(preflightToken)
     if (isStale()) return
-    mpvDelayStartAfterAfrSwitch = false
     exoDelayStartAfterAfrSwitch = false
 
     if (frameRateMatchingMode == FrameRateMatchingMode.OFF || com.nuvio.tv.core.formatcheck.FormatCheckSession.active) {
@@ -149,7 +147,6 @@ internal suspend fun PlayerRuntimeController.runAfrCachePreflightIfEnabled(
     if (result != null) {
         val switchedDisplayMode = initialDisplayModeId != null &&
             initialDisplayModeId != result.appliedMode.modeId
-        mpvDelayStartAfterAfrSwitch = switchedDisplayMode
         exoDelayStartAfterAfrSwitch = switchedDisplayMode
         // Track-format AFR stands down when the cache path already ran a
         // mode selection for this stream (whether or not the mode changed).
@@ -184,7 +181,6 @@ internal suspend fun PlayerRuntimeController.runAfrPreflightIfEnabled(
 ) {
     fun isStale() = !afrPreflightGate.isCurrent(preflightToken)
     if (isStale()) return
-    mpvDelayStartAfterAfrSwitch = false
     exoDelayStartAfterAfrSwitch = false
 
     if (frameRateMatchingMode == FrameRateMatchingMode.OFF || com.nuvio.tv.core.formatcheck.FormatCheckSession.active) {
@@ -260,7 +256,6 @@ internal suspend fun PlayerRuntimeController.runAfrPreflightIfEnabled(
             if (result != null) {
                 val switchedDisplayMode = initialDisplayModeId != null &&
                     initialDisplayModeId != result.appliedMode.modeId
-                mpvDelayStartAfterAfrSwitch = switchedDisplayMode
                 exoDelayStartAfterAfrSwitch = switchedDisplayMode
 
                 _uiState.update {
@@ -396,7 +391,6 @@ internal suspend fun PlayerRuntimeController.runAfrPreflightIfEnabled(
         if (result != null) {
             val switchedDisplayMode = initialDisplayModeId != null &&
                 initialDisplayModeId != result.appliedMode.modeId
-            mpvDelayStartAfterAfrSwitch = switchedDisplayMode
             exoDelayStartAfterAfrSwitch = switchedDisplayMode
 
             _uiState.update {

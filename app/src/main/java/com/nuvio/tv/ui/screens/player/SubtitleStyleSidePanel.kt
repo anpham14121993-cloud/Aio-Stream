@@ -153,7 +153,7 @@ internal fun SubtitleStyleSidePanel(
         }
 
         if (bitmapTrack) Text(
-            stringResource(if (bitmapScaleAvailable) R.string.subtitle_bitmap_style_note else R.string.subtitle_bitmap_mpv_note),
+            stringResource(R.string.subtitle_bitmap_style_note),
             color = Color.White.copy(alpha = .7f)
         )
         Spacer(modifier = Modifier.height(6.dp))

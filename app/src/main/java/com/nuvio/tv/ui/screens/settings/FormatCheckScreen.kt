@@ -243,7 +243,6 @@ private fun verdictLabel(result: ClipResult?): String = stringResource(
     when (result?.verdict) {
         FormatVerdict.PLAYED -> R.string.format_check_played
         FormatVerdict.PLAYED_SLOW -> R.string.format_check_played_slow
-        FormatVerdict.PLAYED_MPV -> R.string.format_check_played_mpv
         FormatVerdict.CONFIRMED -> R.string.format_check_confirmed
         FormatVerdict.NOT_AS_EXPECTED -> R.string.format_check_not_as_expected
         FormatVerdict.FAILED -> R.string.format_check_failed
@@ -273,7 +272,6 @@ private fun routeLabel(clip: FormatClip, result: ClipResult): String? {
 private fun settingNoteLabel(note: FormatSettingNote): String = stringResource(
     when (note) {
         FormatSettingNote.TUNNELING -> R.string.format_check_note_tunneling
-        FormatSettingNote.MAIN_PLAYER_USED -> R.string.format_check_note_main_player
         FormatSettingNote.AUDIO_OFF -> R.string.format_check_note_audio_off
         FormatSettingNote.NO_PASSTHROUGH -> R.string.format_check_note_no_passthrough
         FormatSettingNote.FORCE_AC3 -> R.string.format_check_note_force_ac3
@@ -303,7 +301,6 @@ private fun verdictReason(clip: FormatClip, result: ClipResult?): String {
     return when {
         result == null || result.verdict == FormatVerdict.NOT_TESTED -> stringResource(R.string.format_check_why_not_tested)
         result.verdict == FormatVerdict.FAILED -> stringResource(R.string.format_check_why_failed)
-        result.verdict == FormatVerdict.PLAYED_MPV -> stringResource(R.string.format_check_why_mpv)
         result.verdict == FormatVerdict.PLAYED_SLOW ->
             stringResource(R.string.format_check_why_slow, result.droppedFrames)
         result.verdict == FormatVerdict.NOT_AS_EXPECTED && result.answer != null ->
@@ -698,8 +695,7 @@ private fun answerLabel(answer: String): String = stringResource(
 
 /**
  * Sits above all screens so a run survives moving between the player and the settings. Each clip plays in the real
- * player screen: that way the result covers the same decoder choice, Dolby Vision handling, audio route and MPV
- * switch a film gets.
+ * player screen: that way the result covers the same decoder choice, Dolby Vision handling and audio route a film gets.
  */
 @Composable
 fun BoxScope.FormatCheckHost(navController: NavController) {
@@ -978,7 +974,6 @@ private suspend fun currentCheckSettings(context: Context): FormatCheckSettings 
     val direct = com.nuvio.tv.ui.screens.player.AudioChainProbe.probeDirectSupport(context)
     return FormatCheckSettings(
         tunneling = s.tunnelingEnabled,
-        mpvChosen = s.internalPlayerEngine == com.nuvio.tv.data.local.InternalPlayerEngine.MVP_PLAYER,
         forceAc3 = s.forceOpticalPassthrough,
         dolbyVisionNotAuto = s.dv7HandlingMode != com.nuvio.tv.data.local.Dv7HandlingMode.AUTO,
         dv5Convert = s.dv5ToDv81Enabled && s.dv7HandlingMode == com.nuvio.tv.data.local.Dv7HandlingMode.DV81_LIBDOVI,
@@ -1099,15 +1094,10 @@ private suspend fun playClip(
         fun leftPlayer() = nav.currentBackStackEntry?.destination?.route != route
 
         var waited = 0L
-        var extended = false
         while (waited < FIRST_PICTURE_TIMEOUT_MS) {
             if (leftPlayer()) return null
             val seen = FormatCheckSession.observation.value
             if (seen.firstFrame || seen.error != null) break
-            if (seen.movedToMpv && !extended) {
-                extended = true
-                waited = 0L
-            }
             delay(200)
             waited += 200
         }

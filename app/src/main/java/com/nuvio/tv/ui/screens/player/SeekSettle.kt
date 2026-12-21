@@ -60,14 +60,13 @@ internal class SeekSettle {
         fun applies(
             open: Boolean,
             userPaused: Boolean,
-            inParty: Boolean,
             playing: Boolean,
             thumbnails: Boolean,
             mode: SeekingMode = SeekingMode.BALANCED
         ): Boolean = open || when (mode) {
             SeekingMode.FAST -> false
-            SeekingMode.CONFIRM -> !inParty
-            else -> !userPaused && !inParty && playing && thumbnails
+            SeekingMode.CONFIRM -> true
+            else -> !userPaused && playing && thumbnails
         }
 
         /**

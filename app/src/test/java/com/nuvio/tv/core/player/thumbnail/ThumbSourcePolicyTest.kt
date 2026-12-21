@@ -50,16 +50,15 @@ class ThumbSourcePolicyTest {
     @Test
     fun aRestartOnTheSameStreamGivesThePlayerBack() {
         val url = "https://cdn.example.com/dl/Film.2160p.mkv"
-        assertTrue(handsPlayerBackOnRestart(null, url, onMpv = false))
-        assertTrue(handsPlayerBackOnRestart(url to false, url, onMpv = false))
+        assertTrue(handsPlayerBackOnRestart(null, url))
+        assertTrue(handsPlayerBackOnRestart(url, url))
     }
 
     @Test
-    fun aNewSourceOrEngineIsNeverStartedByTheOldSession() {
+    fun aNewSourceIsNeverStartedByTheOldSession() {
         val failed = "https://cdn.example.com/dl/Film.2160p.mkv"
         val next = "https://other.example.com/dl/Film.2160p.REMUX.mkv"
-        assertFalse(handsPlayerBackOnRestart(failed to false, next, onMpv = false))
-        assertFalse(handsPlayerBackOnRestart(failed to false, null, onMpv = false))
-        assertFalse(handsPlayerBackOnRestart(failed to false, failed, onMpv = true))
+        assertFalse(handsPlayerBackOnRestart(failed, next))
+        assertFalse(handsPlayerBackOnRestart(failed, null))
     }
 }

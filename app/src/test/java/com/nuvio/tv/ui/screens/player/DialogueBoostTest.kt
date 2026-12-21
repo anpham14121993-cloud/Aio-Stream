@@ -141,13 +141,11 @@ class DialogueBoostTest {
     @Test
     fun `availability says why it cannot work`() {
         fun state(
-            mpv: Boolean = false,
             bypass: Boolean = false,
             track: Int = 6,
             ffmpeg: Boolean = false,
-            pcm: Int = 0,
-            mpvOut: Int = 0
-        ) = dialogueBoostState(mpv, bypass, track, ffmpeg, pcm, mpvOut)
+            pcm: Int = 0
+        ) = dialogueBoostState(bypass, track, ffmpeg, pcm)
 
         assertEquals(DialogueBoostState.PASSTHROUGH, state(bypass = true))
         assertEquals(DialogueBoostState.STEREO_TRACK, state(track = 2, pcm = 2))
@@ -156,27 +154,15 @@ class DialogueBoostTest {
         assertEquals(DialogueBoostState.AVAILABLE, state(pcm = 8, track = 8))
         assertEquals(DialogueBoostState.MIXED_TO_STEREO, state(pcm = 2))
         assertEquals(DialogueBoostState.MIXED_TO_STEREO, state(pcm = 0))
-        assertEquals(DialogueBoostState.AVAILABLE, state(mpv = true, bypass = true, mpvOut = 2))
-        assertEquals(DialogueBoostState.MPV_MULTICHANNEL, state(mpv = true, mpvOut = 8))
-        assertEquals(DialogueBoostState.STEREO_TRACK, state(mpv = true, track = 2, mpvOut = 2))
         assertEquals(
             DialogueBoostState.AVAILABLE,
             dialogueBoostState(
-                isMpv = false,
                 isBypassing = true,
                 trackChannels = 6,
                 ffmpegDownmixActive = false,
                 pcmChannels = 0,
-                mpvOutputChannels = 0,
                 ffmpegAc3DspActive = true
             )
         )
-    }
-
-    @Test
-    fun `mpv gets the same centre level as the ffmpeg downmix`() {
-        assertEquals("lfe_mix_level=0.5000", mpvSwresampleOptions(0))
-        assertEquals("lfe_mix_level=0.5000,center_mix_level=1.4109", mpvSwresampleOptions(6))
-        assertEquals("lfe_mix_level=0.5000,center_mix_level=2.8150", mpvSwresampleOptions(12))
     }
 }

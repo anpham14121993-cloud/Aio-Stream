@@ -1398,7 +1398,7 @@ internal class PlayerMediaSourceFactory(
             )
         }
 
-        /** What a network probe learned: the container, and whether the body is a Blu-ray transport stream. */
+        /** What a network probe learned: the container mime type. */
         data class NetworkProbe(val mimeType: String?, val isBlurayTransportStream: Boolean = false)
 
         suspend fun probeNetworkMimeType(
@@ -1407,14 +1407,13 @@ internal class PlayerMediaSourceFactory(
         ): String? = probeNetworkFormat(url, headers).mimeType
 
         /**
-         * With [checkBluray], one ranged GET answers both questions: its first bytes are checked for the Blu-ray
-         * layout and its headers name the container, so the check costs no extra request. That GET has a short
-         * time limit; if it fails, the usual HEAD then GET probe runs as before.
+         * Probes [url] with HEAD then GET to infer the container mime type.
+         * [checkBluray] is kept temporarily as a no-op parameter until callers are cleaned up.
          */
         suspend fun probeNetworkFormat(
             url: String,
             headers: Map<String, String> = emptyMap(),
-            checkBluray: Boolean = false,
+            @Suppress("UNUSED_PARAMETER") checkBluray: Boolean = false,
             client: OkHttpClient = PlayerPlaybackNetworking.playbackHttpClient
         ): NetworkProbe = withContext(Dispatchers.IO) {
             if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
@@ -1422,31 +1421,6 @@ internal class PlayerMediaSourceFactory(
             }
             val sanitizedHeaders = sanitizeHeaders(headers)
             val probeClient = client.withHeadersKeptOnRedirect(sanitizedHeaders)
-            if (checkBluray) {
-                val sniffBytes = UnsupportedFormatMpvFallbackPolicy.BDAV_SNIFF_BYTES
-                val quickClient = probeClient.newBuilder()
-                    .callTimeout(BLURAY_PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                    .build()
-                runCatching {
-                    val request = probeRequest(url, sanitizedHeaders, range = "bytes=0-${sniffBytes - 1}")
-                    quickClient.newCall(request).execute().use { response ->
-                        if (response.code !in 200..308) return@use NetworkProbe(null)
-                        val head = if (response.isSuccessful) {
-                            response.body?.byteStream()?.use { readUpTo(it, sniffBytes) } ?: ByteArray(0)
-                        } else {
-                            ByteArray(0)
-                        }
-                        if (UnsupportedFormatMpvFallbackPolicy.isBlurayTransportStream(head)) {
-                            return@use NetworkProbe(MimeTypes.VIDEO_MP2T, isBlurayTransportStream = true)
-                        }
-                        val snippet = head.takeIf { it.isNotEmpty() }
-                            ?.let { String(it, 0, minOf(it.size, MANIFEST_SNIFF_BYTES), Charsets.UTF_8) }
-                        NetworkProbe(mimeTypeFromProbeResponse(response, snippet))
-                    }
-                }.onFailure { failure ->
-                    if (failure is java.io.InterruptedIOException) return@withContext NetworkProbe(null)
-                }.getOrNull()?.let { return@withContext it }
-            }
             val methods = listOf("HEAD", "GET")
             for (method in methods) {
                 runCatching {
@@ -1495,23 +1469,6 @@ internal class PlayerMediaSourceFactory(
             return inferMimeTypeFromPath(finalUrl)
         }
 
-        private fun readUpTo(stream: java.io.InputStream, limit: Int): ByteArray {
-            val buffer = ByteArray(limit)
-            var filled = 0
-            while (filled < limit) {
-                val read = stream.read(buffer, filled, limit - filled)
-                if (read <= 0) break
-                filled += read
-            }
-            return buffer.copyOf(filled)
-        }
-
-        private fun OkHttpClient.withHeadersKeptOnRedirect(headers: Map<String, String>): OkHttpClient {
-            if (headers.isEmpty()) return this
-            return newBuilder().keepHeadersOnRedirect(headers).build()
-        }
-
-        private const val BLURAY_PROBE_TIMEOUT_SECONDS = 6L
         private const val MANIFEST_SNIFF_BYTES = 512
 
         private fun inferMimeTypeFromResponseHeaders(headers: Map<String, String>?): String? {

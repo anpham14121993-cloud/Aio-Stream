@@ -7,7 +7,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import com.nuvio.tv.domain.model.Subtitle
-import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.data.local.SubtitleLanguageRanking
 import com.nuvio.tv.data.local.SubtitleStyleSettings
 import com.nuvio.tv.data.local.subtitleLanguagesAfterPlayerChoice
@@ -51,19 +50,9 @@ internal fun PlayerRuntimeController.showSeekOverlayTemporarily() {
 internal fun PlayerRuntimeController.selectAudioTrack(trackIndex: Int) {
     logSwitchTrace(
         stage = "select-audio-track",
-        message = "trackIndex=$trackIndex usingMpv=${isUsingMpvEngine()} " +
+        message = "trackIndex=$trackIndex " +
             "track=${_uiState.value.audioTracks.getOrNull(trackIndex)?.let { "${it.language}/${it.name}/${it.trackId}" } ?: "none"}"
     )
-    if (isUsingMpvEngine()) {
-        val wasPlaying = isPlaybackCurrentlyPlaying()
-        val track = _uiState.value.audioTracks.getOrNull(trackIndex)
-        val trackId = track?.trackId?.toIntOrNull()
-        val changed = trackId != null && mpvView?.selectAudioTrackById(trackId) == true
-        if (changed) {
-            keepMpvPlayingIfNeeded(wasPlaying)
-        }
-        return
-    }
 
     _exoPlayer?.let { player ->
         val tracks = player.currentTracks
@@ -116,7 +105,6 @@ internal fun tunneledAudioSwitchNeedsRebuild(tunnelingRunning: Boolean, current:
  * switch).
  */
 internal fun PlayerRuntimeController.maybeRebuildForTunneledAudioSwitch(trackIndex: Int): Boolean {
-    if (isUsingMpvEngine()) return false
     val player = _exoPlayer ?: return false
     val tracks = _uiState.value.audioTracks
     val track = tracks.getOrNull(trackIndex) ?: return false
@@ -128,8 +116,7 @@ internal fun PlayerRuntimeController.maybeRebuildForTunneledAudioSwitch(trackInd
     val preference = rememberedTrackPreference?.takeIf { it.audio != null } ?: return false
     pendingEngineSwitchTrackPreference = PlayerRuntimeController.PendingEngineSwitchTrackPreference(
         streamUrl = currentStreamUrl,
-        preference = preference,
-        sourceEngine = InternalPlayerEngine.EXOPLAYER
+        preference = preference
     )
     val savedPosition = player.currentPosition.takeIf { it > 0L } ?: 0L
     val paused = pausedByUser
@@ -240,28 +227,9 @@ internal fun PlayerRuntimeController.applyAddonSubtitleOverrideByLanguage(
 internal fun PlayerRuntimeController.selectSubtitleTrack(trackIndex: Int) {
     logSwitchTrace(
         stage = "select-subtitle-track",
-        message = "trackIndex=$trackIndex usingMpv=${isUsingMpvEngine()} " +
+        message = "trackIndex=$trackIndex " +
             "track=${_uiState.value.subtitleTracks.getOrNull(trackIndex)?.let { "${it.language}/${it.name}/${it.trackId}/forced=${it.isForced}" } ?: "none"}"
     )
-    if (isUsingMpvEngine()) {
-        Log.d(PlayerRuntimeController.TAG, "Selecting INTERNAL subtitle trackIndex=$trackIndex (mpv)")
-        mpvAddonSubtitleSelectionJob?.cancel()
-        mpvAddonSubtitleSelectionJob = null
-        pendingMpvAddonSubtitleBody?.second?.complete(null)
-        pendingMpvAddonSubtitleBody = null
-        val shouldKeepPlaying = !userPausedManually && !_uiState.value.playbackEnded
-        val track = _uiState.value.subtitleTracks.getOrNull(trackIndex)
-        val trackId = track?.trackId?.toIntOrNull()
-        val changed = trackId != null && mpvView?.selectSubtitleTrackById(trackId) == true
-        if (changed) {
-            pendingAddonSubtitleLanguage = null
-            pendingAddonSubtitleTrackId = null
-            pendingAudioSelectionAfterSubtitleRefresh = null
-            updateMpvAvailableTracks()
-            keepMpvPlayingIfNeeded(shouldKeepPlaying)
-        }
-        return
-    }
 
     _exoPlayer?.let { player ->
         Log.d(PlayerRuntimeController.TAG, "Selecting INTERNAL subtitle trackIndex=$trackIndex")
@@ -379,31 +347,12 @@ internal fun subtitleLanguagesAfterPlayerChoice(style: SubtitleStyleSettings, ch
 
 internal fun PlayerRuntimeController.disableSubtitles() {
     resetSubtitleAutoSyncState()
-    mpvAddonSubtitleSelectionJob?.cancel()
-    mpvAddonSubtitleSelectionJob = null
-    pendingMpvAddonSubtitleBody?.second?.complete(null)
-    pendingMpvAddonSubtitleBody = null
     ttsEmbeddedCueBridge.selectInternalTrack(null)
     ttsCoordinator.clearStreamingTimelineCues()
     logSwitchTrace(
         stage = "disable-subtitles",
-        message = "usingMpv=${isUsingMpvEngine()} selectedSubtitleIndex=${_uiState.value.selectedSubtitleTrackIndex}"
+        message = "selectedSubtitleIndex=${_uiState.value.selectedSubtitleTrackIndex}"
     )
-    if (isUsingMpvEngine()) {
-        if (mpvView?.disableSubtitles() == true) {
-            pendingAddonSubtitleLanguage = null
-            pendingAddonSubtitleTrackId = null
-            pendingAudioSelectionAfterSubtitleRefresh = null
-            _uiState.update {
-                it.copy(
-                    selectedAddonSubtitle = null,
-                    selectedSubtitleTrackIndex = -1
-                )
-            }
-            updateMpvAvailableTracks()
-        }
-        return
-    }
     stopSidecarAddonSubtitle(clearView = true)
     _exoPlayer?.let { player ->
         player.trackSelectionParameters = player.trackSelectionParameters
@@ -420,12 +369,11 @@ internal fun PlayerRuntimeController.disableSubtitles() {
 }
 
 internal fun PlayerRuntimeController.refreshActiveSubtitleTrackAfterTimingChange() {
-    // MPV applies delay via setSubtitleDelayMs; live Exo delay is applied by
-    // SubtitleOffsetRenderer. This path only exists to flush any cue already on
-    // screen under the previous offset. It must re-apply the active override
-    // after re-enabling TEXT - otherwise the track stays selected in UI but
-    // ExoPlayer has no TEXT override and subtitles disappear (issue #2710).
-    if (isUsingMpvEngine()) return
+    // Live Exo delay is applied by SubtitleOffsetRenderer. This path only exists
+    // to flush any cue already on screen under the previous offset. It must
+    // re-apply the active override after re-enabling TEXT - otherwise the track
+    // stays selected in UI but ExoPlayer has no TEXT override and subtitles
+    // disappear (issue #2710).
     val player = _exoPlayer ?: return
     val state = _uiState.value
     if (state.selectedAddonSubtitle == null && state.selectedSubtitleTrackIndex < 0) return
@@ -514,21 +462,6 @@ internal fun PlayerRuntimeController.buildAddonSubtitleTrackId(subtitle: Subtitl
     return "${PlayerRuntimeController.ADDON_SUBTITLE_TRACK_ID_PREFIX}${subtitle.id}:$urlHashSuffix"
 }
 
-internal fun PlayerRuntimeController.isMpvAddonSubtitleTrackActive(
-    subtitle: Subtitle
-): Boolean {
-    if (!isUsingMpvEngine()) return false
-
-    val targetTrackId = buildAddonSubtitleTrackId(subtitle)
-    return mpvView?.readTrackSnapshot()?.subtitleTracks?.any { track ->
-        if (!track.isExternal || !track.isSelected) return@any false
-        val normalizedTrackName = track.name.trim()
-        normalizedTrackName.equals(targetTrackId, ignoreCase = true) ||
-            normalizedTrackName.contains(targetTrackId, ignoreCase = true) ||
-            targetTrackId.contains(normalizedTrackName, ignoreCase = true)
-    } == true
-}
-
 internal fun PlayerRuntimeController.addonSubtitleKey(subtitle: Subtitle): String {
     return "${subtitle.id}|${subtitle.url}"
 }
@@ -591,7 +524,6 @@ internal fun PlayerRuntimeController.activateAddonSubtitle(
     }
     if (
         !autoSyncStartedExoSidecar &&
-        !isUsingMpvEngine() &&
         canAttachAddonSubtitleViaSidecar(subtitle) &&
         _uiState.value.selectedAddonSubtitle?.url == subtitle.url &&
         activeSidecarSubtitleKey != subtitle.url
@@ -610,103 +542,8 @@ internal fun PlayerRuntimeController.selectAddonSubtitle(
     ttsEmbeddedCueBridge.selectInternalTrack(null)
     logSwitchTrace(
         stage = "select-addon-subtitle",
-        message = "usingMpv=${isUsingMpvEngine()} addonId=${subtitle.id} addonLang=${subtitle.lang} addonName=${subtitle.addonName} reload=$forceReload"
+        message = "addonId=${subtitle.id} addonLang=${subtitle.lang} addonName=${subtitle.addonName} reload=$forceReload"
     )
-    if (isUsingMpvEngine()) {
-        val currentlySelected = _uiState.value.selectedAddonSubtitle
-        if (
-            !forceReload &&
-            currentlySelected?.id == subtitle.id &&
-            currentlySelected.url == subtitle.url &&
-            isMpvAddonSubtitleTrackActive(subtitle)
-        ) {
-            return
-        }
-        Log.d(PlayerRuntimeController.TAG, "Selecting ADDON subtitle lang=${subtitle.lang} id=${subtitle.id} (mpv, reload=$forceReload)")
-        val wasPlaying = isPlaybackCurrentlyPlaying()
-        val normalizedLang = PlayerSubtitleUtils.normalizeLanguageCode(subtitle.lang)
-        val trackTitle = buildAddonSubtitleTrackId(subtitle)
-        val isDynamicTranslation = AddonSubtitleTranslationPolicy.isTranslatingSubtitleUrl(subtitle.url)
-        val targetSelectionKey = addonSubtitleKey(subtitle)
-        AutoSyncSyncedSubtitle.clear() // AutoSync hook
-        mpvAddonSubtitleSelectionJob?.cancel()
-        pendingMpvAddonSubtitleBody?.second?.complete(null)
-        pendingAddonSubtitleLanguage = null
-        pendingAddonSubtitleTrackId = null
-        pendingAudioSelectionAfterSubtitleRefresh = null
-        _uiState.update {
-            it.copy(
-                selectedAddonSubtitle = subtitle,
-                selectedSubtitleTrackIndex = -1
-            )
-        }
-        val bodyDeferred = kotlinx.coroutines.CompletableDeferred<String?>()
-        pendingMpvAddonSubtitleBody = subtitle.url to bodyDeferred
-        mpvAddonSubtitleSelectionJob = scope.launch {
-            try {
-                val localPath = try {
-                    val decodedBody = downloadSubtitleBody(
-                        subtitle.url,
-                        subtitle.lang,
-                        subtitle.headers,
-                        bypassHttpCache = forceReload || isDynamicTranslation
-                    )
-                    bodyDeferred.complete(decodedBody)
-                    val sanitized = SubtitleMojibakeSanitizer.sanitize(decodedBody).toString()
-                    val cacheDir = java.io.File(context.cacheDir, "subtitles").also { it.mkdirs() }
-                    val ext = if (subtitle.url.contains(".vtt", ignoreCase = true)) "vtt" else "srt"
-                    val idHash = Integer.toHexString(subtitle.id.hashCode())
-                    val contentHash = Integer.toHexString(sanitized.hashCode())
-                    val prefix = "mpv_${idHash}_"
-                    val reloadSuffix = if (forceReload || isDynamicTranslation) {
-                        "_r${System.nanoTime().toUInt().toString(16)}"
-                    } else {
-                        ""
-                    }
-                    val targetFileName = "$prefix$contentHash$reloadSuffix.$ext"
-                    val file = java.io.File(cacheDir, targetFileName)
-                    file.writeText(sanitized, Charsets.UTF_8)
-                    cacheDir.listFiles { candidate ->
-                        (candidate.name.startsWith(prefix) || candidate.name == "mpv_${subtitle.id.hashCode()}.$ext") &&
-                            candidate.name != targetFileName
-                    }?.forEach { it.delete() }
-                    file.absolutePath
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    bodyDeferred.complete(null)
-                    Log.w(PlayerRuntimeController.TAG, "Failed to cache normalized subtitle for MPV, falling back to URL", e)
-                    subtitle.url
-                }
-
-                if (_uiState.value.selectedAddonSubtitle?.let { addonSubtitleKey(it) } != targetSelectionKey) {
-                    return@launch
-                }
-                val added = mpvView?.addAndSelectExternalSubtitle(
-                    url = localPath,
-                    title = trackTitle,
-                    language = normalizedLang,
-                    replaceExistingWithSameTitle = forceReload || isDynamicTranslation
-                ) == true
-                if (!added) return@launch
-
-                pendingAddonSubtitleLanguage = null
-                pendingAddonSubtitleTrackId = null
-                pendingAudioSelectionAfterSubtitleRefresh = null
-                _uiState.update {
-                    it.copy(
-                        selectedAddonSubtitle = subtitle,
-                        selectedSubtitleTrackIndex = -1
-                    )
-                }
-                updateMpvAvailableTracks()
-                keepMpvPlayingIfNeeded(wasPlaying)
-            } finally {
-                bodyDeferred.complete(null)
-            }
-        }
-        return
-    }
 
     _exoPlayer?.let { player ->
         val currentlySelected = _uiState.value.selectedAddonSubtitle

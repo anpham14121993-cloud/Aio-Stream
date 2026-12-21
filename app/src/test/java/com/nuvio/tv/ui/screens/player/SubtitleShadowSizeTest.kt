@@ -16,11 +16,10 @@ import org.junit.Test
 
 class SubtitleShadowSizeTest {
 
-    @Test fun `size 2 is the shadow earlier builds drew, in both players`() {
+    @Test fun `size 2 is the shadow earlier builds drew`() {
         assertEquals(2, SubtitleStyleSettings().shadowSize)
         assertEquals(1f, subtitleShadowScale(DEFAULT_SUBTITLE_SHADOW_SIZE), 0f)
         val style = SubtitleStyleSettings(outlineSize = SubtitleOutlineSize.OFF, shadowEnabled = true)
-        assertEquals(MPV_SUBTITLE_SHADOW_OFFSET, mpvSubtitleEdges(style, false).shadowOffset, 0.0)
         assertEquals(SubtitleEdgeSpan(0f, subtitleShadowColor(70)), subtitleEdgeSpan(style))
     }
 
@@ -42,11 +41,6 @@ class SubtitleShadowSizeTest {
                 subtitleShadowColor(70)
             )
         }
-    }
-
-    @Test fun `MPV offset follows the same size`() {
-        val style = SubtitleStyleSettings(outlineSize = SubtitleOutlineSize.NORMAL, shadowEnabled = true, shadowSize = 6)
-        assertEquals(MPV_SUBTITLE_SHADOW_OFFSET * 3, mpvSubtitleEdges(style, false).shadowOffset, 1e-9)
     }
 
     @Test fun `spans with another shadow size are not reused`() {

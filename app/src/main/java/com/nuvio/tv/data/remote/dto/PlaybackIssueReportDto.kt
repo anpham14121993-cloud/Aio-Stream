@@ -252,7 +252,6 @@ data class PlaybackIssueLoadingDto(
     @Json(name = "exoPlaybackStateName") val exoPlaybackStateName: String?,
     @Json(name = "exoIsLoading") val exoIsLoading: Boolean?,
     @Json(name = "exoPlayWhenReady") val exoPlayWhenReady: Boolean?,
-    @Json(name = "mpvAttached") val mpvAttached: Boolean,
     @Json(name = "startupRetryCount") val startupRetryCount: Int,
     @Json(name = "errorRetryCount") val errorRetryCount: Int,
     @Json(name = "timeoutRecoveryAttempts") val timeoutRecoveryAttempts: Int,
@@ -311,9 +310,6 @@ data class PlaybackIssueDiagnosticsDto(
 @JsonClass(generateAdapter = true)
 data class PlaybackIssuePlaybackSettingsDto(
     @Json(name = "playerPreference") val playerPreference: String,
-    @Json(name = "internalPlayerEngine") val internalPlayerEngine: String,
-    @Json(name = "resolvedInternalPlayerEngine") val resolvedInternalPlayerEngine: String,
-    @Json(name = "autoSwitchInternalPlayerOnError") val autoSwitchInternalPlayerOnError: Boolean,
     @Json(name = "decoderPriority") val decoderPriority: Int,
     @Json(name = "decoderPriorityName") val decoderPriorityName: String,
     @Json(name = "effectiveDecoderPriority") val effectiveDecoderPriority: Int,
@@ -349,7 +345,6 @@ data class PlaybackIssuePlaybackSettingsDto(
     @Json(name = "dv7HandlingMode") val dv7HandlingMode: String,
     @Json(name = "dv7LibdoviModeOverride") val dv7LibdoviModeOverride: Int,
     @Json(name = "stripHdr10PlusSei") val stripHdr10PlusSei: Boolean,
-    @Json(name = "mpvHardwareDecodeMode") val mpvHardwareDecodeMode: String,
     @Json(name = "frameRateMatchingMode") val frameRateMatchingMode: String,
     @Json(name = "resolutionMatchingEnabled") val resolutionMatchingEnabled: Boolean,
     @Json(name = "resizeMode") val resizeMode: Int,

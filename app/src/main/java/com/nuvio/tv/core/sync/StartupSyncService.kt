@@ -58,7 +58,6 @@ class StartupSyncService @Inject constructor(
     private val librarySyncService: LibrarySyncService,
     private val watchedItemsSyncService: WatchedItemsSyncService,
     private val profileSettingsSyncService: ProfileSettingsSyncService,
-    private val providerCredentialSyncService: ProviderCredentialSyncService,
     private val profileSyncService: ProfileSyncService,
     private val addonRepository: AddonRepositoryImpl,
     private val watchProgressRepository: WatchProgressRepositoryImpl,
@@ -237,11 +236,7 @@ class StartupSyncService @Inject constructor(
                             Log.e(TAG, "Realtime profile settings pull failed profile=$profileId", error.forLog())
                         }
                 }
-                "provider_credentials" -> {
-                    providerCredentialSyncService.syncFromRemote(profileId)
-                        .onSuccess { applied ->
-                            Log.d(TAG, "Realtime provider credential pull completed profile=$profileId applied=$applied")
-                        }
+                "provider_credentials" -> Unit
                         .onFailure { error ->
                             Log.e(TAG, "Realtime provider credential pull failed profile=$profileId", error.forLog())
                         }

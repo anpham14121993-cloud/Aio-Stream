@@ -76,7 +76,6 @@ internal fun playerControlLabel(action: PlayerControlAction, playing: Boolean = 
     PlayerControlAction.PLAY_PAUSE -> if (playing) R.string.player_pill_pause else R.string.player_pill_play
     PlayerControlAction.RESTART -> R.string.player_pill_restart
     PlayerControlAction.EPISODES -> R.string.player_pill_episodes
-    PlayerControlAction.CHAPTERS -> R.string.player_chapters
     PlayerControlAction.NEXT_EPISODE -> R.string.player_pill_next_episode
     PlayerControlAction.STATS -> R.string.cd_playback_stats
     PlayerControlAction.AUDIO -> R.string.cd_audio_tracks
@@ -87,10 +86,6 @@ internal fun playerControlLabel(action: PlayerControlAction, playing: Boolean = 
     PlayerControlAction.SPEED -> R.string.cd_playback_speed
     PlayerControlAction.ASPECT -> R.string.cd_aspect_ratio
     PlayerControlAction.VS10 -> R.string.cd_vs10_panel
-    PlayerControlAction.EXTERNAL -> R.string.cd_open_external_player
-    PlayerControlAction.ENGINE -> R.string.cd_switch_player_engine
-    PlayerControlAction.REPORT -> R.string.player_report_issue
-    PlayerControlAction.WATCH_PARTY -> R.string.party_title
     PlayerControlAction.INFO -> R.string.cd_stream_info
 })
 
@@ -98,7 +93,6 @@ internal fun playerControlIcon(action: PlayerControlAction, playing: Boolean): I
     PlayerControlAction.PLAY_PAUSE -> if (playing) Icons.Default.Pause else Icons.Default.PlayArrow
     PlayerControlAction.RESTART -> Icons.Default.RestartAlt
     PlayerControlAction.EPISODES -> Icons.AutoMirrored.Filled.List
-    PlayerControlAction.CHAPTERS -> Icons.Default.Bookmarks
     PlayerControlAction.NEXT_EPISODE -> Icons.Default.SkipNext
     PlayerControlAction.STATS -> Icons.Default.Info
     PlayerControlAction.AUDIO -> Icons.Default.Speaker
@@ -109,10 +103,6 @@ internal fun playerControlIcon(action: PlayerControlAction, playing: Boolean): I
     PlayerControlAction.SPEED -> Icons.Default.Speed
     PlayerControlAction.ASPECT -> Icons.Default.AspectRatio
     PlayerControlAction.VS10 -> Icons.Default.Tune
-    PlayerControlAction.EXTERNAL -> Icons.AutoMirrored.Filled.OpenInNew
-    PlayerControlAction.ENGINE -> Icons.Default.SwapHoriz
-    PlayerControlAction.REPORT -> Icons.Default.BugReport
-    PlayerControlAction.WATCH_PARTY -> Icons.Default.Groups
     PlayerControlAction.INFO -> Icons.Default.Info
 }
 
@@ -131,7 +121,6 @@ private fun actionCallback(action: PlayerControlAction, actions: V2PlayerActions
     PlayerControlAction.PLAY_PAUSE -> actions.playPause
     PlayerControlAction.RESTART -> actions.seekToStart
     PlayerControlAction.EPISODES -> actions.episodes
-    PlayerControlAction.CHAPTERS -> actions.chapters
     PlayerControlAction.NEXT_EPISODE -> actions.playNext
     PlayerControlAction.STATS -> actions.info
     PlayerControlAction.AUDIO -> actions.audio
@@ -142,10 +131,6 @@ private fun actionCallback(action: PlayerControlAction, actions: V2PlayerActions
     PlayerControlAction.SPEED -> actions.speed
     PlayerControlAction.ASPECT -> actions.aspect
     PlayerControlAction.VS10 -> actions.vs10
-    PlayerControlAction.EXTERNAL -> actions.external
-    PlayerControlAction.ENGINE -> actions.engine
-    PlayerControlAction.REPORT -> actions.report
-    PlayerControlAction.WATCH_PARTY -> actions.party
     PlayerControlAction.INFO -> actions.info
 }
 
@@ -180,7 +165,7 @@ internal fun PlayerCustomControls(
     val panelVisible = state.showStreamInfoOverlay || state.showEpisodesPanel || state.showChaptersPanel ||
         state.showSourcesPanel || state.showAudioOverlay || state.showSubtitleOverlay || state.showTtsOverlay ||
         state.showVs10Overlay || state.showSubtitleStylePanel || state.showSubtitleTimingDialog || state.showSubtitleDelayOverlay ||
-        state.showSpeedDialog || state.showPartyPanel || state.postPlayMode is PostPlayMode.StillWatching
+        state.showSpeedDialog || state.postPlayMode is PostPlayMode.StillWatching
     val tvFocusMode = com.nuvio.tv.ui.monolith.isTvFocusMode()
     var delayQuickControlFocused by remember { mutableStateOf(false) }
     LaunchedEffect(focus.requestGeneration, layout, deckAvailable, state.showMoreDialog, hasSeekTimeline, panelVisible, tvFocusMode) {

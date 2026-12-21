@@ -58,7 +58,6 @@ import com.nuvio.tv.ui.screens.settings.PlaybackSettingsScreen
 import com.nuvio.tv.ui.screens.settings.SettingsScreen
 import com.nuvio.tv.ui.screens.settings.SupportersContributorsScreen
 import com.nuvio.tv.ui.screens.settings.ThemeSettingsScreen
-import com.nuvio.tv.ui.screens.party.PartyScreen
 import com.nuvio.tv.ui.screens.settings.TmdbSettingsScreen
 import com.nuvio.tv.ui.screens.stream.StreamScreen
 import com.nuvio.tv.ui.screens.home.ContinueWatchingItem
@@ -1400,7 +1399,6 @@ private fun PlaybackNavHost(
                 onNavigateToCatalogOrder = { navController.navigate(Screen.CatalogOrder.route) },
                 onNavigateToScoutTaste = { navController.navigate(Screen.ScoutTaste.route) },
                 onNavigateToScoutRoute = { route -> navController.navigate(route) },
-                onNavigateToWatchParty = { navController.navigate(Screen.WatchParty.route) },
                 onNavigateToAuthQrSignIn = { navController.navigate(Screen.AuthQrSignIn.route) },
                 onNavigateToManageProfiles = { navController.navigate(Screen.ManageProfiles.route) },
                 onNavigateToSupportersContributors = {
@@ -1423,13 +1421,6 @@ private fun PlaybackNavHost(
         composable(Screen.TmdbSettings.route) {
             TmdbSettingsScreen(
                 onBackPress = { navController.popBackStack() }
-            )
-        }
-
-        composable(Screen.WatchParty.route) {
-            PartyScreen(
-                onBackPress = { navController.popBackStack() },
-                onSignIn = { navController.navigate(Screen.AuthQrSignIn.route) }
             )
         }
 

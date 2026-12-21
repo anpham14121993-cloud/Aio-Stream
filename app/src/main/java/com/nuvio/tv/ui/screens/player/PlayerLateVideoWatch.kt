@@ -13,10 +13,10 @@ internal fun PlayerRuntimeController.onSeekForLateVideoWatch() {
     lateVideoResyncPending = false
     lateVideoWatchJob?.cancel()
     lateVideoWatchJob = null
-    if (lateVideoResyncFailed || isUsingMpvEngine()) return
+    if (lateVideoResyncFailed) return
     val player = _exoPlayer ?: return
     if (player.isTunnelingEnabled || !currentStreamHasVideoTrack) return
-    if (nativeVideoSelection.isSelected || partyBridge?.inParty == true) return
+    if (nativeVideoSelection.isSelected) return
     if (!player.isCurrentMediaItemSeekable || player.isCurrentMediaItemLive) return
 
     lateVideoWatchJob = scope.launch {

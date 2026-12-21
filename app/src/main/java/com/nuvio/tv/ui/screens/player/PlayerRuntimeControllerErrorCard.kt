@@ -85,25 +85,6 @@ internal fun watchdogChecksLoad(reason: String, bufferedAheadMs: Long): Boolean 
     else -> false
 }
 
-/** What an MPV start card may use: only a fresh HTTP status, and no log line when the start simply stalled. */
-internal fun mpvStartCardEvidence(httpCode: Int?, httpFresh: Boolean, logLine: String?, source: String): Pair<Int?, String?> =
-    httpCode?.takeIf { httpFresh } to logLine?.takeIf { source != "startup_stall" && source != "startup_absolute" }
-
-/** The card for an MPV start that failed, from MPV's own answer: an HTTP status or a refused connection in its log. */
-internal fun PlayerRuntimeController.mpvStartErrorCard(httpCode: Int?, logLine: String?): PlayerErrorCard? {
-    heldFailoverCard = null
-    return withSendRule(plainMpvStartErrorCard(httpCode, logLine))
-}
-
-internal fun PlayerRuntimeController.plainMpvStartErrorCard(httpCode: Int?, logLine: String?): PlayerErrorCard? {
-    val source = reportSourceLine()
-    if (httpCode != null) return httpErrorCard(context, httpCode, source)
-    return when (PlayerErrorCauses.forMpvLoadFailure(logLine)) {
-        PlayerErrorCause.ServerUnreachable -> unreachableServerCard(context, source, fromWatchdog = false)
-        else -> null
-    }
-}
-
 private fun Player.firstVideoTrackFormat(): Format? =
     currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }?.getTrackFormat(0)
 
