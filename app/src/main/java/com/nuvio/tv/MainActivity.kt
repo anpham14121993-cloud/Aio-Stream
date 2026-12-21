@@ -124,7 +124,6 @@ import com.nuvio.tv.ui.screens.ambient.AMBIENT_BEFORE_OLED_DIM
 import com.nuvio.tv.ui.screens.ambient.AmbientIdleController
 import com.nuvio.tv.ui.screens.ambient.AmbientModeHost
 import com.nuvio.tv.ui.screens.ambient.LocalAmbientIdleController
-import com.nuvio.tv.core.runtime.PluginRuntimeHooks
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -156,16 +155,11 @@ import com.nuvio.tv.R
 import com.nuvio.tv.core.auth.AuthManager
 import com.nuvio.tv.core.auth.DeviceSessionRegistration
 import com.nuvio.tv.core.deeplink.DeepLinkHandler
-import com.nuvio.tv.core.deeplink.DeepLinkInstallResult
-import com.nuvio.tv.data.repository.TrackingAddonConsentController
-import com.nuvio.tv.ui.components.TrackingAddonConsentDialog
 import com.nuvio.tv.core.deeplink.DeepLinkParser
 import com.nuvio.tv.core.player.PlayerWindowBackdrop
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.core.sync.ProfileSyncService
 import com.nuvio.tv.core.sync.StartupSyncService
-import com.nuvio.tv.core.tracking.TrackingProgressRefreshCoordinator
-import com.nuvio.tv.core.tracking.TrackingRefreshIntent
 import com.nuvio.tv.data.local.AppOnboardingDataStore
 import com.nuvio.tv.data.local.AuthSessionNoticeDataStore
 import com.nuvio.tv.data.local.ExperienceModeDataStore
@@ -247,7 +241,6 @@ val LocalRootRoutes = compositionLocalOf<Set<String>> { emptySet() }
 val LocalContentFocusRequester = compositionLocalOf { FocusRequester.Default }
 
 private const val SIDEBAR_AUTO_COLLAPSE_DELAY_MS = 3_000L
-private const val FIRST_TRACKER_REFRESH_DELAY_MS = 8_000L
 
 private const val MAX_SUPPORTED_FONT_SCALE = 1.15f
 
@@ -300,9 +293,6 @@ open class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var addonRepository: AddonRepository
-
-    @Inject
-    lateinit var trackingProgressRefreshCoordinator: TrackingProgressRefreshCoordinator
 
     @Inject
     lateinit var startupSyncService: StartupSyncService
@@ -382,9 +372,6 @@ open class MainActivity : ComponentActivity() {
     @Inject
     lateinit var calendarEpisodeResolver: dagger.Lazy<com.nuvio.tv.core.calendar.CalendarEpisodeResolver>
 
-    @Inject
-    lateinit var trackingAddonConsentController: TrackingAddonConsentController
-
     private val pendingDeepLinkUrl = MutableStateFlow<String?>(null)
     private val pendingLaunchIntent = MutableStateFlow<Intent?>(null)
 
@@ -399,9 +386,6 @@ open class MainActivity : ComponentActivity() {
         externalPlaybackTracker.onActivityResult(result)
     }
 
-    /** True until the first onResume after onCreate completes. */
-    private var isFirstResumeAfterCreate = false
-
     /** True after an idle-overlay wake until the waking press's ACTION_UP has been swallowed. */
     private var swallowKeysUntilUp = false
     private val ambientIdleController by lazy { AmbientIdleController(screensaverController) }
@@ -411,11 +395,22 @@ open class MainActivity : ComponentActivity() {
 
     @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
     override fun attachBaseContext(newBase: Context) {
-        val viLocale = java.util.Locale.forLanguageTag("vi-VN")
+        val viLocale = com.nuvio.tv.core.util.VIETNAMESE_LOCALE
         Locale.setDefault(viLocale)
         val config = Configuration(newBase.resources.configuration)
         config.setLocale(viLocale)
+        config.setLayoutDirection(viLocale)
         super.attachBaseContext(newBase.createConfigurationContext(config))
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        val viLocale = com.nuvio.tv.core.util.VIETNAMESE_LOCALE
+        val pinned = Configuration(newConfig).apply {
+            setLocale(viLocale)
+            setLayoutDirection(viLocale)
+        }
+        Locale.setDefault(viLocale)
+        super.onConfigurationChanged(pinned)
     }
 
     @OptIn(ExperimentalFoundationApi::class)
@@ -430,7 +425,6 @@ open class MainActivity : ComponentActivity() {
         hideSystemBarsOnHandheld()
         window?.decorView?.let { com.nuvio.tv.core.util.StartupLatencyTrace.coldOnFirstDraw(it, "first_frame") }
         com.nuvio.tv.core.performance.DetailEntryTrace.attach(window)
-        isFirstResumeAfterCreate = true
         val startPicture = com.nuvio.tv.ui.v2.profile.StartPicture(
             window?.decorView?.background?.constantState?.newDrawable(resources)?.takeIf {
                 savedInstanceState == null && com.nuvio.tv.ui.brand.ArcStartHandoff.windowCarriesMark(android.os.Build.VERSION.SDK_INT)
@@ -440,8 +434,6 @@ open class MainActivity : ComponentActivity() {
 
         // Wire the Activity-level launcher to the tracker
         externalPlaybackTracker.activityLauncher = externalPlayerLauncher
-
-        PluginRuntimeHooks.onActivityCreate(this)
 
         // OLED screensaver: 1 Hz idle ticker while STARTED. collectLatest restarts the
         // loop (and the idle clock) whenever the enable/timeout settings change, and the
@@ -1019,31 +1011,8 @@ open class MainActivity : ComponentActivity() {
                             if (pendingDeepLinkUrl.value == url) {
                                 pendingDeepLinkUrl.value = null
                             }
-                            if (installResult !is DeepLinkInstallResult.ConsentRequired) {
-                                Toast.makeText(context, installResult.message, Toast.LENGTH_LONG).show()
-                            }
+                            Toast.makeText(context, installResult.message, Toast.LENGTH_LONG).show()
                         }
-                    }
-
-                    val pendingTrackingInstall by trackingAddonConsentController.pending.collectAsState()
-                    pendingTrackingInstall?.let { pending ->
-                        TrackingAddonConsentDialog(
-                            addonName = pending.addon.displayName.ifBlank { pending.addon.baseUrl },
-                            onInstall = {
-                                lifecycleScope.launch {
-                                    val installed = trackingAddonConsentController.install() ?: return@launch
-                                    Toast.makeText(
-                                        context,
-                                        context.getString(
-                                            R.string.addon_install_success,
-                                            installed.displayName.ifBlank { installed.baseUrl }
-                                        ),
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            },
-                            onDismiss = trackingAddonConsentController::dismiss
-                        )
                     }
 
                     if (needsEssentialAddonSetup) {
@@ -1313,9 +1282,7 @@ open class MainActivity : ComponentActivity() {
                                 if (pendingDeepLinkUrl.value == url) {
                                     pendingDeepLinkUrl.value = null
                                 }
-                                if (installResult !is DeepLinkInstallResult.ConsentRequired) {
-                                    Toast.makeText(context, installResult.message, Toast.LENGTH_LONG).show()
-                                }
+                                Toast.makeText(context, installResult.message, Toast.LENGTH_LONG).show()
                             }
                             null -> {
                                 pendingDeepLinkUrl.value = null
@@ -1708,16 +1675,6 @@ open class MainActivity : ComponentActivity() {
             deviceSessionRegistration.requestForegroundRegistration()
             startupSyncService.requestForegroundSync()
         }
-        lifecycleScope.launch {
-            if (isFirstResumeAfterCreate) {
-                isFirstResumeAfterCreate = false
-                // Home loads first; then only the trackers that are due refresh, one after another.
-                delay(FIRST_TRACKER_REFRESH_DELAY_MS)
-                trackingProgressRefreshCoordinator.refreshConnected(TrackingRefreshIntent.AUTOMATIC, oneAtATime = true)
-            } else {
-                trackingProgressRefreshCoordinator.refreshConnected(TrackingRefreshIntent.AUTOMATIC)
-            }
-        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1905,7 +1862,6 @@ open class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        PluginRuntimeHooks.onActivityDestroy()
     }
 }
 
@@ -3164,7 +3120,7 @@ internal fun DrawerItemIcon(
 object LocaleCache {
     const val UNSET = "__UNSET__"
 
-    private val tag = kotlinx.coroutines.flow.MutableStateFlow(UNSET)
+    private val tag = kotlinx.coroutines.flow.MutableStateFlow("vi")
     val tags: kotlinx.coroutines.flow.StateFlow<String> = tag
 
     var localeTag: String

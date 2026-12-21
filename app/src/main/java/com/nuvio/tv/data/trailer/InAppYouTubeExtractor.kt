@@ -192,7 +192,6 @@ class InAppYouTubeExtractor internal constructor(
     constructor(@ApplicationContext context: Context) : this({ deviceTrailerVideoLimits(context) })
 
     private val gson = Gson()
-    private val youTubeTlsTest by lazy { com.nuvio.tv.core.runtime.PluginRuntimeHooks.youTubeTlsTest() }
     private val trailerVideoLimits by lazy(videoLimits)
 
     private val httpClient by lazy {
@@ -204,7 +203,6 @@ class InAppYouTubeExtractor internal constructor(
             .writeTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
-            .apply { youTubeTlsTest?.let { (factory, trust) -> sslSocketFactory(factory, trust) } }
             .build()
     }
 
@@ -982,7 +980,6 @@ class InAppYouTubeExtractor internal constructor(
             .readTimeout(2, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
-            .apply { youTubeTlsTest?.let { (factory, trust) -> sslSocketFactory(factory, trust) } }
             .build()
     }
 

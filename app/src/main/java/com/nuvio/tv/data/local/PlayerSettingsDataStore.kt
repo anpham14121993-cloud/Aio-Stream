@@ -416,7 +416,6 @@ data class PlayerSettings(
     val streamAutoPlayMode: StreamAutoPlayMode = StreamAutoPlayMode.MANUAL,
     val streamAutoPlaySource: StreamAutoPlaySource = StreamAutoPlaySource.ALL_SOURCES,
     val streamAutoPlaySelectedAddons: Set<String> = emptySet(),
-    val streamAutoPlaySelectedPlugins: Set<String> = emptySet(),
     val streamAutoPlayRegex: String = "",
     val streamListSort: StreamListSort = StreamListSort.SOURCE_ORDER,
     // Fork: default OFF until validated against the passthrough audio lifecycle.
@@ -441,7 +440,6 @@ data class PlayerSettings(
     val streamAutoPlayEagerReadyEnabled: Boolean = true,
     /** How long each addon gets to return streams before it is abandoned. */
     val addonStreamTimeoutSeconds: Int = DEFAULT_ADDON_STREAM_TIMEOUT_SECONDS,
-    val pluginSearchTimeoutSeconds: Int = DEFAULT_PLUGIN_SEARCH_TIMEOUT_SECONDS,
     val speculativeStreamSearchEnabled: Boolean = false,
     val showSourceLineBadges: Boolean = true,
     val showSourceLineReleaseGroup: Boolean = true,
@@ -573,15 +571,6 @@ data class PlayerSettings(
             return ADDON_STREAM_TIMEOUT_VALUES.minBy { kotlin.math.abs(it.toLong() - raw.toLong()) }
         }
 
-        const val DEFAULT_PLUGIN_SEARCH_TIMEOUT_SECONDS = 45
-
-        val PLUGIN_SEARCH_TIMEOUT_VALUES: List<Int> = listOf(20, 30, 45, 60, 90, 120)
-
-        fun sanitizePluginSearchTimeout(stored: Int?): Int {
-            val raw = stored ?: return DEFAULT_PLUGIN_SEARCH_TIMEOUT_SECONDS
-            return PLUGIN_SEARCH_TIMEOUT_VALUES.minBy { kotlin.math.abs(it.toLong() - raw.toLong()) }
-        }
-
         fun isBoundedTimeout(timeoutSeconds: Int): Boolean =
             timeoutSeconds > 0 && timeoutSeconds != STREAM_AUTOPLAY_TIMEOUT_UNLIMITED
 
@@ -620,7 +609,7 @@ enum class StreamListSort {
 }
 
 enum class StreamAutoPlaySource {
-    ALL_SOURCES, INSTALLED_ADDONS_ONLY, ENABLED_PLUGINS_ONLY
+    ALL_SOURCES, INSTALLED_ADDONS_ONLY
 }
 
 enum class VodCacheSizeMode {
@@ -1055,7 +1044,6 @@ class PlayerSettingsDataStore @Inject constructor(
     private val streamAutoPlayModeKey = stringPreferencesKey("stream_auto_play_mode")
     private val streamAutoPlaySourceKey = stringPreferencesKey("stream_auto_play_source")
     private val streamAutoPlaySelectedAddonsKey = stringSetPreferencesKey("stream_auto_play_selected_addons")
-    private val streamAutoPlaySelectedPluginsKey = stringSetPreferencesKey("stream_auto_play_selected_plugins")
     private val streamAutoPlayRegexKey = stringPreferencesKey("stream_auto_play_regex")
     private val streamListSortKey = stringPreferencesKey("stream_list_sort")
     private val postPlayRecommendationsEnabledKey = booleanPreferencesKey("post_play_recommendations_enabled")
@@ -1071,7 +1059,6 @@ class PlayerSettingsDataStore @Inject constructor(
     private val streamAutoPlayTimeoutSecondsKey = intPreferencesKey("stream_auto_play_timeout_seconds")
     private val speculativeStreamSearchEnabledKey = booleanPreferencesKey("speculative_stream_search_enabled")
     private val addonStreamTimeoutSecondsKey = intPreferencesKey("addon_stream_timeout_seconds")
-    private val pluginSearchTimeoutSecondsKey = intPreferencesKey("plugin_search_timeout_seconds")
     private val showSourceLineBadgesKey = booleanPreferencesKey("show_source_line_badges")
     private val showSourceLineReleaseGroupKey = booleanPreferencesKey("show_source_line_release_group")
     private val streamAutoPlayEagerReadyEnabledKey = booleanPreferencesKey("stream_auto_play_eager_ready_enabled")
@@ -1624,7 +1611,6 @@ class PlayerSettingsDataStore @Inject constructor(
                     runCatching { StreamAutoPlaySource.valueOf(it) }.getOrDefault(StreamAutoPlaySource.ALL_SOURCES)
                 } ?: StreamAutoPlaySource.ALL_SOURCES,
                 streamAutoPlaySelectedAddons = prefs.typed(streamAutoPlaySelectedAddonsKey) ?: emptySet(),
-                streamAutoPlaySelectedPlugins = prefs.typed(streamAutoPlaySelectedPluginsKey) ?: emptySet(),
                 streamAutoPlayRegex = prefs.typed(streamAutoPlayRegexKey) ?: "",
                 streamListSort = prefs.typed(streamListSortKey)?.let {
                     runCatching { StreamListSort.valueOf(it) }.getOrNull()
@@ -1659,7 +1645,6 @@ class PlayerSettingsDataStore @Inject constructor(
                 ),
                 speculativeStreamSearchEnabled = prefs.typed(speculativeStreamSearchEnabledKey) ?: false,
                 addonStreamTimeoutSeconds = PlayerSettings.sanitizeAddonStreamTimeout(prefs.typed(addonStreamTimeoutSecondsKey)),
-                pluginSearchTimeoutSeconds = PlayerSettings.sanitizePluginSearchTimeout(prefs.typed(pluginSearchTimeoutSecondsKey)),
                 showSourceLineBadges = prefs.typed(showSourceLineBadgesKey) ?: true,
                 showSourceLineReleaseGroup = prefs.typed(showSourceLineReleaseGroupKey) ?: true,
                 streamAutoPlayEagerReadyEnabled = prefs.typed(streamAutoPlayEagerReadyEnabledKey) ?: true,
@@ -2408,12 +2393,6 @@ class PlayerSettingsDataStore @Inject constructor(
         }
     }
 
-    suspend fun setStreamAutoPlaySelectedPlugins(plugins: Set<String>) {
-        store().edit { prefs ->
-            prefs[streamAutoPlaySelectedPluginsKey] = plugins
-        }
-    }
-
     suspend fun setStreamAutoPlayRegex(regex: String) {
         store().edit { prefs ->
             prefs[streamAutoPlayRegexKey] = regex.trim()
@@ -2492,12 +2471,6 @@ class PlayerSettingsDataStore @Inject constructor(
     suspend fun setAddonStreamTimeoutSeconds(seconds: Int) {
         store().edit { prefs ->
             prefs[addonStreamTimeoutSecondsKey] = PlayerSettings.sanitizeAddonStreamTimeout(seconds)
-        }
-    }
-
-    suspend fun setPluginSearchTimeoutSeconds(seconds: Int) {
-        store().edit { prefs ->
-            prefs[pluginSearchTimeoutSecondsKey] = PlayerSettings.sanitizePluginSearchTimeout(seconds)
         }
     }
 

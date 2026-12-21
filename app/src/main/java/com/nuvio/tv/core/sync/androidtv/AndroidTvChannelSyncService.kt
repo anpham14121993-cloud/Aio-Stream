@@ -7,8 +7,8 @@ import com.nuvio.tv.core.poster.patternForScreen
 import com.nuvio.tv.core.poster.withCustomPosterArt
 import com.nuvio.tv.core.recommendations.TvRecommendationManager
 import com.nuvio.tv.data.local.ContinueWatchingEnrichmentCache
+import com.nuvio.tv.data.local.ContinueWatchingSettingsDataStore
 import com.nuvio.tv.data.local.LayoutPreferenceDataStore
-import com.nuvio.tv.data.local.TraktSettingsDataStore
 import com.nuvio.tv.domain.repository.MetaRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -47,7 +47,7 @@ class AndroidTvChannelSyncService @Inject constructor(
     private val manager: AndroidTvChannelManager,
     private val cwEnrichmentCache: ContinueWatchingEnrichmentCache,
     private val layoutPreferenceDataStore: LayoutPreferenceDataStore,
-    private val traktSettingsDataStore: TraktSettingsDataStore,
+    private val continueWatchingSettingsDataStore: ContinueWatchingSettingsDataStore,
     private val tvRecommendationManager: TvRecommendationManager,
     private val metaRepository: MetaRepository
 ) {
@@ -107,8 +107,8 @@ class AndroidTvChannelSyncService @Inject constructor(
             combine(
                 cwEnrichmentCache.snapshotVersion
                     .dropWhile { it == 0 },
-                traktSettingsDataStore.continueWatchingDaysCap,
-                traktSettingsDataStore.dismissedNextUpKeys,
+                continueWatchingSettingsDataStore.continueWatchingDaysCap,
+                continueWatchingSettingsDataStore.dismissedNextUpKeys,
                 layoutPreferenceDataStore.useEpisodeThumbnailsInCw
             ) { _, daysCap, dismissed, useEpisodeThumbnails ->
                 ChannelSettingsSnapshot(daysCap, dismissed, useEpisodeThumbnails)
@@ -142,8 +142,8 @@ class AndroidTvChannelSyncService @Inject constructor(
 
     private suspend fun reconcileLocked(settings: ChannelSettingsSnapshot?, withWatchNext: Boolean) {
         val resolvedSettings = settings ?: runCatching {
-            val daysCap = traktSettingsDataStore.continueWatchingDaysCap.first()
-            val dismissed = traktSettingsDataStore.dismissedNextUpKeys.first()
+            val daysCap = continueWatchingSettingsDataStore.continueWatchingDaysCap.first()
+            val dismissed = continueWatchingSettingsDataStore.dismissedNextUpKeys.first()
             val useEpisodeThumbnails = layoutPreferenceDataStore.useEpisodeThumbnailsInCw.first()
             ChannelSettingsSnapshot(daysCap, dismissed, useEpisodeThumbnails)
         }.getOrElse {

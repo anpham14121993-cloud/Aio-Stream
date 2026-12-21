@@ -472,10 +472,7 @@
     <string name="settings_layout">Bố cục</string>
     <string name="settings_content_discovery">Nội dung &amp; Khám phá</string>
     <string name="settings_content_discovery_subtitle">Tiện ích, trình mở rộng, danh mục và nguồn khám phá</string>
-    <string name="settings_content_discovery_addons_subtitle">Quản lý tiện ích, thứ tự danh mục và bộ sưu tập</string>
-    <string name="settings_content_discovery_plugins_subtitle">Quản lý kho lưu trữ và nhà cung cấp luồng phát</string>
-    <string name="settings_plugins">Trình mở rộng</string>
-    <string name="settings_plugins_subtitle">Kho lưu trữ và nhà cung cấp</string>
+    <string name="settings_content_discovery_addons_subtitle">Quản lý và cài đặt tiện ích mở rộng</string>
     <string name="settings_integration">Tích hợp</string>
     <string name="settings_playback">Phát lại</string>
     <string name="settings_trakt_subtitle">Mở màn hình kết nối Trakt</string>
@@ -639,10 +636,8 @@
     <string name="advanced_confirm_exit_subtitle">Hiển thị hộp thoại xác nhận khi bấm quay lại ở trang chủ và đóng hoàn toàn ứng dụng.</string>
     <string name="confirm_exit_toast">Nhấn quay lại lần nữa để thoát</string>
     <string name="settings_debug">Gỡ lỗi</string>
-    <string name="settings_plugins_section_subtitle">Quản lý kho lưu trữ, nhà cung cấp và trạng thái trình mở rộng</string>
     <string name="settings_account_section_subtitle">Tài khoản và trạng thái đồng bộ</string>
     <string name="account_stat_addons">tiện ích</string>
-    <string name="account_stat_plugins">trình mở rộng</string>
     <string name="account_stat_library">thư viện</string>
     <string name="account_stat_progress">tiến độ</string>
     <string name="account_stat_watched">đã xem</string>
@@ -999,7 +994,6 @@
     <string name="autoplay_threshold_min_sub">Dự phòng nếu không có mốc thời gian đoạn kết.</string>
     <string name="autoplay_scope_all">Tất cả nguồn</string>
     <string name="autoplay_scope_addons">Chỉ tiện ích đã cài đặt</string>
-    <string name="autoplay_scope_plugins">Chỉ trình mở rộng đã bật</string>
     <string name="autoplay_scope">Phạm vi nguồn tự động phát</string>
     <string name="autoplay_timeout_title">Thời gian chờ khi chọn luồng</string>
     <string name="autoplay_timeout_sub">Thời gian chờ các tiện ích trước khi chọn luồng</string>
@@ -1009,8 +1003,6 @@
     <string name="autoplay_timeout_unlimited">Không giới hạn</string>
     <string name="autoplay_allowed_addons">Tiện ích được phép</string>
     <string name="autoplay_all_addons">Tất cả tiện ích đã cài đặt</string>
-    <string name="autoplay_allowed_plugins">Trình mở rộng được phép</string>
-    <string name="autoplay_all_plugins">Tất cả trình mở rộng đã bật</string>
     <string name="autoplay_regex_placeholder">Chưa đặt mẫu. Ví dụ: 4K|2160p|Remux</string>
     <string name="autoplay_regex_title">Mẫu biểu thức chính quy</string>
     <string name="autoplay_no_items">Không có mục nào</string>
@@ -1019,7 +1011,6 @@
     <string name="autoplay_mode_regex_desc">Phát nguồn đầu tiên có văn bản khớp với mẫu biểu thức chính quy.</string>
     <string name="autoplay_scope_all_desc">Tự động phát có thể dùng cả tiện ích đã cài đặt và trình mở rộng đã bật.</string>
     <string name="autoplay_scope_addons_desc">Tự động phát chỉ xem xét các luồng từ tiện ích đã cài đặt.</string>
-    <string name="autoplay_scope_plugins_desc">Tự động phát chỉ xem xét các luồng từ trình mở rộng đã bật.</string>
     <string name="autoplay_threshold_pct_desc">Hiển thị theo phần trăm thời lượng phát khi không có mốc thời gian đoạn kết.</string>
     <string name="autoplay_threshold_min_desc">Hiển thị trước khi tập phim kết thúc bao nhiêu phút khi không có mốc thời gian đoạn kết.</string>
     <string name="autoplay_regex_matches">Khớp với tên/tiêu đề/mô tả/tiện ích/url luồng. Ví dụ: 4K|2160p|Remux</string>
@@ -1667,13 +1658,11 @@
     <string name="profile_name_placeholder">Tên hồ sơ</string>
     <string name="profile_avatar_color">Màu ảnh đại diện</string>
     <string name="profile_use_primary_addons">Dùng tiện ích của hồ sơ chính</string>
-    <string name="profile_use_primary_plugins">Dùng trình mở rộng của hồ sơ chính</string>
     <string name="profile_creating">Đang tạo\u2026</string>
     <string name="profile_create_btn">Tạo</string>
     <string name="profile_confirm">Xác nhận</string>
     <string name="profile_delete">Xóa</string>
     <string name="profile_addons">tiện ích</string>
-    <string name="profile_plugins">trình mở rộng</string>
     <string name="profile_choose_avatar">Chọn Ảnh đại diện</string>
     <string name="profile_custom_avatar_web_panel_note">URL ảnh đại diện tùy chỉnh có thể được cấu hình tại bảng điều khiển web Nuvio.</string>
     <string name="profile_editor_tab_avatar">Ảnh đại diện</string>
@@ -2392,51 +2381,6 @@
     <string name="sync_claim_pin_placeholder">Nhập mã PIN</string>
     <string name="sync_claim_linking">Đang liên kết\u2026</string>
 
-    <string name="plugin_readonly_notice">Đang dùng trình mở rộng của hồ sơ chính và không thể thay đổi</string>
-    <string name="plugin_repositories_section">Kho lưu trữ (%1$d)</string>
-    <string name="plugin_providers_section">Nhà cung cấp (%1$d)</string>
-    <string name="plugin_title">Trình mở rộng</string>
-    <string name="plugin_subtitle">Quản lý các trình thu thập dữ liệu và nhà cung cấp nguồn cục bộ</string>
-    <string name="plugin_enable_plugins_title">Bật nhà cung cấp trình mở rộng trên toàn hệ thống</string>
-    <string name="plugin_enable_plugins_subtitle">Dùng các nhà cung cấp trình mở rộng trong quá trình tìm kiếm luồng phát</string>
-    <string name="plugin_group_by_repository_title">Nhóm các nhà cung cấp theo kho lưu trữ</string>
-    <string name="plugin_group_by_repository_subtitle">Trong danh sách nguồn phát, hiển thị một nhà cung cấp cho mỗi kho lưu trữ thay vì từng nguồn</string>
-    <string name="plugin_add_repository">Thêm kho lưu trữ</string>
-    <string name="plugin_add_btn">Thêm</string>
-    <string name="plugin_manage_from_phone_title">Quản lý từ điện thoại</string>
-    <string name="plugin_manage_from_phone_subtitle">Quét mã QR để thêm hoặc xóa kho lưu trữ từ điện thoại</string>
-    <string name="plugin_qr_instruction">Quét bằng điện thoại để quản lý kho lưu trữ</string>
-    <string name="plugin_qr_close">Đóng</string>
-    <string name="plugin_confirm_title">Xác nhận thay đổi kho lưu trữ</string>
-    <string name="plugin_confirm_subtitle">Những thay đổi sau đây được thực hiện từ điện thoại của bạn:</string>
-    <string name="plugin_confirm_added">Đã thêm:</string>
-    <string name="plugin_confirm_removed">Đã xóa:</string>
-    <string name="plugin_confirm_no_changes">Không phát hiện thay đổi nào</string>
-    <string name="plugin_confirm_total">Tổng số kho lưu trữ: %1$d</string>
-    <string name="plugin_confirm_reject">Từ chối</string>
-    <string name="plugin_confirm_confirm">Xác nhận</string>
-    <string name="plugin_url_or_short_code_placeholder">URL hoặc mã ngắn</string>
-    <string name="plugin_diagnostics_collapse">Chẩn đoán (nhấn để thu gọn)</string>
-    <string name="plugin_diagnostics_expand">Chẩn đoán (nhấn để mở rộng)</string>
-    <string name="plugin_risky_enable_title">Bật nhà cung cấp?</string>
-    <string name="plugin_risky_enable_message">%1$s được biết là có thể gây lỗi ứng dụng khi phát một số nội dung. Bạn vẫn muốn bật?</string>
-    <string name="plugin_risky_enable_cancel">Hủy</string>
-    <string name="plugin_risky_enable_confirm">Bật</string>
-    <string name="plugin_updated_format">Cập nhật: %1$s</string>
-    <string name="plugin_test_btn">Kiểm tra</string>
-    <string name="plugin_test_results">Kết quả kiểm tra (%1$d luồng)</string>
-    <string name="plugin_and_more">... và %1$d nữa</string>
-    <string name="plugin_providers_count">%1$d nhà cung cấp</string>
-    <string name="plugin_enabled">Đã bật</string>
-    <string name="plugin_disabled">Đã tắt</string>
-    <string name="plugin_no_repos">Chưa thêm kho lưu trữ nào.\nThêm kho lưu trữ để bắt đầu.</string>
-    <string name="plugin_error_invalid_url">Vui lòng nhập URL hợp lệ</string>
-    <string name="plugin_error_add_repo">Không thể thêm kho lưu trữ: %1$s</string>
-    <string name="plugin_error_refresh">Không thể làm mới: %1$s</string>
-    <string name="plugin_error_test">Kiểm tra thất bại: %1$s</string>
-    <string name="plugin_test_no_results">Không tìm thấy kết quả nào</string>
-    <string name="plugin_test_found_streams">Đã tìm thấy %1$d luồng</string>
-    <string name="plugin_version">Phiên bản %1$s</string>
 
     <string name="profile_selection_title">Ai đang xem?</string>
     <string name="profile_selection_subtitle">Chọn hồ sơ để tiếp tục</string>
@@ -2565,11 +2509,6 @@
     <!-- Error messages (shared) -->
     <string name="error_network_required">Kết nối với Wi-Fi hoặc mạng có dây để sử dụng tính năng này</string>
     <string name="error_server_ports_unavailable">Không thể khởi động máy chủ. Tất cả các cổng đều đang được sử dụng.</string>
-
-    <!-- Plugin errors -->
-    <string name="plugin_repo_added_with_providers">Đã thêm %1$s với %2$d nhà cung cấp</string>
-    <string name="plugin_repo_removed">Kho lưu trữ đã bị xóa</string>
-    <string name="plugin_repo_refreshed">Kho lưu trữ đã làm mới</string>
 
     <!-- Trakt errors -->
 
@@ -4442,47 +4381,6 @@
     <string name="addon_health_slow">Chậm</string>
     <string name="addon_health_down">Ngừng hoạt động</string>
     <string name="addon_health_setup">Cần thiết lập</string>
-    <string name="plugin_trust_title">Chỉ thêm kho lưu trữ bạn tin tưởng</string>
-    <string name="plugin_trust_message">Trình mở rộng từ kho lưu trữ chạy bên trong Arc. Một số có quyền truy cập như chính ứng dụng và có thể đọc khóa debrid, Trakt và các tài khoản khác của bạn.</string>
-    <string name="plugin_trust_confirm">Thêm kho lưu trữ</string>
-    <string name="plugin_synced_title">Đã thêm từ tài khoản của bạn</string>
-    <string name="plugin_synced_message">Trình mở rộng của chúng chạy bên trong Arc và một số có thể đọc khóa tài khoản của bạn. Hãy xóa mọi kho lưu trữ bạn không nhận ra.</string>
-    <string name="plugin_synced_off">Các nhà cung cấp của chúng sẽ tắt cho đến khi bạn chọn.</string>
-    <string name="plugin_synced_ok">Đã hiểu</string>
-    <string name="plugin_search_timeout_title">Giới hạn thời gian tìm kiếm trình mở rộng</string>
-    <string name="plugin_search_timeout_sub">Thời gian tìm kiếm chờ các trình mở rộng chậm. Nguồn tìm thấy trước đó vẫn ở trên màn hình, còn các trình mở rộng vẫn đang chạy sẽ bị dừng.</string>
-    <string name="plugin_choose_title">Chọn nhà cung cấp</string>
-    <string name="plugin_choose_subtitle">%1$s, %2$d nhà cung cấp</string>
-    <string name="plugin_choose_type_heading">Loại</string>
-    <string name="plugin_choose_language_heading">Ngôn ngữ</string>
-    <string name="plugin_choose_type_all">Tất cả</string>
-    <string name="plugin_choose_type_films">Phim</string>
-    <string name="plugin_choose_type_series">Loạt phim</string>
-    <string name="plugin_choose_type_anime">Anime</string>
-    <string name="plugin_choose_type_live">Trực tiếp</string>
-    <string name="plugin_choose_select_shown">Chọn tất cả đang hiện</string>
-    <string name="plugin_choose_clear">Xóa</string>
-    <string name="plugin_choose_selected_count">%1$d đã chọn</string>
-    <string name="plugin_choose_keep_off">Giữ tất cả tắt</string>
-    <string name="plugin_choose_turn_on">Bật %1$d</string>
-    <string name="plugin_choose_button">Chọn nhà cung cấp</string>
-    <string name="plugin_status_found">Hoạt động, lần tìm gần nhất thấy %1$d</string>
-    <string name="plugin_status_no_results">Không có kết quả ở lần tìm gần nhất</string>
-    <string name="plugin_status_timeout">Trang web lỗi: hết thời gian chờ</string>
-    <string name="plugin_status_http">Trang web lỗi: bị từ chối (HTTP %1$d)</string>
-    <string name="plugin_status_unreachable">Trang web lỗi: không truy cập được</string>
-    <string name="plugin_status_error">Thất bại: trình mở rộng gặp lỗi</string>
-    <string name="plugin_status_newer">Không chạy được: dành cho CloudStream mới hơn</string>
-    <string name="plugin_status_not_loaded">Không chạy được: trình mở rộng không khởi động</string>
-    <string name="plugin_status_stopped">Đã dừng ở giới hạn thời gian tìm kiếm</string>
-    <string name="plugin_status_not_searched">Chưa tìm kiếm</string>
-    <string name="plugin_summary_title">Trình mở rộng: đã tìm %1$d</string>
-    <string name="plugin_summary_found">%1$d tìm thấy nguồn</string>
-    <string name="plugin_summary_none">%1$d không có kết quả</string>
-    <string name="plugin_summary_failed">%1$d không chạy được</string>
-    <string name="plugin_summary_stopped">%1$d dừng ở giới hạn thời gian</string>
-    <string name="plugin_summary_running">%1$d vẫn đang tìm</string>
-    <string name="plugin_breakdown_title">Tìm kiếm trình mở rộng</string>
     <string name="report_panel_title">Báo cáo lỗi</string>
     <string name="report_panel_what">Đã xảy ra chuyện gì?</string>
     <string name="report_panel_what_hint">Chọn tất cả mục phù hợp.</string>

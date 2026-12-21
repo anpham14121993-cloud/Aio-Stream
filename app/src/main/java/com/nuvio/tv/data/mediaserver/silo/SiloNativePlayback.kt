@@ -172,16 +172,6 @@ internal data class QualityWire(val label: String = "")
 @Serializable
 internal data class WarningWire(val code: String = "")
 
-@Serializable
-internal data class WatchProviderConnectionWire(
-    val connected: Boolean = false,
-    @SerialName("scrobble_enabled") val scrobbleEnabled: Boolean = false,
-    val capabilities: WatchProviderCapabilitiesWire? = null
-)
-
-@Serializable
-internal data class WatchProviderCapabilitiesWire(@SerialName("scrobble_playback") val scrobblePlayback: Boolean? = null)
-
 /** What a Silo playback needs to keep reporting to the server after it started. */
 internal class SiloPlayState(
     val installationId: String,

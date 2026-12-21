@@ -20,7 +20,6 @@ import com.nuvio.tv.core.calendar.CalendarSettingsDataStore
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.data.local.ContinueWatchingEnrichmentCache
 import com.nuvio.tv.data.local.ExperienceModeDataStore
-import com.nuvio.tv.data.local.PluginDataStore
 import com.nuvio.tv.data.local.ProfileDataStoreFactory
 import com.nuvio.tv.data.local.StreamBadgeSettingsDataStore
 import com.nuvio.tv.data.local.TmdbSettingsDataStore
@@ -241,7 +240,6 @@ internal fun shouldExcludePreferenceFromProfileSettingsSync(feature: String, key
                 keyName.startsWith("subtitle_")
             ) -> true
         feature == "trailer_settings" && keyName in localOnlyTrailerProfileSettingsKeys -> true
-        feature == PluginDataStore.FEATURE && keyName != PluginDataStore.GROUP_STREAMS_BY_REPOSITORY -> true
         keyName in credentialProfileSettingsKeys[feature].orEmpty() -> true
         else -> false
     }
@@ -280,7 +278,6 @@ class ProfileSettingsSyncService @Inject constructor(
         ExperienceModeDataStore.FEATURE,
         PLAYER_SETTINGS_FEATURE,
         StreamBadgeSettingsDataStore.FEATURE,
-        PluginDataStore.FEATURE,
         "trailer_settings",
         "tmdb_settings",
         "mdblist_settings",
@@ -326,7 +323,6 @@ class ProfileSettingsSyncService @Inject constructor(
             try {
                 StartupLatencyTrace.mark("settings_pull_start")
                 val profileId = profileManager.activeProfileId.value
-                val inheritedPluginSettingsApplied = pullInheritedPluginSettings(profileId)
                 val pending = syncStateStore.pending(profileId)
                 val currentUserId = currentUserIdOrNull()
                 if (pending != null && currentUserId != null) {
@@ -342,7 +338,7 @@ class ProfileSettingsSyncService @Inject constructor(
                         syncStateStore.clearPending(profileId, pending.sequence)
                         lastForegroundPullAtMs = SystemClock.elapsedRealtime()
                         Log.d(TAG, "Pushed pending local settings for profile $profileId instead of applying the remote blob")
-                        return@withLock Result.success(inheritedPluginSettingsApplied)
+                        return@withLock Result.success(false)
                     }
                     syncStateStore.clearPending(profileId)
                 }
@@ -351,16 +347,16 @@ class ProfileSettingsSyncService @Inject constructor(
                 StartupLatencyTrace.mark("settings_pull_response")
                 if (blob == null) {
                     Log.d(TAG, "No remote profile settings blob for profile $profileId; keeping local settings")
-                    return@withLock Result.success(inheritedPluginSettingsApplied)
+                    return@withLock Result.success(false)
                 }
 
                 val featuresJson = blob["features"]?.jsonObject
-                    ?: return@withLock Result.success(inheritedPluginSettingsApplied)
+                    ?: return@withLock Result.success(false)
                 val remoteSignature = buildSettingsSignature(featuresJson)
                 val localSignature = buildSettingsSignature(profileId)
                 if (remoteSignature == localSignature) {
                     Log.d(TAG, "Remote profile settings already match local for profile $profileId")
-                    return@withLock Result.success(inheritedPluginSettingsApplied)
+                    return@withLock Result.success(false)
                 }
 
                 applySettingsBlob(profileId, featuresJson, remoteSignature)
@@ -578,29 +574,6 @@ class ProfileSettingsSyncService @Inject constructor(
         }
     }
 
-    private suspend fun pullInheritedPluginSettings(profileId: Int): Boolean {
-        val profile = profileManager.profiles.value.firstOrNull { it.id == profileId }
-        if (profileId == 1 || profile?.usesPrimaryPlugins != true) return false
-        val features = pullProfileFromRemote(1)?.get("features") as? JsonObject ?: return false
-        val pluginSettings = features[PluginDataStore.FEATURE] as? JsonObject ?: return false
-        return importPluginSettings(1, pluginSettings)
-    }
-
-    private suspend fun importPluginSettings(profileId: Int, featureJson: JsonObject): Boolean {
-        val keyName = PluginDataStore.GROUP_STREAMS_BY_REPOSITORY
-        val encoded = featureJson[keyName] as? JsonObject ?: return false
-        if ((encoded["type"] as? JsonPrimitive)?.contentOrNull != "boolean") return false
-        val enabled = (encoded["value"] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
-            ?: return false
-        var changed = false
-        profileDataStoreFactory.get(profileId, PluginDataStore.FEATURE).edit { prefs ->
-            val key = booleanPreferencesKey(keyName)
-            changed = prefs[key] != enabled
-            prefs[key] = enabled
-        }
-        return changed
-    }
-
     private suspend fun copyProviderCredentialsLocally(sourceProfileId: Int, targetProfileId: Int) {
         credentialProfileSettingsKeys.forEach { (feature, keyNames) ->
             val sourcePreferences = profileDataStoreFactory.get(sourceProfileId, feature).data.first()
@@ -643,10 +616,6 @@ class ProfileSettingsSyncService @Inject constructor(
         try {
             syncedFeatures.forEach { feature ->
                 val featureJson = featuresJson[feature]?.jsonObject ?: return@forEach
-                if (feature == PluginDataStore.FEATURE) {
-                    importPluginSettings(profileId, featureJson)
-                    return@forEach
-                }
                 profileDataStoreFactory.get(profileId, feature).edit { mutablePrefs ->
                     val preservedEntries = captureLocalOnlyPreferenceEntries(feature, mutablePrefs) +
                         captureMissingPresentationChoices(feature, mutablePrefs, featureJson.keys)

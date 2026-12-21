@@ -37,7 +37,6 @@ import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.extractor.text.DefaultSubtitleParserFactory
 import androidx.media3.extractor.text.SubtitleExtractor
 import androidx.media3.extractor.text.SubtitleParser
-import com.nuvio.tv.NuvioApplication
 import com.nuvio.tv.R
 import com.nuvio.tv.core.util.findCause
 import kotlinx.coroutines.CoroutineScope
@@ -247,7 +246,6 @@ internal class PlayerMediaSourceFactory(
     private val chunkSessionHttpClient by lazy {
         PlayerPlaybackNetworking.playbackHttpClient.newBuilder()
             .socketFactory(NoDelaySocketFactory)
-            .cookieJar(NuvioApplication.extensionCookieJar)
             .let { NuvioExoPlayerPerformanceHelper.applyNetworkOptimizations(it) }
             .let(::withChunkSessionTimeouts)
             .build()
@@ -723,7 +721,6 @@ internal class PlayerMediaSourceFactory(
             defaultHeaders = headers,
             useLongReadTimeout = com.nuvio.tv.core.proxy.LocalStreamProxy.shared.isProxyUrl(url)
         ).newBuilder()
-            .cookieJar(NuvioApplication.extensionCookieJar)
             .let(::withChunkSessionTimeouts)
             .build()
         val okHttpFactory = OkHttpDataSource.Factory(PieceCallFactory(client)).apply {

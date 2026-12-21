@@ -2,7 +2,7 @@ package com.nuvio.tv.data.mediaserver
 
 import android.content.Context
 import com.nuvio.tv.core.profile.ProfileManager
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import com.nuvio.tv.data.local.ProfileDataStoreFactory
 import com.nuvio.tv.data.local.WatchProgressPreferences
 import com.nuvio.tv.domain.model.WatchProgress
@@ -76,7 +76,7 @@ class ServerResumeAfterAccountPullTest {
 
     private fun serverHasNewerPosition() {
         server.first.setCatalogMetadata(connection.id, true)
-        provider.indexedIds["3"] = TrackingExternalIds(imdb = IMDB)
+        provider.indexedIds["3"] = MediaExternalIds(imdb = IMDB)
         provider.resumeEntries += provider.resumeMovie(connection, "3", positionMs = 1_200_000L, lastPlayed = SERVER_LAST_PLAYED)
     }
 

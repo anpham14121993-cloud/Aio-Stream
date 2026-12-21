@@ -150,9 +150,6 @@ fun StreamScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val mixHasNoSources by viewModel.mixHasNoSources.collectAsStateWithLifecycle()
     LaunchedEffect(mixHasNoSources) { if (mixHasNoSources) onBackPress() }
-    val pluginSearchSummary by viewModel.pluginSearchSummary.collectAsStateWithLifecycle()
-    val pluginNames by viewModel.pluginNames.collectAsStateWithLifecycle()
-    var showPluginBreakdown by remember { mutableStateOf(false) }
     val watchProgress by viewModel.watchProgress.collectAsStateWithLifecycle()
     val resumeProgress = streamResumeProgress(watchProgress, startFromBeginning)
     val resumePositionMs = resumeProgress?.position?.takeIf { it > 0L }
@@ -219,7 +216,6 @@ fun StreamScreen(
             launchExternalPlayer(playbackInfo)
             return true
         }
-        viewModel.rememberPlayedPlugin(playbackInfo.bingeGroup)
         return true
     }
 
@@ -539,9 +535,6 @@ fun StreamScreen(
                 val rightSection: @Composable (Modifier) -> Unit = { sectionModifier ->
                     RightStreamSection(
                         runtimeMinutes = uiState.runtime,
-                        pluginFooter = pluginSearchSummary?.takeIf { it.total > 0 }?.let { summary ->
-                            { PluginSearchSummaryRow(summary = summary, onClick = { showPluginBreakdown = true }) }
-                        },
                         isLoading = uiState.isLoading,
                         resumeText = resumeText,
                         error = uiState.error,
@@ -654,15 +647,6 @@ fun StreamScreen(
                     // Cancelled P2P consent — fall back to manual stream selection
                     viewModel.onEvent(StreamScreenEvent.OnAutoPlayConsumed)
                 }
-            )
-        }
-
-        val breakdown = pluginSearchSummary
-        if (showPluginBreakdown && breakdown != null) {
-            PluginSearchBreakdownDialog(
-                summary = breakdown,
-                names = pluginNames,
-                onDismiss = { showPluginBreakdown = false }
             )
         }
 
@@ -894,8 +878,7 @@ private fun RightStreamSection(
     onExpandStreams: () -> Unit = {},
     hazeState: HazeState?,
     modifier: Modifier = Modifier,
-    runtimeMinutes: Int? = null,
-    pluginFooter: (@Composable () -> Unit)? = null
+    runtimeMinutes: Int? = null
 ) {
     val isRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     var enter by remember { mutableStateOf(false) }
@@ -1074,14 +1057,7 @@ private fun RightStreamSection(
                         )
                     }
                     streams.isEmpty() -> {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            EmptyState()
-                            if (pluginFooter != null) {
-                                Box(modifier = Modifier.widthIn(max = 640.dp).padding(horizontal = NuvioTheme.spacing.lg)) {
-                                    pluginFooter()
-                                }
-                            }
-                        }
+                        EmptyState()
                     }
                     else -> {
                         StreamsList(
@@ -1108,8 +1084,7 @@ private fun RightStreamSection(
                             onFocusedStreamKeyChanged = { focusedStreamKeyInList = it },
                             onFocusChanged = { listHasFocus = it },
                             onExpandStreams = onExpandStreams,
-                            runtimeMinutes = runtimeMinutes,
-                            footer = pluginFooter
+                            runtimeMinutes = runtimeMinutes
                         )
                     }
                 }
@@ -1267,8 +1242,7 @@ private fun StreamsList(
     onFocusedStreamKeyChanged: (String?) -> Unit = {},
     onFocusChanged: (Boolean) -> Unit = {},
     onExpandStreams: () -> Unit = {},
-    runtimeMinutes: Int? = null,
-    footer: (@Composable () -> Unit)? = null
+    runtimeMinutes: Int? = null
 ) {
     val isRtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     val formatRulesContext = LocalContext.current
@@ -1454,11 +1428,6 @@ private fun StreamsList(
                 )
             }
         }
-        if (footer != null) {
-            item(key = "plugin_search_summary") {
-                Box(modifier = Modifier.padding(vertical = NuvioTheme.spacing.xs)) { footer() }
-            }
-        }
     }
 }
 
@@ -1579,17 +1548,6 @@ private fun StreamCard(
                     ),
                     color = NuvioTheme.colors.TextPrimary
                 )
-
-                stream.pluginSourceName?.takeIf { it.isNotBlank() && it != stream.addonName }?.let { sourceName ->
-                    Text(
-                        text = sourceName,
-                        modifier = Modifier.align(sourceName.contentTextDirection().toAbsoluteAlignment()),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            textDirection = sourceName.contentTextDirection()
-                        ),
-                        color = NuvioTheme.extendedColors.textSecondary
-                    )
-                }
 
                 if (formatCheckWarning) {
                     Text(

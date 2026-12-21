@@ -68,8 +68,7 @@ class ScoutCatalogProvider @Inject constructor(
     private val store: ScoutStore,
     private val resolver: com.nuvio.tv.core.tmdb.TmdbCollectionSourceResolver,
     private val folderSupport: ScoutFolderSupport,
-    private val picksBuilder: ScoutPicksBuilder,
-    private val ratingSync: dagger.Lazy<com.nuvio.tv.core.scout.sync.ScoutRatingSync>
+    private val picksBuilder: ScoutPicksBuilder
 ) : BuiltInCatalogProvider {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val started = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -127,10 +126,6 @@ class ScoutCatalogProvider @Inject constructor(
         scope.launch {
             delay(START_DELAY_MS)
             engine.followProfiles()
-        }
-        scope.launch {
-            delay(START_DELAY_MS)
-            ratingSync.get().follow()
         }
         scope.launch {
             delay(START_DELAY_MS)

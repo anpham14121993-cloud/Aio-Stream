@@ -1,6 +1,6 @@
 package com.nuvio.tv.data.mediaserver
 
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import com.nuvio.tv.data.local.WatchProgressPreferences
 import com.nuvio.tv.data.local.WatchedItemsPreferences
 import com.nuvio.tv.domain.model.WatchProgress
@@ -57,7 +57,7 @@ class ServerUserStateProjectionTest {
 
     private fun seriesDetails() = ServerItemDetails(
         meta = meta(seriesId, ServerMediaKind.SERIES, "Show"),
-        externalIds = TrackingExternalIds(),
+        externalIds = MediaExternalIds(),
         userStates = listOf(
             state(1, played = true),
             state(2, played = true),
@@ -114,7 +114,7 @@ class ServerUserStateProjectionTest {
     fun ignoresItemsFromUnknownConnections() = runBlocking {
         val details = ServerItemDetails(
             meta = meta(ServerItemRef("missing", "1").encode(), ServerMediaKind.MOVIE, "Film"),
-            externalIds = TrackingExternalIds(),
+            externalIds = MediaExternalIds(),
             userStates = listOf(state(1, played = true))
         )
 
@@ -223,8 +223,8 @@ class ServerUserStateProjectionTest {
     @Test
     fun addonMetadataServersUpdateATitleNuvioAlreadyTracksInsteadOfDuplicatingIt() = runBlocking {
         repository.setCatalogMetadata(connection.id, true)
-        provider.indexedIds["3"] = TrackingExternalIds(imdb = "tt0078788")
-        provider.indexedIds[FakeServerProvider.SHOW_ID] = TrackingExternalIds(imdb = "tt0903747")
+        provider.indexedIds["3"] = MediaExternalIds(imdb = "tt0078788")
+        provider.indexedIds[FakeServerProvider.SHOW_ID] = MediaExternalIds(imdb = "tt0903747")
         every { progressPreferences.getProgress("tt0078788", 1) } returns flowOf(
             WatchProgress("tt0078788", "movie", "Film", null, null, null, "tt0078788", null, null, null, 1L, 2L, lastWatched = 1L)
         )
@@ -253,7 +253,7 @@ class ServerUserStateProjectionTest {
     @Test
     fun anOlderServerPositionLeavesATrackedTitleAlone() = runBlocking {
         repository.setCatalogMetadata(connection.id, true)
-        provider.indexedIds["3"] = TrackingExternalIds(imdb = "tt0078788")
+        provider.indexedIds["3"] = MediaExternalIds(imdb = "tt0078788")
         every { progressPreferences.getProgress("tt0078788", 1) } returns flowOf(
             WatchProgress("tt0078788", "movie", "Film", null, null, null, "tt0078788", null, null, null, 1L, 2L, lastWatched = 9_000L)
         )

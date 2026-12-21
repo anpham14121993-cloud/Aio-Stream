@@ -1,38 +1,12 @@
 package com.nuvio.tv.core.calendar
 
 import android.util.Log
-import com.nuvio.tv.core.tracking.TrackingProviderId
-import com.nuvio.tv.core.tracking.TrackingProviderRegistry
-import com.nuvio.tv.core.tracking.effectiveLibrarySourceMode
-import com.nuvio.tv.core.tracking.effectiveWatchProgressSource
-import com.nuvio.tv.core.tracking.extractTrackingYear
-import com.nuvio.tv.core.tracking.providerId
 import com.nuvio.tv.data.local.ContinueWatchingEnrichmentCache
+import com.nuvio.tv.data.local.ContinueWatchingSettingsDataStore
 import com.nuvio.tv.data.local.LibraryPreferences
-import com.nuvio.tv.data.local.TraktSettingsDataStore
 import com.nuvio.tv.data.local.WatchProgressPreferences
-import com.nuvio.tv.data.local.WatchProgressSource
 import com.nuvio.tv.data.local.WatchedItemsPreferences
-import com.nuvio.tv.data.mdblist.MDBLIST_DYNAMIC_LIST_KEY_PREFIX
-import com.nuvio.tv.data.mdblist.MDBLIST_EXTERNAL_LIST_KEY_PREFIX
-import com.nuvio.tv.data.mdblist.MDBLIST_LIKED_LIST_KEY_PREFIX
-import com.nuvio.tv.data.mdblist.MDBLIST_WATCHLIST_KEY
-import com.nuvio.tv.data.mdblist.MdbListIds
-import com.nuvio.tv.data.mdblist.MdbListItemType
-import com.nuvio.tv.data.mdblist.MdbListSyncRepository
-import com.nuvio.tv.data.repository.TraktLibraryService
-import com.nuvio.tv.data.repository.TraktProgressService
-import com.nuvio.tv.data.simkl.SimklListStatus
-import com.nuvio.tv.data.simkl.SimklSyncRepository
-import com.nuvio.tv.data.simkl.idValue
-import com.nuvio.tv.data.simkl.simklIdValue
-import com.nuvio.tv.data.wetrakr.WeTrakrIds
-import com.nuvio.tv.data.wetrakr.WeTrakrList
-import com.nuvio.tv.data.wetrakr.WeTrakrSnapshot
-import com.nuvio.tv.data.wetrakr.WeTrakrSyncRepository
-import com.nuvio.tv.data.wetrakr.WeTrakrTitle
-import com.nuvio.tv.data.wetrakr.WeTrakrType
-import com.nuvio.tv.domain.model.LibrarySourceMode
+import com.nuvio.tv.domain.model.extractReleaseYear
 import com.nuvio.tv.domain.repository.MetaRepository
 import java.time.Instant
 import java.time.LocalDate
@@ -258,85 +232,25 @@ fun calendarKnownEpisodes(videos: List<com.nuvio.tv.domain.model.Video>): List<C
         CalendarKnownEpisode(season, episode, video.title.takeIf(String::isNotBlank), date)
     }
 
-/**
- * Which services the Calendar follows. By default the Nuvio library and the library source for saved titles and the
- * progress source for started ones; [followOtherServices] reads every signed-in service.
- */
-data class CalendarSourcePlan(
-    val nuvioLibrary: Boolean,
-    val libraryFrom: Set<TrackingProviderId>,
-    val progressFrom: Set<TrackingProviderId>
-) {
-    fun reads(provider: TrackingProviderId) = provider in libraryFrom || provider in progressFrom
-}
-
-fun calendarSourcePlan(
-    librarySource: LibrarySourceMode,
-    progressSource: WatchProgressSource,
-    signedIn: Set<TrackingProviderId>,
-    followOtherServices: Boolean
-): CalendarSourcePlan {
-    if (followOtherServices) return CalendarSourcePlan(nuvioLibrary = true, libraryFrom = signedIn, progressFrom = signedIn)
-    val library = effectiveLibrarySourceMode(librarySource) { it in signedIn }.providerId
-    val progress = effectiveWatchProgressSource(progressSource) { it in signedIn }.providerId
-    return CalendarSourcePlan(nuvioLibrary = true, libraryFrom = setOfNotNull(library), progressFrom = setOfNotNull(progress))
-}
-
-/** Simkl's lists are its library; as progress source only the started ones and Dropped count. */
-fun calendarSimklOrigin(status: SimklListStatus?, asLibrary: Boolean): CalendarOrigin? = when (status) {
-    SimklListStatus.WATCHING -> CalendarOrigin.SIMKL_WATCHING
-    SimklListStatus.COMPLETED -> CalendarOrigin.SIMKL_COMPLETED
-    SimklListStatus.ON_HOLD -> CalendarOrigin.SIMKL_ON_HOLD
-    SimklListStatus.PLAN_TO_WATCH -> CalendarOrigin.SIMKL_PLAN_TO_WATCH.takeIf { asLibrary }
-    SimklListStatus.DROPPED -> CalendarOrigin.DROPPED
-    null -> null
-}
-
-/** Liked and external MDBList lists are other people's lists and are never followed. */
-fun calendarFollowsMdbListList(listKey: String): Boolean =
-    !listKey.startsWith(MDBLIST_LIKED_LIST_KEY_PREFIX) && !listKey.startsWith(MDBLIST_EXTERNAL_LIST_KEY_PREFIX)
-
-/** A dynamic list follows a filter and can hold thousands of titles, so only its first ones are followed. */
-fun calendarMdbListItemLimit(listKey: String): Int =
-    if (listKey.startsWith(MDBLIST_DYNAMIC_LIST_KEY_PREFIX)) CALENDAR_DYNAMIC_LIST_LIMIT else Int.MAX_VALUE
-
-internal const val CALENDAR_DYNAMIC_LIST_LIMIT = 150
-
 /** Reads only what the app already holds; it never starts a sync of its own. */
 @Singleton
 class CalendarFollowedSourceReader @Inject constructor(
     private val libraryPreferences: LibraryPreferences,
     private val watchProgressPreferences: WatchProgressPreferences,
     private val watchedItemsPreferences: WatchedItemsPreferences,
-    private val traktLibraryService: TraktLibraryService,
-    private val traktProgressService: TraktProgressService,
-    private val simklSyncRepository: SimklSyncRepository,
-    private val mdbListSyncRepository: MdbListSyncRepository,
-    private val weTrakrSyncRepository: WeTrakrSyncRepository,
-    private val traktSettingsDataStore: TraktSettingsDataStore,
+    private val continueWatchingSettings: ContinueWatchingSettingsDataStore,
     private val enrichmentCache: ContinueWatchingEnrichmentCache,
-    private val trackingProviders: TrackingProviderRegistry,
     private val metaRepository: MetaRepository
 ) {
     suspend fun read(
         profileId: Int,
-        followOtherServices: Boolean = false,
         knownIds: Map<String, CalendarIds> = emptyMap()
     ): CalendarFollowedSnapshot {
         val candidates = mutableListOf<CalendarTitleCandidate>()
         val watched = CalendarWatchedIndex.Builder()
         val unread = CalendarSourceParts()
-        val signedIn = TrackingProviderId.entries.filterTo(mutableSetOf()) { trackingProviders.isAuthenticated(it) }
-        val everything = calendarSourcePlan(LibrarySourceMode.LOCAL, WatchProgressSource.NUVIO_SYNC, signedIn, followOtherServices = true)
-        val plan = if (followOtherServices) everything else unread.runPart("sources") {
-            calendarSourcePlan(
-                traktSettingsDataStore.getLibrarySourceMode(profileId),
-                traktSettingsDataStore.getWatchProgressSource(profileId),
-                signedIn, followOtherServices = false
-            )
-        } ?: everything
 
-        if (plan.nuvioLibrary) unread.part("library", CalendarOrigin.LIBRARY) {
+        unread.part("library", CalendarOrigin.LIBRARY) {
             val otherTypes = mutableListOf<String>()
             libraryPreferences.libraryItems.first().forEach { item ->
                 val type = calendarTitleType(item.type)
@@ -347,7 +261,7 @@ class CalendarFollowedSourceReader @Inject constructor(
                 candidates += CalendarTitleCandidate(
                     CalendarIds.fromContentId(item.id), type, CalendarOrigin.LIBRARY,
                     item.addedAt.toInstantOrNull(), item.name, item.id, item.poster,
-                    releaseYear = extractTrackingYear(item.releaseInfo)
+                    releaseYear = extractReleaseYear(item.releaseInfo)
                 )
             }
             if (otherTypes.isNotEmpty()) {
@@ -377,114 +291,7 @@ class CalendarFollowedSourceReader @Inject constructor(
                     )
                 }
         }
-        val traktProgress = TrackingProviderId.TRAKT in plan.progressFrom
-        var traktWatchedLoaded = !traktProgress
-        if (traktProgress) unread.part("trakt", *TRAKT_PROGRESS_ORIGINS) {
-            val seeds = traktProgressService.currentWatchedShowSeeds()
-            traktWatchedLoaded = seeds != null
-            if (seeds == null) unread.notLoaded("trakt", *TRAKT_PROGRESS_ORIGINS)
-            traktProgressService.currentDroppedShowIds().forEach { contentId ->
-                candidates += CalendarTitleCandidate(CalendarIds.fromContentId(contentId), CalendarTitleType.SERIES, CalendarOrigin.DROPPED)
-            }
-            seeds.orEmpty().forEach { seed ->
-                candidates += CalendarTitleCandidate(
-                    CalendarIds.fromContentId(seed.contentId).merged(CalendarIds(trakt = seed.traktShowId?.toLong())),
-                    CalendarTitleType.SERIES, CalendarOrigin.TRAKT_WATCHED,
-                    seed.lastWatched.toInstantOrNull(), seed.name, seed.contentId, seed.poster
-                )
-            }
-            watched.addAll(traktProgressService.getWatchedShowEpisodes())
-        }
-        if (TrackingProviderId.TRAKT in plan.libraryFrom) unread.part("trakt lists", *TRAKT_LIBRARY_ORIGINS) {
-            val listed = traktLibraryService.currentItemsOrNull()
-            if (listed == null) unread.notLoaded("trakt lists", *TRAKT_LIBRARY_ORIGINS)
-            listed.orEmpty().forEach { entry ->
-                val type = calendarTitleType(entry.type) ?: return@forEach
-                val ids = CalendarIds.fromContentId(entry.id).merged(
-                    CalendarIds(imdb = entry.imdbId, tmdb = entry.tmdbId?.toLong(), trakt = entry.traktId?.toLong())
-                )
-                val origins = buildList {
-                    if (TraktLibraryService.WATCHLIST_KEY in entry.listKeys) add(CalendarOrigin.TRAKT_WATCHLIST)
-                    if (entry.listKeys.any { it.startsWith(TraktLibraryService.PERSONAL_KEY_PREFIX) }) add(CalendarOrigin.TRAKT_LIST)
-                }
-                origins.forEach { origin ->
-                    candidates += CalendarTitleCandidate(
-                        ids, type, origin, entry.listedAt.toInstantOrNull(), entry.name, entry.id, entry.poster,
-                        releaseYear = extractTrackingYear(entry.releaseInfo)
-                    )
-                }
-            }
-        }
-        val simklAsLibrary = TrackingProviderId.SIMKL in plan.libraryFrom
-        val simklOrigins = if (simklAsLibrary) SIMKL_ORIGINS else SIMKL_ORIGINS.filter { it.started }.toTypedArray()
-        if (plan.reads(TrackingProviderId.SIMKL)) unread.part("simkl", *simklOrigins) {
-            simklSyncRepository.ensureLoaded()
-            simklSyncRepository.state.value.snapshot.entries.forEach { entry ->
-                val media = entry.media ?: return@forEach
-                val origin = calendarSimklOrigin(entry.status, simklAsLibrary) ?: return@forEach
-                val ids = CalendarIds(
-                    imdb = media.ids.idValue("imdb")?.takeIf { it.startsWith("tt") },
-                    tmdb = media.ids.idValue("tmdb")?.toLongOrNull(),
-                    tvdb = media.ids.idValue("tvdb")?.toLongOrNull(),
-                    simkl = media.ids.simklIdValue()?.toLongOrNull()
-                )
-                val type = if (entry.isMovieEntry()) CalendarTitleType.MOVIE else CalendarTitleType.SERIES
-                val activity = (entry.lastWatchedAt ?: entry.addedToWatchlistAt)?.toInstantOrNull()
-                candidates += CalendarTitleCandidate(
-                    ids, type, origin, activity, media.title, ids.imdb, entry.localPosterUrl, releaseYear = media.year
-                )
-            }
-            watched.addAll(simklSyncRepository.projection.value.watchedShowEpisodes)
-        }
-        val mdbListProgress = TrackingProviderId.MDBLIST in plan.progressFrom
-        val mdbListLibrary = TrackingProviderId.MDBLIST in plan.libraryFrom
-        val mdbListOrigins = MDBLIST_ORIGINS.filter { if (it.started) mdbListProgress else mdbListLibrary }.toTypedArray()
-        if (plan.reads(TrackingProviderId.MDBLIST)) unread.part("mdblist", *mdbListOrigins) {
-            val snapshot = mdbListSyncRepository.currentSnapshot()
-                ?: return@part unread.notLoaded("mdblist", *mdbListOrigins)
-            fun add(
-                ids: MdbListIds, type: MdbListItemType, origin: CalendarOrigin, at: Instant?, name: String?,
-                poster: String? = null, year: Int? = null
-            ) {
-                val calendarIds = ids.toCalendarIds()
-                candidates += CalendarTitleCandidate(
-                    calendarIds,
-                    if (type == MdbListItemType.MOVIE) CalendarTitleType.MOVIE else CalendarTitleType.SERIES,
-                    origin, at, name, calendarIds.imdb ?: calendarIds.tmdb?.let { "tmdb:$it" }, poster, year
-                )
-            }
-            if (mdbListProgress) snapshot.watched.filter { it.type != MdbListItemType.MOVIE }
-                .groupBy { it.media.ids.toCalendarIds().primaryAlias() }
-                .forEach { (alias, records) ->
-                    if (alias == null) return@forEach
-                    val latest = records.maxBy { it.watchedAt }
-                    add(latest.media.ids, MdbListItemType.SHOW, CalendarOrigin.MDBLIST_WATCHED, latest.watchedAt.toInstantOrNull(), latest.media.title)
-                }
-            if (mdbListProgress) snapshot.playback.filter { it.type != MdbListItemType.MOVIE }.forEach {
-                add(it.media.ids, MdbListItemType.SHOW, CalendarOrigin.MDBLIST_PLAYBACK, it.updatedAt.toInstantOrNull(), it.media.title)
-            }
-            snapshot.dropped.forEach { add(it.ids, MdbListItemType.SHOW, CalendarOrigin.DROPPED, null, null) }
-            if (mdbListLibrary) snapshot.library?.visible()?.itemsByList?.forEach { (listKey, items) ->
-                if (!calendarFollowsMdbListList(listKey)) return@forEach
-                val origin = if (listKey == MDBLIST_WATCHLIST_KEY) CalendarOrigin.MDBLIST_WATCHLIST else CalendarOrigin.MDBLIST_LIST
-                items.filter { it.type == MdbListItemType.MOVIE || it.type == MdbListItemType.SHOW }
-                    .take(calendarMdbListItemLimit(listKey)).forEach { item ->
-                    add(item.media.ids, item.type, origin, item.listedAt.toInstantOrNull(), item.media.title, item.media.poster, item.media.year)
-                }
-            }
-            watched.addAll(mdbListSyncRepository.currentProjection().watchedShowEpisodes)
-        }
-        val weTrakrProgress = TrackingProviderId.WETRAKR in plan.progressFrom
-        val weTrakrLibrary = TrackingProviderId.WETRAKR in plan.libraryFrom
-        val weTrakrOrigins = WETRAKR_ORIGINS.filter { if (it.started) weTrakrProgress else weTrakrLibrary }.toTypedArray()
-        if (plan.reads(TrackingProviderId.WETRAKR)) unread.part("wetrakr", *weTrakrOrigins) {
-            val snapshot = weTrakrSyncRepository.currentSnapshot()
-                ?: return@part unread.notLoaded("wetrakr", *weTrakrOrigins)
-            calendarWeTrakrCandidates(snapshot, weTrakrProgress, weTrakrLibrary).forEach { candidates += it }
-            watched.addAll(weTrakrSyncRepository.currentProjection().watchedShowEpisodes)
-        }
-
-        val removed = unread.runPart("hidden") { traktSettingsDataStore.dismissedNextUpKeys.first() }.orEmpty()
+        val removed = unread.runPart("hidden") { continueWatchingSettings.dismissedNextUpKeys.first() }.orEmpty()
         val nextUp = unread.runPart("next up", counts = false) { enrichmentCache.getNextUpSnapshot(profileId) }.orEmpty()
         val addon = unread.runPart("next up dates", counts = false) {
             nextUp.mapNotNull { item ->
@@ -559,7 +366,7 @@ class CalendarFollowedSourceReader @Inject constructor(
             )
         }.orEmpty()
         return CalendarFollowedSnapshot(
-            usable, removed, addon, watched.build(), traktWatchedLoaded, traktProgress, posters,
+            usable, removed, addon, watched.build(), traktWatchedLoaded = true, traktFollowed = false, posters,
             unread.reasons, unread.origins, cachedArt = art,
             resolvedIds = resolvedIds, unresolved = unresolved.distinct(), unresolvedNames = unresolvedNames
         )
@@ -567,20 +374,6 @@ class CalendarFollowedSourceReader @Inject constructor(
 
     private companion object {
         const val TAG = "CalendarSources"
-        val TRAKT_PROGRESS_ORIGINS = arrayOf(CalendarOrigin.TRAKT_WATCHED, CalendarOrigin.TRAKT_CALENDAR)
-        val TRAKT_LIBRARY_ORIGINS = arrayOf(CalendarOrigin.TRAKT_WATCHLIST, CalendarOrigin.TRAKT_LIST)
-        val SIMKL_ORIGINS = arrayOf(
-            CalendarOrigin.SIMKL_WATCHING, CalendarOrigin.SIMKL_COMPLETED, CalendarOrigin.SIMKL_ON_HOLD,
-            CalendarOrigin.SIMKL_PLAN_TO_WATCH
-        )
-        val MDBLIST_ORIGINS = arrayOf(
-            CalendarOrigin.MDBLIST_WATCHED, CalendarOrigin.MDBLIST_PLAYBACK, CalendarOrigin.MDBLIST_WATCHLIST,
-            CalendarOrigin.MDBLIST_LIST
-        )
-        val WETRAKR_ORIGINS = arrayOf(
-            CalendarOrigin.WETRAKR_WATCHING, CalendarOrigin.WETRAKR_WATCHED, CalendarOrigin.WETRAKR_PLAYBACK,
-            CalendarOrigin.WETRAKR_PLANNING
-        )
     }
 }
 
@@ -628,50 +421,6 @@ fun calendarTitleType(contentType: String?): CalendarTitleType? = when (contentT
     "series", "tv", "show", "tvshow", "anime" -> CalendarTitleType.SERIES
     else -> null
 }
-
-/** WeTrakr's followed shows, its watched and paused episodes as progress, its Plan to watch list as library. */
-internal fun calendarWeTrakrCandidates(
-    snapshot: WeTrakrSnapshot,
-    progress: Boolean,
-    library: Boolean
-): List<CalendarTitleCandidate> = buildList {
-    fun add(title: WeTrakrTitle, origin: CalendarOrigin, at: String?) {
-        val ids = title.ids.toCalendarIds()
-        if (ids.imdb == null && ids.tmdb == null && ids.tvdb == null) return
-        val type = if (title.type == WeTrakrType.MOVIE) CalendarTitleType.MOVIE else CalendarTitleType.SERIES
-        add(
-            CalendarTitleCandidate(
-                ids, type, origin, at?.toInstantOrNull(), title.title, ids.imdb ?: ids.tmdb?.let { "tmdb:$it" }, title.poster,
-                releaseYear = title.year
-            )
-        )
-    }
-    if (progress) {
-        (snapshot.list(WeTrakrList.WATCHING) + snapshot.list(WeTrakrList.WAITING) + snapshot.list(WeTrakrList.HOLD)).forEach {
-            add(it.title, CalendarOrigin.WETRAKR_WATCHING, it.listedAt)
-        }
-        snapshot.watchedEpisodes.groupBy { it.showId?.let { id -> "wetrakr:$id" } ?: it.showIds.key }.values.forEach { episodes ->
-            val latest = episodes.maxBy { it.lastWatchedAt }
-            add(
-                WeTrakrTitle(WeTrakrType.SHOW, latest.showIds),
-                CalendarOrigin.WETRAKR_WATCHED, latest.lastWatchedAt
-            )
-        }
-        snapshot.playback.filter { it.type == WeTrakrType.EPISODE }.forEach {
-            add(it.title, CalendarOrigin.WETRAKR_PLAYBACK, it.updatedAt)
-        }
-    }
-    snapshot.list(WeTrakrList.DROPPED).filter { it.title.type == WeTrakrType.SHOW }.forEach {
-        add(it.title, CalendarOrigin.DROPPED, null)
-    }
-    if (library) snapshot.list(WeTrakrList.PLANNING).forEach { add(it.title, CalendarOrigin.WETRAKR_PLANNING, it.listedAt) }
-}
-
-private fun WeTrakrIds.toCalendarIds() =
-    CalendarIds(imdb = imdb?.takeIf { it.startsWith("tt") }, tmdb = tmdb, tvdb = tvdb)
-
-private fun MdbListIds.toCalendarIds() =
-    CalendarIds(imdb = imdb?.takeIf { it.startsWith("tt") }, tmdb = tmdb, tvdb = tvdb, trakt = trakt)
 
 private fun Long.toInstantOrNull(): Instant? = takeIf { it > 0L }?.let(Instant::ofEpochMilli)
 

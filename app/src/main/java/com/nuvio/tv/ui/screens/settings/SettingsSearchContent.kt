@@ -1,7 +1,6 @@
 package com.nuvio.tv.ui.screens.settings
 
 import android.content.Context
-import android.content.res.Configuration
 import android.view.KeyEvent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,7 +42,6 @@ import com.nuvio.tv.ui.screens.scout.ask.QuestionField
 import com.nuvio.tv.ui.screens.scout.ask.rememberAskVoice
 import com.nuvio.tv.ui.theme.NuvioTheme
 import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance
-import java.util.Locale
 
 private class SettingsSearchItem(
     val doc: SettingsSearchDoc,
@@ -54,9 +52,6 @@ private class SettingsSearchItem(
 )
 
 private fun Context.searchItems(entries: List<SettingsSearchEntry>): List<SettingsSearchItem> {
-    val english = createConfigurationContext(
-        Configuration(resources.configuration).apply { setLocale(Locale.ENGLISH) }
-    )
     fun Context.text(id: Int): String = if (id == 0) "" else getString(id)
     return entries.mapIndexed { index, entry ->
         val title = entry.literalTitle ?: text(entry.title)
@@ -65,7 +60,6 @@ private fun Context.searchItems(entries: List<SettingsSearchEntry>): List<Settin
             entry.qualityRules -> text(R.string.autoplay_quality_rules_title)
             entry.playback != null -> text(entry.playback.title)
             entry.layout != null -> text(entry.layout.title)
-            entry.integration == IntegrationSettingsSection.Debrid -> text(R.string.debrid_title)
             entry.integration == IntegrationSettingsSection.Tmdb -> "TMDB"
             entry.integration == IntegrationSettingsSection.MdbList -> text(R.string.mdblist_title)
             entry.integration == IntegrationSettingsSection.AnimeSkip -> "Anime-Skip"
@@ -76,9 +70,9 @@ private fun Context.searchItems(entries: List<SettingsSearchEntry>): List<Settin
             doc = SettingsSearchDoc(
                 key = index,
                 title = normalizeSettingsSearchText(title),
-                altTitle = normalizeSettingsSearchText(entry.literalTitle ?: english.text(entry.title)),
+                altTitle = "",
                 explanation = normalizeSettingsSearchText(explanation),
-                altExplanation = normalizeSettingsSearchText(english.text(entry.explanation)),
+                altExplanation = "",
                 keywords = normalizeSettingsSearchText(entry.keywords.joinToString(" ")),
                 path = normalizeSettingsSearchText(path)
             ),

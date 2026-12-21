@@ -21,54 +21,17 @@ import com.nuvio.tv.domain.model.StreamClientResolveRaw
 import com.nuvio.tv.domain.model.StreamClientResolveStream
 import com.squareup.moshi.Moshi
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DirectDebridStreamFilterTest {
-    @Test
-    fun `keeps only cached supported debrid streams and labels source as instant`() {
-        val cachedTorbox = stream(
-            name = "Direct 1080p",
-            resolve = resolve(type = "debrid", service = "torbox", isCached = true)
-        )
-        val uncachedTorbox = stream(
-            resolve = resolve(type = "debrid", service = "torbox", isCached = false)
-        )
-        val genericTorrent = stream(
-            resolve = resolve(type = "torrent", service = null, isCached = null)
-        )
-        val unsupportedDebrid = stream(
-            resolve = resolve(type = "debrid", service = "futurebox", isCached = true)
-        )
-
-        val result = DirectDebridStreamFilter.filterInstant(
-            listOf(cachedTorbox, uncachedTorbox, genericTorrent, unsupportedDebrid)
-        )
-
-        assertEquals(1, result.size)
-        assertEquals("Direct 1080p", result.single().name)
-        assertEquals("Torbox Instant", result.single().addonName)
-        assertTrue(result.single().isDirectDebrid())
-        assertFalse(result.single().isTorrent())
-    }
-
-    @Test
-    fun `uses provider instant name when source stream has no name`() {
-        val result = DirectDebridStreamFilter.filterInstant(
-            listOf(stream(name = null, resolve = resolve(type = "debrid", service = "realdebrid", isCached = true)))
-        )
-
-        assertEquals("Real-Debrid Instant", result.single().name)
-    }
-
     @Test
     fun `preserves original order by default`() {
         val low = stream(name = "Low", resolve = resolve(resolution = "720p", size = 4))
         val large = stream(name = "Large", resolve = resolve(resolution = "2160p", size = 40))
         val mid = stream(name = "Mid", resolve = resolve(resolution = "1080p", size = 10))
 
-        val result = DirectDebridStreamFilter.filterInstant(
+        val result = DirectDebridStreamFilter.applyPreferences(
             listOf(low, large, mid),
             DebridSettings(
                 streamPreferences = DebridStreamPreferences(sortCriteria = DebridStreamSortCriterion.originalOrder)
@@ -149,7 +112,7 @@ class DirectDebridStreamFilterTest {
             stream(resolve = resolve(resolution = "720p", size = 40))
         )
 
-        val result = DirectDebridStreamFilter.filterInstant(
+        val result = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(
                 streamPreferences = DebridStreamPreferences(
@@ -197,7 +160,7 @@ class DirectDebridStreamFilterTest {
             )
         )
 
-        val noDvHdrHevc4k = DirectDebridStreamFilter.filterInstant(
+        val noDvHdrHevc4k = DirectDebridStreamFilter.applyPreferences(
             listOf(hdrHevc, dvHevc, sdrAvc, hdHevc),
             DebridSettings(
                 streamPreferences = DebridStreamPreferences(
@@ -211,7 +174,7 @@ class DirectDebridStreamFilterTest {
 
         assertEquals(listOf(10L), noDvHdrHevc4k.map { it.clientResolve?.stream?.raw?.size })
 
-        val dvOnly = DirectDebridStreamFilter.filterInstant(
+        val dvOnly = DirectDebridStreamFilter.applyPreferences(
             listOf(hdrHevc, dvHevc, sdrAvc, hdHevc),
             DebridSettings(streamPreferences = DebridStreamPreferences(requiredVisualTags = dolbyVisionTags))
         )
@@ -230,14 +193,14 @@ class DirectDebridStreamFilterTest {
             .map { it.toDomain(DirectDebridStreamFilter.FALLBACK_SOURCE_NAME, null) }
 
         assertEquals(7, streams.size)
-        assertEquals(7, DirectDebridStreamFilter.filterInstant(streams, DebridSettings(streamPreferences = unfiltered)).size)
+        assertEquals(7, DirectDebridStreamFilter.applyPreferences(streams, DebridSettings(streamPreferences = unfiltered)).size)
 
-        val shippedDefaults = DirectDebridStreamFilter.filterInstant(streams, DebridSettings())
+        val shippedDefaults = DirectDebridStreamFilter.applyPreferences(streams, DebridSettings())
 
         assertEquals(6, shippedDefaults.size)
         assertTrue(shippedDefaults.none { it.clientResolve?.stream?.raw?.parsed?.group == "NOGRP" })
 
-        val sizeDesc = DirectDebridStreamFilter.filterInstant(
+        val sizeDesc = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(
                 streamPreferences = unfiltered.copy(
@@ -249,7 +212,7 @@ class DirectDebridStreamFilterTest {
 
         assertEquals(listOf(24_201_782_274L, 22_719_933_168L, 4_571_523_542L), sizeDesc.map { it.streamSize() })
 
-        val qualityTopTwo = DirectDebridStreamFilter.filterInstant(
+        val qualityTopTwo = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(
                 streamPreferences = unfiltered.copy(
@@ -262,14 +225,14 @@ class DirectDebridStreamFilterTest {
         assertEquals(listOf("2160p", "1080p"), qualityTopTwo.map { it.clientResolve?.stream?.raw?.parsed?.resolution })
         assertEquals(4_571_523_542L, qualityTopTwo.first().streamSize())
 
-        val dvOnly = DirectDebridStreamFilter.filterInstant(
+        val dvOnly = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(requiredVisualTags = dolbyVisionTags))
         )
 
         assertEquals(listOf(4_571_523_542L), dvOnly.map { it.streamSize() })
 
-        val noDv = DirectDebridStreamFilter.filterInstant(
+        val noDv = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(excludedVisualTags = dolbyVisionTags))
         )
@@ -277,35 +240,35 @@ class DirectDebridStreamFilterTest {
         assertEquals(6, noDv.size)
         assertTrue(noDv.none { it.description.orEmpty().contains("DV", ignoreCase = true) })
 
-        val hdrOnly = DirectDebridStreamFilter.filterInstant(
+        val hdrOnly = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(requiredVisualTags = hdrTags))
         )
 
         assertEquals(listOf(4_571_523_542L), hdrOnly.map { it.streamSize() })
 
-        val noHdr = DirectDebridStreamFilter.filterInstant(
+        val noHdr = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(excludedVisualTags = hdrTags))
         )
 
         assertEquals(6, noHdr.size)
 
-        val hevcOnly = DirectDebridStreamFilter.filterInstant(
+        val hevcOnly = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(requiredEncodes = listOf(DebridStreamEncode.HEVC)))
         )
 
         assertEquals(listOf(4_571_523_542L, 3_859_136_613L, 2_946_516_232L), hevcOnly.map { it.streamSize() })
 
-        val avcOnly = DirectDebridStreamFilter.filterInstant(
+        val avcOnly = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(requiredEncodes = listOf(DebridStreamEncode.AVC)))
         )
 
         assertEquals(4, avcOnly.size)
 
-        val minimum1080 = DirectDebridStreamFilter.filterInstant(
+        val minimum1080 = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(
                 streamPreferences = unfiltered.copy(
@@ -320,7 +283,7 @@ class DirectDebridStreamFilterTest {
 
         assertEquals(6, minimum1080.size)
 
-        val minimum2160 = DirectDebridStreamFilter.filterInstant(
+        val minimum2160 = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(requiredResolutions = listOf(DebridStreamResolution.P2160)))
         )
@@ -383,14 +346,14 @@ class DirectDebridStreamFilterTest {
             )
         )
 
-        val result = DirectDebridStreamFilter.filterInstant(
+        val result = DirectDebridStreamFilter.applyPreferences(
             listOf(webAac, blurayDts, remuxAtmos),
             DebridSettings(streamPreferences = preferences)
         )
 
         assertEquals(listOf(40_000_000_000L, 12_000_000_000L), result.map { it.streamSize() })
 
-        val noHdr = DirectDebridStreamFilter.filterInstant(
+        val noHdr = DirectDebridStreamFilter.applyPreferences(
             listOf(webAac, blurayDts, remuxAtmos),
             DebridSettings(
                 streamPreferences = DebridStreamPreferences(
@@ -408,17 +371,17 @@ class DirectDebridStreamFilterTest {
         val streams = exampleMovieStreams()
 
         assertEquals(22, streams.size)
-        assertEquals(22, DirectDebridStreamFilter.filterInstant(streams, DebridSettings(streamPreferences = unfiltered)).size)
+        assertEquals(22, DirectDebridStreamFilter.applyPreferences(streams, DebridSettings(streamPreferences = unfiltered)).size)
         assertEquals(
             16,
-            DirectDebridStreamFilter.filterInstant(
+            DirectDebridStreamFilter.applyPreferences(
                 streams,
                 DebridSettings(streamPreferences = DebridStreamPreferences(maxResults = 0))
             ).size
         )
-        assertEquals(8, DirectDebridStreamFilter.filterInstant(streams, DebridSettings()).size)
+        assertEquals(8, DirectDebridStreamFilter.applyPreferences(streams, DebridSettings()).size)
 
-        val sizeDesc = DirectDebridStreamFilter.filterInstant(
+        val sizeDesc = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(
                 streamPreferences = unfiltered.copy(
@@ -430,7 +393,7 @@ class DirectDebridStreamFilterTest {
 
         assertEquals(listOf(104_700_022_239L, 96_867_354_460L, 92_910_562_472L), sizeDesc.map { it.streamSize() })
 
-        val perResolution = DirectDebridStreamFilter.filterInstant(
+        val perResolution = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(
                 streamPreferences = unfiltered.copy(
@@ -445,21 +408,21 @@ class DirectDebridStreamFilterTest {
             perResolution.map { it.streamSize() }
         )
 
-        val sizeRange = DirectDebridStreamFilter.filterInstant(
+        val sizeRange = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(sizeMinGb = 10, sizeMaxGb = 20))
         )
 
         assertEquals(listOf(14_559_208_901L, 13_916_786_260L), sizeRange.map { it.streamSize() })
 
-        val required1440 = DirectDebridStreamFilter.filterInstant(
+        val required1440 = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(requiredResolutions = listOf(DebridStreamResolution.P1440)))
         )
 
         assertEquals(listOf(14_559_208_901L, 4_622_252_199L), required1440.map { it.streamSize() })
 
-        val no720 = DirectDebridStreamFilter.filterInstant(
+        val no720 = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(excludedResolutions = listOf(DebridStreamResolution.P720)))
         )
@@ -467,105 +430,105 @@ class DirectDebridStreamFilterTest {
         assertEquals(17, no720.size)
         assertTrue(no720.none { it.description.orEmpty().contains("720p", ignoreCase = true) })
 
-        val webDlOnly = DirectDebridStreamFilter.filterInstant(
+        val webDlOnly = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(requiredQualities = listOf(DebridStreamQuality.WEB_DL)))
         )
 
         assertEquals(listOf(13_916_786_260L), webDlOnly.map { it.streamSize() })
 
-        val noWebDl = DirectDebridStreamFilter.filterInstant(
+        val noWebDl = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(excludedQualities = listOf(DebridStreamQuality.WEB_DL)))
         )
 
         assertEquals(21, noWebDl.size)
 
-        val hdrDvOnly = DirectDebridStreamFilter.filterInstant(
+        val hdrDvOnly = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(requiredVisualTags = listOf(DebridStreamVisualTag.HDR_DV)))
         )
 
         assertEquals(listOf(92_910_562_472L, 96_867_354_460L, 87_052_038_851L, 89_079_717_868L), hdrDvOnly.map { it.streamSize() })
 
-        val dvOnly = DirectDebridStreamFilter.filterInstant(
+        val dvOnly = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(requiredVisualTags = listOf(DebridStreamVisualTag.DV_ONLY)))
         )
 
         assertEquals(listOf(89_100_999_892L), dvOnly.map { it.streamSize() })
 
-        val hdrOnly = DirectDebridStreamFilter.filterInstant(
+        val hdrOnly = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(requiredVisualTags = listOf(DebridStreamVisualTag.HDR_ONLY)))
         )
 
         assertEquals(listOf(14_559_208_901L, 4_622_252_199L), hdrOnly.map { it.streamSize() })
 
-        val noImax = DirectDebridStreamFilter.filterInstant(
+        val noImax = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(excludedVisualTags = listOf(DebridStreamVisualTag.IMAX)))
         )
 
         assertEquals(18, noImax.size)
 
-        val ddpOnly = DirectDebridStreamFilter.filterInstant(
+        val ddpOnly = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(requiredAudioTags = listOf(DebridStreamAudioTag.DD_PLUS)))
         )
 
         assertEquals(listOf(92_910_562_472L, 87_052_038_851L, 13_916_786_260L), ddpOnly.map { it.streamSize() })
 
-        val fiveOneOnly = DirectDebridStreamFilter.filterInstant(
+        val fiveOneOnly = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(requiredAudioChannels = listOf(DebridStreamAudioChannel.CH_5_1)))
         )
 
         assertTrue(fiveOneOnly.map { it.streamSize() }.contains(1_112_357_595L))
 
-        val av1Only = DirectDebridStreamFilter.filterInstant(
+        val av1Only = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(requiredEncodes = listOf(DebridStreamEncode.AV1)))
         )
 
         assertEquals(listOf(14_559_208_901L), av1Only.map { it.streamSize() })
 
-        val xvidOnly = DirectDebridStreamFilter.filterInstant(
+        val xvidOnly = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(requiredEncodes = listOf(DebridStreamEncode.XVID)))
         )
 
         assertEquals(listOf(1_468_475_610L), xvidOnly.map { it.streamSize() })
 
-        val polishOnly = DirectDebridStreamFilter.filterInstant(
+        val polishOnly = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(requiredLanguages = listOf(DebridStreamLanguage.PL)))
         )
 
         assertEquals(listOf(96_867_354_460L, 51_056_367_324L, 48_286_797_994L, 1_468_475_610L), polishOnly.map { it.streamSize() })
 
-        val latinoOnly = DirectDebridStreamFilter.filterInstant(
+        val latinoOnly = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(requiredLanguages = listOf(DebridStreamLanguage.LA)))
         )
 
         assertEquals(listOf(92_910_562_472L, 87_052_038_851L), latinoOnly.map { it.streamSize() })
 
-        val sgfOnly = DirectDebridStreamFilter.filterInstant(
+        val sgfOnly = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(requiredReleaseGroups = listOf("SGF")))
         )
 
         assertEquals(listOf(96_867_354_460L, 51_056_367_324L), sgfOnly.map { it.streamSize() })
 
-        val noSgf = DirectDebridStreamFilter.filterInstant(
+        val noSgf = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(streamPreferences = unfiltered.copy(excludedReleaseGroups = listOf("SGF")))
         )
 
         assertEquals(20, noSgf.size)
 
-        val latinoFirst = DirectDebridStreamFilter.filterInstant(
+        val latinoFirst = DirectDebridStreamFilter.applyPreferences(
             streams,
             DebridSettings(
                 streamPreferences = unfiltered.copy(
@@ -646,7 +609,7 @@ class DirectDebridStreamFilterTest {
         val english = stream(resolve = resolve(size = 2))
             .copy(description = "Movie.2023.1080p.WEB-DL.ENG.x264-GRP.mkv")
 
-        val result = DirectDebridStreamFilter.filterInstant(
+        val result = DirectDebridStreamFilter.applyPreferences(
             listOf(italian, english),
             DebridSettings(streamPreferences = DebridStreamPreferences(requiredLanguages = listOf(DebridStreamLanguage.IT)))
         )
@@ -696,7 +659,7 @@ class DirectDebridStreamFilterTest {
         val italianAudio = stream(resolve = resolve(size = 2).copy(title = "The Italian Example"))
             .copy(description = "The.Italian.Example.2003.1080p.BluRay.ITA.x264-GRP.mkv")
 
-        val result = DirectDebridStreamFilter.filterInstant(
+        val result = DirectDebridStreamFilter.applyPreferences(
             listOf(italianTitle, italianAudio),
             DebridSettings(streamPreferences = DebridStreamPreferences(requiredLanguages = listOf(DebridStreamLanguage.IT)))
         )

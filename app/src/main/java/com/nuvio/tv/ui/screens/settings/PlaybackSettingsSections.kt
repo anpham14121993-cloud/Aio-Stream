@@ -366,7 +366,6 @@ internal fun PlaybackSettingsDialogs(
     settings: PlayerSettings,
     p2p: P2pSettingsUi,
     installedAddonNames: List<String>,
-    enabledPluginNames: List<String>,
     onUpdate: PlaybackSettingsUpdate,
     onDismiss: () -> Unit
 ) {
@@ -398,7 +397,7 @@ internal fun PlaybackSettingsDialogs(
         PlaybackDialog.SEEK_THUMBNAIL_PREPARE -> SeekThumbnailPrepareDialog(onUpdate = onUpdate, onDismiss = onDismiss)
         PlaybackDialog.SEEKING -> SeekingDialog(settings.seekingMode, onUpdate = onUpdate, onDismiss = onDismiss)
         else -> {
-            AutoPlaySettingsDialogs(dialog, settings, installedAddonNames, enabledPluginNames, onUpdate, onDismiss)
+            AutoPlaySettingsDialogs(dialog, settings, installedAddonNames, onUpdate, onDismiss)
             AudioSettingsDialogs(dialog, settings, onUpdate, onDismiss)
             SubtitleSettingsDialogs(dialog, settings, onUpdate, onDismiss)
             VideoSettingsDialogs(dialog, settings, onUpdate, onDismiss)

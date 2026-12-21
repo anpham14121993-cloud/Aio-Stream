@@ -50,8 +50,6 @@ data class ScoutSettings(
     val leaveOutLanguages: Set<String> = emptySet(),
     val savedSlices: List<String> = emptyList(),
     val tasteRow: String = "titles",
-    val sendToTrackers: Boolean = false,
-    val useTrackerRatings: Boolean = true,
     val menuVisible: Boolean = true
 )
 

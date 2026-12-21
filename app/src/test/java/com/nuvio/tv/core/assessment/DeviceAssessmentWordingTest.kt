@@ -37,7 +37,7 @@ class DeviceAssessmentWordingTest {
             "assessment_grounds_connections_auto_untested",
             "assessment_grounds_strip_sdr"
         )
-        for (dir in listOf(File(res, "values"), File(res, "values-vi"))) {
+        for (dir in listOf(File(res, "values"))) {
             val local = strings(dir)
             for (key in keys) assertTrue("${dir.name} $key", key in local)
             assertEquals(dir.name, 1, local.getValue("assessment_suggested").split("%1\$s").size - 1)

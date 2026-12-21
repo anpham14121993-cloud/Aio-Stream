@@ -21,37 +21,12 @@ data class WatchProgress(
     val duration: Long,              // Total duration in ms
     val lastWatched: Long,           // Timestamp when last watched
     val addonBaseUrl: String? = null, // Addon that was used to play
-    val progressPercent: Float? = null, // 0..100 from remote sources like Trakt playback
-    val source: String = SOURCE_LOCAL,
-    val traktPlaybackId: Long? = null,
-    val traktMovieId: Int? = null,
-    val traktShowId: Int? = null,
-    val traktEpisodeId: Int? = null,
-    val simklPlaybackId: Long? = null,
-    /** MDBList paused-session id, used to clear the session server-side. */
-    val mdbListPlaybackId: Long? = null,
-    override val trackingProviderId: String? = null,
-    override val trackingProviderItemId: String? = null,
-    override val trackingSourceUrl: String? = null,
-    val completionThresholdOverride: Float? = null,
-    val excludedNextUpSeasons: Set<Int> = emptySet()
-) : TrackingAttributedItem {
-    override val trackingContentId: String
-        get() = contentId
-
+    val progressPercent: Float? = null, // 0..100 explicit percentage
+    val source: String = SOURCE_LOCAL
+) {
     companion object {
         const val SOURCE_LOCAL = "local"
-        const val SOURCE_TRAKT_PLAYBACK = "trakt_playback"
-        const val SOURCE_TRAKT_HISTORY = "trakt_history"
-        const val SOURCE_TRAKT_SHOW_PROGRESS = "trakt_show_progress"
-        const val SOURCE_SIMKL_PLAYBACK = "simkl_playback"
-        const val SOURCE_MDBLIST_PLAYBACK = "mdblist_playback"
-        /** Watched history synthesised as a completed entry, not a live session. */
-        const val SOURCE_MDBLIST_HISTORY = "mdblist_history"
-        const val SOURCE_REMOTE_PLAYBACK = "remote_playback"
-        const val SOURCE_REMOTE_HISTORY = "remote_history"
         const val COMPLETED_THRESHOLD = 0.90f
-        const val SIMKL_COMPLETED_THRESHOLD = 0.80f
     }
 
     /**
@@ -68,17 +43,13 @@ data class WatchProgress(
     /**
      * Returns true if the content has been watched past the threshold (default 90%)
      */
-    fun isCompleted(threshold: Float = completionThreshold()): Boolean = progressPercentage >= threshold
+    fun isCompleted(threshold: Float = COMPLETED_THRESHOLD): Boolean = progressPercentage >= threshold
 
     /**
      * Returns true if any progress was saved and the content is not completed.
      * No start threshold, same as NuvioMobile.
      */
     fun isInProgress(): Boolean = !isCompleted() && (position > 0L || progressPercentage > 0f)
-
-    private fun completionThreshold(): Float =
-        completionThresholdOverride?.takeIf { it.isFinite() && it > 0f && it <= 1f }
-            ?: if (source == SOURCE_SIMKL_PLAYBACK) SIMKL_COMPLETED_THRESHOLD else COMPLETED_THRESHOLD
 
     /**
      * Returns the remaining time in milliseconds

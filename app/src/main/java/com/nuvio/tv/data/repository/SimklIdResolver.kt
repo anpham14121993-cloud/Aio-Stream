@@ -1,8 +1,8 @@
 package com.nuvio.tv.data.repository
 
 import android.util.Log
+import com.nuvio.tv.BuildConfig
 import kotlinx.coroutines.CancellationException
-import com.nuvio.tv.data.simkl.SimklApiConfiguration
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -24,12 +24,12 @@ private fun parseRedirectLocation(location: String): RedirectResult? {
 
 @Singleton
 class SimklIdResolver @Inject constructor(
-    @Named("simkl") private val okHttpClient: OkHttpClient,
-    private val simklConfig: SimklApiConfiguration
+    @Named("validated") private val okHttpClient: OkHttpClient
 ) {
-    private val clientId = simklConfig.clientId
-    private val appName = simklConfig.appName
-    private val appVersion = simklConfig.appVersion
+    private val clientId = BuildConfig.SIMKL_CLIENT_ID
+    private val appName = BuildConfig.SIMKL_APP_NAME
+    private val appVersion = BuildConfig.VERSION_NAME
+    private val baseUrl = "https://api.simkl.com"
 
     data class ResolvedIds(
         val simklId: Long,
@@ -233,7 +233,6 @@ class SimklIdResolver @Inject constructor(
     }
 
     private fun commonParams() = "client_id=$clientId&app-name=$appName&app-version=$appVersion"
-    private val baseUrl get() = simklConfig.baseUrl
 
     companion object {
         private const val TAG = "SimklIdResolver"

@@ -1,9 +1,5 @@
 package com.nuvio.tv.ui.screens.player
 
-import com.nuvio.tv.core.tracking.TrackingProviderId
-import com.nuvio.tv.data.repository.AddonEventDispatcher
-import com.nuvio.tv.data.repository.AddonPlayerAction
-import com.nuvio.tv.data.repository.AddonPlayerEventTarget
 import android.app.Activity
 import androidx.compose.runtime.mutableStateOf
 import android.content.Context
@@ -19,15 +15,6 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer
 import com.nuvio.tv.core.player.BitrateAwareLoadControl
 import com.nuvio.tv.core.player.LastPlaybackDiagnostics
-import com.nuvio.tv.core.debrid.DirectDebridResolver
-import com.nuvio.tv.core.debrid.DirectDebridStreamPreparer
-import com.nuvio.tv.core.cloud.CloudLibraryPlaybackContext
-import com.nuvio.tv.core.cloud.CloudLibraryPlaybackProgressStore
-import com.nuvio.tv.core.cloud.CloudLibraryPlaybackSessionStore
-import com.nuvio.tv.core.cloud.CloudLibraryRepository
-import com.nuvio.tv.core.plugin.PluginManager
-import com.nuvio.tv.core.tracking.TrackingMediaReference
-import com.nuvio.tv.core.tracking.TrackingScrobbleCoordinator
 import com.nuvio.tv.core.tts.TtsAudioTrackDescriptor
 import com.nuvio.tv.core.tts.TtsPreferencesStore
 import com.nuvio.tv.core.tts.TtsSubtitleCoordinator
@@ -53,8 +40,6 @@ import com.nuvio.tv.data.repository.PlaybackIssueErrorInput
 import com.nuvio.tv.data.repository.PlaybackIssueReportRepository
 import com.nuvio.tv.data.repository.SkipIntroRepository
 import com.nuvio.tv.data.repository.SkipInterval
-import com.nuvio.tv.data.repository.EpisodeMappingEntry
-import com.nuvio.tv.data.repository.TraktEpisodeMappingService
 import com.nuvio.tv.domain.model.Subtitle
 import com.nuvio.tv.domain.model.Video
 import com.nuvio.tv.domain.model.WatchProgress
@@ -89,12 +74,8 @@ class PlayerRuntimeController(
     // The binge lookahead needs a ranker to pre-resolve with.
     internal val prefetchSelectionSupplier: com.nuvio.tv.core.stream.PrefetchSelectionSupplier,
     internal val addonRepository: AddonRepository,
-    internal val pluginManager: PluginManager,
     internal val subtitleRepository: com.nuvio.tv.domain.repository.SubtitleRepository,
     internal val parentalGuideRepository: ParentalGuideRepository,
-    internal val trackingScrobbleCoordinator: TrackingScrobbleCoordinator,
-    internal val addonEventDispatcher: AddonEventDispatcher,
-    internal val traktEpisodeMappingService: TraktEpisodeMappingService,
     internal val skipIntroRepository: SkipIntroRepository,
     internal val playerSettingsDataStore: PlayerSettingsDataStore,
     internal val deviceLocalPlayerPreferences: DeviceLocalPlayerPreferences,
@@ -111,12 +92,7 @@ class PlayerRuntimeController(
     internal val tmdbService: com.nuvio.tv.core.tmdb.TmdbService,
     internal val tmdbMetadataService: com.nuvio.tv.core.tmdb.TmdbMetadataService,
     internal val tmdbSettingsDataStore: com.nuvio.tv.data.local.TmdbSettingsDataStore,
-    internal val directDebridResolver: DirectDebridResolver,
     internal val youTubeStreamResolver: com.nuvio.tv.core.streams.YouTubeStreamResolver,
-    internal val directDebridStreamPreparer: DirectDebridStreamPreparer,
-    internal val cloudLibraryRepository: CloudLibraryRepository,
-    internal val cloudPlaybackProgressStore: CloudLibraryPlaybackProgressStore,
-    internal val cloudPlaybackSessionStore: CloudLibraryPlaybackSessionStore,
     internal val streamBadgePresentation: com.nuvio.tv.core.streams.StreamBadgePresentation,
     internal val debridSettingsDataStore: com.nuvio.tv.data.local.DebridSettingsDataStore,
     internal val playbackIssueReportRepository: PlaybackIssueReportRepository,
@@ -233,7 +209,6 @@ class PlayerRuntimeController(
     internal val launchStartedAtElapsedMs: Long? = navigationArgs.launchStartedAtMs
     internal val rememberedAudioLanguage: String? = navigationArgs.rememberedAudioLanguage
     internal val rememberedAudioName: String? = navigationArgs.rememberedAudioName
-    internal val cloudSessionToken: String? = navigationArgs.cloudSessionToken
     internal val mediaSourceFactory = PlayerMediaSourceFactory(context.applicationContext, serverPlayback::isServerSource).apply {
         onStreamRedirected = { requestedUrl, resolvedUrl -> handleStreamRedirect(requestedUrl, resolvedUrl) }
     }
@@ -354,7 +329,6 @@ class PlayerRuntimeController(
     fun stopAndRelease() {
         com.nuvio.tv.core.image.PictureMemoryRelease.cancelDuringFilm()
         PlayerPlaybackNetworking.cancelSelectedPlaybackPrewarm(currentStreamUrl, currentHeaders)
-        streamRepository.stopNextEpisodePluginSearches()
         // The diagnostics record persists at FIRST FRAME, and on a mid-episode
         // back-out no later persist runs at all (the natural-end path is skipped),
         // so under AFR - where the first frame renders during the settle, before
@@ -627,7 +601,7 @@ class PlayerRuntimeController(
     internal var subtitleTimingRefreshJob: Job? = null
     internal var nextEpisodeAutoPlayJob: Job? = null
     internal var mixCardPositionMs: Long = 0L
-    internal var debridResolveJob: Job? = null
+    internal var streamResolveJob: Job? = null
     internal var serverReplacePrepareRunning = false
     internal var stillWatchingPromptJob: Job? = null
     internal var startupLoadingReportJob: Job? = null
@@ -731,8 +705,6 @@ class PlayerRuntimeController(
     @Volatile internal var lastAppliedPlayerSettings: PlayerSettings? = null
     internal var metaVideos: List<Video> = emptyList()
     internal var playbackShuffleState: com.nuvio.tv.core.player.PlaybackShuffleState? = null
-    internal var cloudPlaybackContext: CloudLibraryPlaybackContext? =
-        cloudPlaybackSessionStore.load(cloudSessionToken)
     internal var metaGenres: List<String> = emptyList()
     internal var metaCountry: String? = null
     internal var metaFetchJob: Job? = null
@@ -849,7 +821,6 @@ class PlayerRuntimeController(
     internal var mpvDirectDecodeModeSetting: MpvDirectDecodeMode = MpvDirectDecodeMode.AUTOMATIC
     internal var mpvPreferredAudioLanguages: List<String> = emptyList()
     internal var currentStreamBingeGroup: String? = navigationArgs.bingeGroup
-    internal var recordedPluginPlayIdentity: String? = null
     // Per-device delay + current stream's behaviorHints.audioDelayMs + the user's tweak on that stream.
     internal var audioDelayParts: AudioDelayParts = AudioDelayParts().withStream(navigationArgs.audioDelayMs ?: 0, navigationArgs.audioDelayLanguage)
     internal var hasAppliedRememberedAudioSelection: Boolean = false
@@ -1132,26 +1103,11 @@ class PlayerRuntimeController(
     internal var pendingSeekTelemetryAwaitingFirstFrame: Boolean = false
     internal var pendingSeekTelemetryReadyAssumed: Boolean = false
 
-    internal var currentScrobbleItem: TrackingMediaReference? = null
-    internal var activeAddonPlayerEventTarget: AddonPlayerEventTarget? = null
-    internal var lastAddonPlayerAction: AddonPlayerAction? = null
-    internal var currentTraktEpisodeMapping: EpisodeMappingEntry? = null
-    internal var currentTraktEpisodeMappingKey: String? = null
-    internal var hasSentScrobbleStartForCurrentItem: Boolean = false
-    internal var hasRequestedScrobbleStartForCurrentItem: Boolean = false
-    internal var hasPausedScrobbleForCurrentItem: Boolean = false
-    internal var scrobbleStartRequestGeneration: Long = 0L
     internal var playbackPreparationJob: Job? = null
-    internal var traktMappingJob: Job? = null
     // Saved-progress read launched at
     // preparePlaybackBeforeStart, joined in initializePlayer before
     // either engine reads the resume position.
     internal var savedProgressDeferred: kotlinx.coroutines.Deferred<Unit>? = null
-    internal var hasSentCompletionScrobbleForCurrentItem: Boolean = false
-
-    /** Tracking services the media server already sends this play to, worked out when the play starts. */
-    @Volatile
-    internal var serverScrobbledProviders: Set<TrackingProviderId> = emptySet()
 
     internal var requestedUseLibassByUser: Boolean = false
     internal var libassPipelineOverrideForCurrentStream: Boolean? = null
@@ -1221,11 +1177,7 @@ class PlayerRuntimeController(
         // causing the resume seek to be silently lost when ExoPlayer's STATE_READY
         // fired before the DB read completed.
         observeSubtitleSettings()
-        if (contentType.equals("cloud", ignoreCase = true)) {
-            initializeCloudPlaybackSequence()
-        } else {
-            fetchMetaDetails(contentId, contentType)
-        }
+        fetchMetaDetails(contentId, contentType)
         observeBlurUnwatchedEpisodes()
         observeEpisodeOptionsOverlayStyle()
         observeEpisodeWatchProgress()

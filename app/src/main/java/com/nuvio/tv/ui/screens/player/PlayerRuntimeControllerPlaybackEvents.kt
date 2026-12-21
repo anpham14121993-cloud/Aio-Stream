@@ -2,8 +2,6 @@ package com.nuvio.tv.ui.screens.player
 
 import com.nuvio.tv.core.player.dvmkv.DtsStreamType
 import com.nuvio.tv.core.util.TtffTrace
-import com.nuvio.tv.data.repository.AddonPlayerAction
-import com.nuvio.tv.data.repository.AddonPlayerEventTarget
 import android.net.Uri
 import android.util.Log
 import androidx.media3.common.PlaybackException
@@ -11,14 +9,6 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.SeekParameters
 import com.nuvio.tv.R
 import com.nuvio.tv.core.player.LastPlaybackDiagnostics
-import com.nuvio.tv.core.tracking.TRACKING_SCROBBLE_DIAGNOSTIC_TAG
-import com.nuvio.tv.core.tracking.TrackingMediaKind
-import com.nuvio.tv.core.tracking.TrackingMediaReference
-import com.nuvio.tv.core.tracking.TrackingScrobbleAction
-import com.nuvio.tv.core.tracking.TrackingProviderId
-import com.nuvio.tv.core.tracking.TrackingScrobbleEvent
-import com.nuvio.tv.core.tracking.buildTrackingMediaReference
-import com.nuvio.tv.core.tracking.scrobbleDiagnosticIdentity
 import com.nuvio.tv.data.repository.PlaybackIssueViewerChoices
 import com.nuvio.tv.data.repository.ReportText
 import com.nuvio.tv.data.repository.cleanedFacts
@@ -747,8 +737,7 @@ internal fun PlayerRuntimeController.checkExoPlaybackOverrun(
         durationMs = maxOf(durationMs, lastKnownDuration)
     )
     if (!naturalEnded) return
-    // Stop the runaway clock. The completion scrobble below clears the active
-    // scrobble, so the pause that follows does not send a Trakt pause.
+    // Stop the runaway clock before handling natural end.
     _uiState.update { it.copy(playbackEnded = true, isBuffering = false) }
     handleNaturalPlaybackEnded()
     player.pause()
@@ -1280,13 +1269,7 @@ internal fun PlayerRuntimeController.handleNaturalPlaybackEnded() {
         return
     }
 
-    emitAddonPlayerEvent(AddonPlayerAction.STOP)
-    emitCompletionScrobbleStop(progressPercent = 99.5f)
-    if (contentType.equals("cloud", ignoreCase = true)) {
-        saveCloudLibraryProgress(position, duration, completed = true)
-    } else {
-        saveWatchProgress()
-    }
+    saveWatchProgress()
     resetPostPlayStateAfterPlaybackEnded()
 }
 
@@ -1325,10 +1308,6 @@ internal fun PlayerRuntimeController.currentWatchProgress(
 )
 
 internal fun PlayerRuntimeController.saveWatchProgressInternal(position: Long, duration: Long, syncRemote: Boolean = true) {
-    if (contentType.equals("cloud", ignoreCase = true)) {
-        saveCloudLibraryProgress(position, duration, completed = false)
-        return
-    }
     val parentContentId = contentId?.takeIf { it.isNotEmpty() } ?: return
     val parentContentType = contentType?.takeIf { it.isNotEmpty() } ?: return
 
@@ -1357,8 +1336,7 @@ internal fun PlayerRuntimeController.saveWatchProgressInternal(position: Long, d
                 if (plan == WatchProgressSavePlan.MARK_COMPLETED) {
                     watchProgressRepository.markAsCompleted(
                         normalizedProgress,
-                        profileId = profileId,
-                        broadcastTrackingHistory = false
+                        profileId = profileId
                     )
                 }
                 runCatching { tvRecommendationManager.onProgressRemoved(normalizedProgress.contentId) }
@@ -1394,23 +1372,6 @@ internal fun watchProgressSavePlan(completed: Boolean, alreadyMarkedCompleted: B
         else -> WatchProgressSavePlan.SKIP
     }
 
-private fun PlayerRuntimeController.saveCloudLibraryProgress(
-    position: Long,
-    duration: Long,
-    completed: Boolean
-) {
-    if (!completed && position < 1_000L) return
-    val playbackContext = cloudPlaybackContext ?: return
-    val file = playbackContext.fileForVideoId(currentVideoId) ?: return
-    cloudPlaybackProgressStore.save(
-        item = playbackContext.item,
-        file = file,
-        positionMs = position,
-        durationMs = duration,
-        completed = completed
-    )
-}
-
 internal fun PlayerRuntimeController.currentPlaybackProgressPercent(): Float {
     if (!hasRenderedFirstFrame) return 0f
     val position = currentPlaybackPositionMs() ?: return 0f
@@ -1419,304 +1380,8 @@ internal fun PlayerRuntimeController.currentPlaybackProgressPercent(): Float {
     return ((position.toFloat() / duration.toFloat()) * 100f).coerceIn(0f, 100f)
 }
 
-internal fun PlayerRuntimeController.currentScrobbleDurationSeconds(): Long? =
-    (currentPlaybackDurationMs().takeIf { it > 0L } ?: lastKnownDuration)
-        .takeIf { it >= 1_000L }
-        ?.div(1_000L)
-
-internal fun PlayerRuntimeController.refreshScrobbleItem() {
-    currentScrobbleItem = buildScrobbleItem()
-    hasSentScrobbleStartForCurrentItem = false
-    hasRequestedScrobbleStartForCurrentItem = false
-    hasPausedScrobbleForCurrentItem = false
-    scrobbleStartRequestGeneration++
-    hasSentCompletionScrobbleForCurrentItem = false
-    serverScrobbledProviders = emptySet()
-    logScrobbleDiagnostic("item_refreshed")
-}
-
-internal fun PlayerRuntimeController.buildScrobbleItem(): TrackingMediaReference? {
-    val rawContentId = contentId ?: return null
-    val isServerItem = ServerItemRef.isServerId(rawContentId)
-    val parentMetaId = if (isServerItem) serverImdbId(rawContentId) ?: return null else rawContentId
-    val reference = buildTrackingMediaReference(
-        contentType = contentType ?: "movie",
-        parentMetaId = parentMetaId,
-        videoId = currentVideoId.takeUnless { isServerItem },
-        title = contentName ?: title,
-        releaseInfo = year,
-        seasonNumber = currentSeason,
-        episodeNumber = currentEpisode,
-        episodeTitle = currentEpisodeTitle
-    )
-    return reference.takeIf { media ->
-        media.hasResolvableIdentity &&
-            (media.kind == TrackingMediaKind.MOVIE ||
-                media.kind == TrackingMediaKind.ANIME ||
-                media.episode != null)
-    }
-}
-
-internal fun PlayerRuntimeController.emitAddonPlayerEvent(
-    action: AddonPlayerAction,
-    resend: Boolean = false
-) {
-    if (isPlaceholderPlayback()) return
-    val positionMs = currentPlaybackPositionMs() ?: 0L
-    val durationMs = currentPlaybackDurationMs().takeIf { it > 0 } ?: lastKnownDuration
-    val active = activeAddonPlayerEventTarget
-    if (action == AddonPlayerAction.STOP) {
-        if (active == null) return
-        activeAddonPlayerEventTarget = null
-        lastAddonPlayerAction = null
-        addonEventDispatcher.player(active, AddonPlayerAction.STOP, positionMs, durationMs)
-        return
-    }
-    val type = contentType ?: return
-    val videoId = currentVideoId?.takeIf { it.isNotBlank() } ?: contentId ?: return
-    val target = AddonPlayerEventTarget(type = type, videoId = videoId)
-    if (active != null && active != target) {
-        addonEventDispatcher.player(active, AddonPlayerAction.STOP, positionMs, durationMs)
-        activeAddonPlayerEventTarget = null
-        lastAddonPlayerAction = null
-    }
-    if (action == AddonPlayerAction.PAUSE && activeAddonPlayerEventTarget == null) return
-    if (!resend && action == lastAddonPlayerAction && activeAddonPlayerEventTarget == target) return
-    activeAddonPlayerEventTarget = target
-    lastAddonPlayerAction = action
-    addonEventDispatcher.player(target, action, positionMs, durationMs)
-}
-
-internal fun PlayerRuntimeController.emitScrobbleStart() {
-    emitAddonPlayerEvent(AddonPlayerAction.START)
-    logScrobbleDiagnostic("start_evaluated")
-    if (isPlaceholderPlayback()) {
-        logScrobbleDiagnostic("start_skipped", "reason=short_placeholder")
-        return
-    }
-    if (hasRequestedScrobbleStartForCurrentItem) {
-        logScrobbleDiagnostic("start_skipped", "reason=already_requested")
-        return
-    }
-
-    // Don't start a new Trakt scrobble session if playback resumes at ≥80%.
-    // This avoids creating a duplicate history entry when the user continues
-    // watching something already marked as watched. If the user seeks back
-    // below 80%, the next progress update will re-trigger scrobble start.
-    val currentProgress = currentPlaybackProgressPercent()
-    if (currentProgress >= 80f) {
-        logScrobbleDiagnostic("start_skipped", "reason=completion_threshold progress=$currentProgress")
-        return
-    }
-
-    hasRequestedScrobbleStartForCurrentItem = true
-    hasPausedScrobbleForCurrentItem = false
-    val requestGeneration = ++scrobbleStartRequestGeneration
-    logScrobbleDiagnostic("start_queued", "requestGeneration=$requestGeneration")
-    scope.launch {
-        // Wait for the episode mapping to finish (with its own timeout) so that
-        // the scrobble start is sent with the correct season/episode number.
-        traktMappingJob?.join()
-        currentScrobbleItem = buildScrobbleItem()
-        val item = currentScrobbleItem
-        if (item == null) {
-            logScrobbleDiagnostic("start_cancelled", "reason=no_scrobble_item requestGeneration=$requestGeneration")
-            return@launch
-        }
-        if (requestGeneration != scrobbleStartRequestGeneration || !hasRequestedScrobbleStartForCurrentItem) {
-            logScrobbleDiagnostic("start_cancelled", "reason=stale_before_dispatch requestGeneration=$requestGeneration")
-            return@launch
-        }
-        serverScrobbledProviders = serverPlayback.scrobbledServices(currentStreamUrl)
-            .mapNotNull(TrackingProviderId::fromStorage)
-            .toSet()
-        val progressPercent = currentPlaybackProgressPercent()
-        logScrobbleDiagnostic("start_dispatching", "requestGeneration=$requestGeneration progress=$progressPercent")
-        val failures = trackingScrobbleCoordinator.scrobble(
-            action = TrackingScrobbleAction.START,
-            event = TrackingScrobbleEvent(item, progressPercent.toDouble(), serverScrobbledProviders, currentScrobbleDurationSeconds())
-        )
-        logScrobbleDiagnostic(
-            "start_dispatched",
-            "requestGeneration=$requestGeneration failures=${failures.map { it.providerId.storageId }}"
-        )
-        if (requestGeneration != scrobbleStartRequestGeneration || !hasRequestedScrobbleStartForCurrentItem) {
-            logScrobbleDiagnostic("start_not_recorded", "reason=stale_after_dispatch requestGeneration=$requestGeneration")
-            return@launch
-        }
-        hasSentScrobbleStartForCurrentItem = true
-        logScrobbleDiagnostic("start_recorded", "requestGeneration=$requestGeneration")
-    }
-}
-
-internal fun PlayerRuntimeController.emitScrobbleStop(progressPercent: Float? = null) {
-    logScrobbleDiagnostic("stop_evaluated", "providedProgress=${progressPercent ?: "none"}")
-    if (isPlaceholderPlayback()) {
-        logScrobbleDiagnostic("stop_skipped", "reason=short_placeholder")
-        return
-    }
-    val item = currentScrobbleItem
-    if (item == null) {
-        logScrobbleDiagnostic("stop_skipped", "reason=no_scrobble_item")
-        return
-    }
-
-    val provided = progressPercent
-    if (!hasRequestedScrobbleStartForCurrentItem && (provided ?: 0f) < 80f) {
-        logScrobbleDiagnostic("stop_skipped", "reason=no_active_scrobble providedProgress=${provided ?: "none"}")
-        return
-    }
-
-    val percent = provided ?: currentPlaybackProgressPercent()
-    logScrobbleDiagnostic("stop_queued", "progress=$percent")
-    val durationSeconds = currentScrobbleDurationSeconds()
-    val known = serverScrobbledProviders
-    val streamUrl = currentStreamUrl
-    scope.launch(kotlinx.coroutines.NonCancellable) {
-        logScrobbleDiagnostic("stop_dispatching", "progress=$percent")
-        val skipped = known.ifEmpty {
-            serverPlayback.scrobbledServices(streamUrl).mapNotNull(TrackingProviderId::fromStorage).toSet()
-        }
-        val failures = trackingScrobbleCoordinator.scrobble(
-            action = TrackingScrobbleAction.STOP,
-            event = TrackingScrobbleEvent(item, percent.toDouble(), skipped, durationSeconds)
-        )
-        logScrobbleDiagnostic("stop_dispatched", "progress=$percent failures=${failures.map { it.providerId.storageId }}")
-    }
-    scrobbleStartRequestGeneration++
-    hasRequestedScrobbleStartForCurrentItem = false
-    hasSentScrobbleStartForCurrentItem = false
-    hasPausedScrobbleForCurrentItem = false
-    logScrobbleDiagnostic("stop_state_reset", "progress=$percent")
-}
-
-internal fun PlayerRuntimeController.emitScrobblePause(progressPercent: Float? = null) {
-    logScrobbleDiagnostic("pause_evaluated", "providedProgress=${progressPercent ?: "none"}")
-    if (isPlaceholderPlayback()) {
-        logScrobbleDiagnostic("pause_skipped", "reason=short_placeholder")
-        return
-    }
-    val item = currentScrobbleItem
-    if (item == null) {
-        logScrobbleDiagnostic("pause_skipped", "reason=no_scrobble_item")
-        return
-    }
-
-    val percent = progressPercent ?: currentPlaybackProgressPercent()
-    if (!shouldSendPauseScrobble(hasRequestedScrobbleStartForCurrentItem, percent)) {
-        logScrobbleDiagnostic(
-            "pause_skipped",
-            "reason=policy active=$hasRequestedScrobbleStartForCurrentItem progress=$percent"
-        )
-        return
-    }
-    logScrobbleDiagnostic("pause_queued", "progress=$percent")
-    val durationSeconds = currentScrobbleDurationSeconds()
-    val skipped = serverScrobbledProviders
-    scope.launch(kotlinx.coroutines.NonCancellable) {
-        logScrobbleDiagnostic("pause_dispatching", "progress=$percent")
-        val failures = trackingScrobbleCoordinator.scrobble(
-            action = TrackingScrobbleAction.PAUSE,
-            event = TrackingScrobbleEvent(item, percent.toDouble(), skipped, durationSeconds)
-        )
-        logScrobbleDiagnostic("pause_dispatched", "progress=$percent failures=${failures.map { it.providerId.storageId }}")
-    }
-    scrobbleStartRequestGeneration++
-    hasRequestedScrobbleStartForCurrentItem = false
-    hasSentScrobbleStartForCurrentItem = false
-    hasPausedScrobbleForCurrentItem = true
-    logScrobbleDiagnostic("pause_state_reset", "progress=$percent")
-}
-
-internal fun PlayerRuntimeController.emitCompletionScrobbleStop(progressPercent: Float) {
-    if (progressPercent < 80f || hasSentCompletionScrobbleForCurrentItem) return
-    hasSentCompletionScrobbleForCurrentItem = true
-    emitScrobbleStop(progressPercent = progressPercent)
-}
-
-internal fun PlayerRuntimeController.emitStopScrobbleForCurrentProgress() {
-    emitAddonPlayerEvent(AddonPlayerAction.STOP)
-    val progressPercent = currentPlaybackProgressPercent()
-    if (shouldSendStopWhenLeftPaused(
-            hasPausedScrobbleForCurrentItem,
-            hasRequestedScrobbleStartForCurrentItem,
-            progressPercent
-        )
-    ) {
-        emitStopWhenLeftPaused(progressPercent)
-        return
-    }
-    if (!shouldSendStopScrobble(hasRequestedScrobbleStartForCurrentItem, progressPercent)) {
-        logScrobbleDiagnostic(
-            "stop_current_skipped",
-            "reason=policy active=$hasRequestedScrobbleStartForCurrentItem progress=$progressPercent"
-        )
-        return
-    }
-    if (progressPercent < 80f) {
-        emitScrobbleStop(progressPercent = progressPercent)
-        return
-    }
-    emitCompletionScrobbleStop(progressPercent = progressPercent)
-}
-
-private fun PlayerRuntimeController.emitStopWhenLeftPaused(progressPercent: Float) {
-    hasPausedScrobbleForCurrentItem = false
-    val item = currentScrobbleItem
-    if (item == null || isPlaceholderPlayback()) {
-        logScrobbleDiagnostic("left_paused_skipped", "progress=$progressPercent")
-        return
-    }
-    logScrobbleDiagnostic("left_paused_queued", "progress=$progressPercent")
-    val event = TrackingScrobbleEvent(item, progressPercent.toDouble(), serverScrobbledProviders, currentScrobbleDurationSeconds())
-    scope.launch(kotlinx.coroutines.NonCancellable) {
-        val failures = trackingScrobbleCoordinator.scrobbleStopWhenLeftPaused(event)
-        logScrobbleDiagnostic("left_paused_dispatched", "failures=${failures.map { it.providerId.storageId }}")
-    }
-}
-
-internal fun PlayerRuntimeController.emitPauseScrobbleForCurrentProgress() {
-    emitAddonPlayerEvent(AddonPlayerAction.PAUSE)
-    emitScrobblePause(progressPercent = currentPlaybackProgressPercent())
-}
-
-internal fun PlayerRuntimeController.emitSeekScrobbleRestart(progressPercent: Float) {
-    if (progressPercent < 1f || progressPercent >= 80f) return
-    if (isPlaceholderPlayback()) return
-    val item = currentScrobbleItem ?: return
-    if (!hasRequestedScrobbleStartForCurrentItem) return
-    val skipped = serverScrobbledProviders
-    val durationSeconds = currentScrobbleDurationSeconds()
-    val generation = scrobbleStartRequestGeneration
-    scope.launch {
-        trackingScrobbleCoordinator.scrobbleSeekRestart(
-            stop = TrackingScrobbleEvent(item, progressPercent.toDouble(), skipped, durationSeconds)
-        ) {
-            val sameItem = generation == scrobbleStartRequestGeneration && currentScrobbleItem == item &&
-                hasRequestedScrobbleStartForCurrentItem
-            if (!sameItem || !isPlaybackCurrentlyPlaying()) return@scrobbleSeekRestart null
-            TrackingScrobbleEvent(item, currentPlaybackProgressPercent().toDouble(), skipped, durationSeconds)
-        }
-    }
-}
-
 internal fun PlayerRuntimeController.flushPlaybackSnapshotForSwitchOrExit() {
-    logScrobbleDiagnostic("flush_switch_or_exit")
-    emitStopScrobbleForCurrentProgress()
     saveWatchProgress()
-}
-
-internal fun PlayerRuntimeController.logScrobbleDiagnostic(
-    stage: String,
-    detail: String = ""
-) {
-    val item = currentScrobbleItem?.scrobbleDiagnosticIdentity() ?: "media=none"
-    Log.d(
-        TRACKING_SCROBBLE_DIAGNOSTIC_TAG,
-        "player stage=$stage engine=$currentInternalPlayerEngine uiPlaying=${_uiState.value.isPlaying} " +
-            "requested=$hasRequestedScrobbleStartForCurrentItem sent=$hasSentScrobbleStartForCurrentItem " +
-            "generation=$scrobbleStartRequestGeneration $item $detail".trim()
-    )
 }
 
 internal fun PlayerRuntimeController.scheduleProgressSyncAfterSeek() {
@@ -1724,10 +1389,6 @@ internal fun PlayerRuntimeController.scheduleProgressSyncAfterSeek() {
     seekProgressSyncJob = scope.launch {
         delay(seekProgressSyncDebounceMs)
         saveWatchProgress()
-        lastAddonPlayerAction?.let { action -> emitAddonPlayerEvent(action, resend = true) }
-
-        val progressPercent = currentPlaybackProgressPercent()
-        emitSeekScrobbleRestart(progressPercent = progressPercent)
     }
 }
 
@@ -1999,7 +1660,6 @@ internal fun PlayerRuntimeController.toggleDetails() {
             dropPausedThumbnail()
             _exoPlayer?.pause()
             schedulePausedOutputCheck()
-            emitPauseScrobbleForCurrentProgress()
             saveWatchProgress()
         }
     }
@@ -2058,7 +1718,6 @@ fun PlayerRuntimeController.onEvent(
                     setPlaybackPaused(true)
                     stopMpvProgressUpdatesForPause()
                     stopWatchProgressSaving()
-                    emitPauseScrobbleForCurrentProgress()
                     // Same as Exo's pause: a paused player left alone can be killed by the system.
                     saveWatchProgress()
                     schedulePauseOverlay()
@@ -2069,7 +1728,6 @@ fun PlayerRuntimeController.onEvent(
                     startProgressUpdates()
                     startWatchProgressSaving()
                     scheduleHideControls()
-                    emitScrobbleStart()
                 }
             } else {
                 _exoPlayer?.let { player ->
@@ -2729,7 +2387,6 @@ fun PlayerRuntimeController.onEvent(
         PlayerEvent.OnDismissNextEpisodeCard -> {
             nextEpisodeAutoPlayJob?.cancel()
             nextEpisodeAutoPlayJob = null
-            streamRepository.stopNextEpisodePluginSearches()
             _uiState.update {
                 it.copy(
                     postPlayMode = null,

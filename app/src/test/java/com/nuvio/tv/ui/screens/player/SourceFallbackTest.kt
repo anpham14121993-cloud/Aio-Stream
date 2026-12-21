@@ -21,8 +21,7 @@ class SourceFallbackTest {
     private fun stream(
         name: String = "4K",
         url: String? = null,
-        infoHash: String? = null,
-        debridResolved: Boolean = false
+        infoHash: String? = null
     ) = Stream(
         name = name,
         title = null,
@@ -34,17 +33,8 @@ class SourceFallbackTest {
         externalUrl = null,
         behaviorHints = null,
         addonName = "Test",
-        addonLogo = null,
-        debridResolved = debridResolved
+        addonLogo = null
     )
-
-    @Test
-    fun resolvedDebridCopyHasTheSameKeyAsTheTorrent() {
-        val torrent = stream(infoHash = "ABC")
-        val resolved = stream(url = "https://cdn.example.com/dld/file?token=1", infoHash = "abc", debridResolved = true)
-
-        assertEquals(torrent.sourceFallbackKey(), resolved.sourceFallbackKey())
-    }
 
     @Test
     fun differentLinksHaveDifferentKeys() {

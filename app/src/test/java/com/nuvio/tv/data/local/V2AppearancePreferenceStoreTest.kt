@@ -16,8 +16,8 @@ class V2AppearancePreferenceStoreTest {
         )
         val decoded = V2AppearancePreferenceStore.decode(saved)
         assertEquals(GlassPreset.BALANCED, decoded.glassPreset)
-        assertEquals(60, decoded.glassTransparencyPercent)
-        assertEquals(65, decoded.glassBlurStrengthPercent)
+        assertEquals(50, decoded.glassTransparencyPercent)
+        assertEquals(50, decoded.glassBlurStrengthPercent)
         assertEquals(VisualStyle.PURE_LIQUID_DARK, decoded.visualStyle)
         assertEquals(GlassTintMode.NEUTRAL, decoded.glassTintMode)
         assertEquals(FocusStyle.GLASS_LIFT, decoded.focusStyle)
@@ -59,9 +59,9 @@ class V2AppearancePreferenceStoreTest {
         assertEquals(100, V2AppearancePreferenceStore.decode(p).glassTransparencyPercent)
         assertEquals(0, V2AppearancePreferenceStore.decode(p).glassBlurStrengthPercent)
     }
-    @Test fun `settings background survives material switches and missing backgrounds use posters`() {
+    @Test fun `settings background survives material switches and missing backgrounds use midnight`() {
         val stored = mutablePreferencesOf(stringPreferencesKey("visual_style") to "PURE_LIQUID_DARK")
-        assertEquals(SettingsBackground.POSTERS, V2AppearancePreferenceStore.decode(stored).settingsBackground)
+        assertEquals(SettingsBackground.MIDNIGHT, V2AppearancePreferenceStore.decode(stored).settingsBackground)
         for (background in SettingsBackground.entries) {
             V2AppearancePreferenceStore.encode(stored, V2AppearancePreferenceStore.decode(stored).copy(settingsBackground = background))
             for (style in VisualStyle.entries) {
@@ -71,7 +71,7 @@ class V2AppearancePreferenceStoreTest {
             }
         }
         stored[stringPreferencesKey("settings_background")] = "FUTURE_BACKGROUND"
-        assertEquals(SettingsBackground.POSTERS, V2AppearancePreferenceStore.decode(stored).settingsBackground)
+        assertEquals(SettingsBackground.MIDNIGHT, V2AppearancePreferenceStore.decode(stored).settingsBackground)
     }
 
     @Test fun `unset appearance has the requested defaults while prior explicit defaults survive`() {
@@ -83,6 +83,9 @@ class V2AppearancePreferenceStoreTest {
         assertEquals(NavigationStyle.TOP_NAVIGATION, defaults.navigationStyle)
         assertEquals(VisualStyle.CINEMATIC_GLASS, defaults.visualStyle)
         assertEquals(AccentMode.FIXED_THEME, defaults.accentMode)
+        assertEquals(SettingsBackground.MIDNIGHT, defaults.settingsBackground)
+        assertEquals(50, defaults.glassTransparencyPercent)
+        assertEquals(50, defaults.glassBlurStrengthPercent)
         assertTrue(defaults.introAnimationEnabled)
         val saved = mutablePreferencesOf(
             stringPreferencesKey("glass_tint_mode") to "ARTWORK",

@@ -1,6 +1,6 @@
 package com.nuvio.tv.data.mediaserver.plex
 
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import com.nuvio.tv.data.mediaserver.DrawnArtworkWidths
 import com.nuvio.tv.data.mediaserver.ServerIndexEntry
 import com.nuvio.tv.data.mediaserver.ServerItemRef
@@ -342,11 +342,11 @@ internal class PlexMapper(private val address: String, private val connectionId:
  * Libraries on the older agents have no such list, only the guid field: com.plexapp.agents.imdb://tt0133093?lang=en,
  * com.plexapp.agents.themoviedb://603, com.plexapp.agents.thetvdb://121361, or HAMA's anidb-23 / tvdb-81797 for anime.
  */
-internal fun MetadataWire.externalIds(): TrackingExternalIds {
+internal fun MetadataWire.externalIds(): MediaExternalIds {
     fun id(scheme: String) = guids.firstNotNullOfOrNull { guid ->
         guid.id?.takeIf { it.startsWith("$scheme://", ignoreCase = true) }?.substringAfter("://")?.trim()?.takeIf { it.isNotEmpty() }
     }
-    val fromList = TrackingExternalIds(
+    val fromList = MediaExternalIds(
         imdb = id("imdb")?.lowercase()?.takeIf { IMDB_ID.matches(it) },
         tmdb = id("tmdb")?.let { LEADING_DIGITS.find(it)?.value?.toLongOrNull() },
         tvdb = id("tvdb")?.let { LEADING_DIGITS.find(it)?.value }
@@ -354,27 +354,27 @@ internal fun MetadataWire.externalIds(): TrackingExternalIds {
     return fromList.mergeMissing(legacyGuidIds(guid))
 }
 
-internal fun legacyGuidIds(guid: String?): TrackingExternalIds {
-    val match = LEGACY_GUID.find(guid?.trim().orEmpty()) ?: return TrackingExternalIds()
+internal fun legacyGuidIds(guid: String?): MediaExternalIds {
+    val match = LEGACY_GUID.find(guid?.trim().orEmpty()) ?: return MediaExternalIds()
     val agent = match.groupValues[1].lowercase()
     val value = match.groupValues[2]
     fun digits(text: String) = LEADING_DIGITS.find(text)?.value
     return when (agent) {
-        "imdb" -> TrackingExternalIds(imdb = value.lowercase().takeIf { IMDB_ID.matches(it) })
-        "themoviedb", "tmdb" -> TrackingExternalIds(tmdb = digits(value)?.toLongOrNull())
-        "thetvdb", "tvdb", "thetvdbdvdorder" -> TrackingExternalIds(tvdb = digits(value))
+        "imdb" -> MediaExternalIds(imdb = value.lowercase().takeIf { IMDB_ID.matches(it) })
+        "themoviedb", "tmdb" -> MediaExternalIds(tmdb = digits(value)?.toLongOrNull())
+        "thetvdb", "tvdb", "thetvdbdvdorder" -> MediaExternalIds(tvdb = digits(value))
         "hama" -> {
             val source = value.substringBefore('-').lowercase()
             val id = value.substringAfter('-', "")
             when {
-                source == "anidb" || source == "anidb2" -> TrackingExternalIds(anidb = digits(id)?.toLongOrNull())
-                source.startsWith("tvdb") -> TrackingExternalIds(tvdb = digits(id))
-                source == "tmdb" -> TrackingExternalIds(tmdb = digits(id)?.toLongOrNull())
-                source == "imdb" -> TrackingExternalIds(imdb = id.lowercase().takeIf { IMDB_ID.matches(it) })
-                else -> TrackingExternalIds()
+                source == "anidb" || source == "anidb2" -> MediaExternalIds(anidb = digits(id)?.toLongOrNull())
+                source.startsWith("tvdb") -> MediaExternalIds(tvdb = digits(id))
+                source == "tmdb" -> MediaExternalIds(tmdb = digits(id)?.toLongOrNull())
+                source == "imdb" -> MediaExternalIds(imdb = id.lowercase().takeIf { IMDB_ID.matches(it) })
+                else -> MediaExternalIds()
             }
         }
-        else -> TrackingExternalIds()
+        else -> MediaExternalIds()
     }
 }
 

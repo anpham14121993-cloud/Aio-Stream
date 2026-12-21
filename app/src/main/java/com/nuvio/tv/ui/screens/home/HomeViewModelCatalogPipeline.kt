@@ -1174,17 +1174,11 @@ internal fun HomeViewModel.reconcilePosterStatusObserversPipeline(rows: List<Cat
                 fullyWatched to watchedItems
             }.collectLatest { (fullyWatched, watchedItems) ->
                 val seriesStatus = withContext(Dispatchers.Default) {
-                    val effectiveFullyWatched = if (
-                        watchProgressRepository.activeProviderOwnsCompletedHistoryProjection()
-                    ) {
-                        fullyWatched
-                    } else {
-                        reconcileFullyWatchedFromLocalItems(
-                            fullyWatched = fullyWatched,
-                            watchedItems = watchedItems,
-                            seriesContentIds = allSeriesItemsByKey.values
-                        )
-                    }
+                    val effectiveFullyWatched = reconcileFullyWatchedFromLocalItems(
+                        fullyWatched = fullyWatched,
+                        watchedItems = watchedItems,
+                        seriesContentIds = allSeriesItemsByKey.values
+                    )
                     buildMap {
                         allSeriesItemsByKey.forEach { (statusKey, contentId) ->
                             put(statusKey, contentId in effectiveFullyWatched)

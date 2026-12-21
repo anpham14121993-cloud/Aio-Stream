@@ -6,8 +6,6 @@ import com.nuvio.tv.domain.model.DebridStreamPreferences
 import com.nuvio.tv.domain.model.Stream
 import com.nuvio.tv.domain.model.StreamBadge
 import com.nuvio.tv.domain.model.StreamBehaviorHints
-import com.nuvio.tv.domain.model.StreamDebridCacheState
-import com.nuvio.tv.domain.model.StreamDebridCacheStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,7 +25,6 @@ class PrefetchedSelectionGateTest {
         source = StreamAutoPlaySource.ALL_SOURCES,
         installedAddonNames = setOf("Tortoise"),
         selectedAddons = emptySet(),
-        selectedPlugins = emptySet(),
         preferredBingeGroup = bingeGroup
     )
 
@@ -200,29 +197,6 @@ class PrefetchedSelectionGateTest {
             prefetched = PrefetchedSelection(snapshot(), small, ranked),
             snapshot = snapshot(),
             streams = live,
-            identityOf = identity
-        )
-        assertEquals(
-            PrefetchedSelectionGate.REASON_CANDIDATES_CHANGED,
-            (outcome as SelectionOutcome.Live).reason
-        )
-    }
-
-    @Test
-    fun `a winner that stopped being cached falls back to a live rank`() {
-        val winner = stream("4K TB Instant")
-        val other = stream("1080p WEB")
-        val nowUncached = winner.copy(
-            debridCacheStatus = StreamDebridCacheStatus(
-                providerId = "torbox",
-                providerName = "Torbox",
-                state = StreamDebridCacheState.NOT_CACHED
-            )
-        )
-        val outcome = PrefetchedSelectionGate.resolve(
-            prefetched = PrefetchedSelection(snapshot(), winner, listOf(winner, other)),
-            snapshot = snapshot(),
-            streams = listOf(nowUncached, other),
             identityOf = identity
         )
         assertEquals(

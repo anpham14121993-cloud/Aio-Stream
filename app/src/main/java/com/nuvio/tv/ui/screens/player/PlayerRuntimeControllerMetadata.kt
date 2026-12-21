@@ -45,25 +45,6 @@ internal fun PlayerRuntimeController.fetchMetaDetails(id: String?, type: String?
     }
 }
 
-internal fun PlayerRuntimeController.initializeCloudPlaybackSequence() {
-    val playbackContext = cloudPlaybackContext ?: return
-    metaVideos = playbackContext.asVideos()
-    val currentFile = playbackContext.currentFile ?: return
-    currentVideoId = playbackContext.videoId(currentFile)
-    currentSeason = 1
-    currentEpisode = playbackContext.currentIndex + 1
-    currentEpisodeTitle = currentFile.name
-    _uiState.update {
-        it.copy(
-            currentVideoId = currentVideoId,
-            currentSeason = currentSeason,
-            currentEpisode = currentEpisode,
-            currentEpisodeTitle = currentEpisodeTitle
-        )
-    }
-    recomputeNextEpisode(resetVisibility = false)
-}
-
 internal fun PlayerRuntimeController.applyMetaDetails(meta: Meta) {
     metaVideos = meta.videos
     metaGenres = meta.genres
@@ -113,11 +94,8 @@ internal fun PlayerRuntimeController.updateEpisodeDescription() {
     // Push episode metadata to the MediaSession so Google Home shows the new episode.
     updateMediaSessionMetadata()
 
-    // Cloud library IDs belong to the provider, not TMDB.
-    if (!contentType.equals("cloud", ignoreCase = true)) {
-        scope.launch {
-            enrichDescriptionFromTmdb(contentId, contentType)
-        }
+    scope.launch {
+        enrichDescriptionFromTmdb(contentId, contentType)
     }
 }
 
@@ -247,13 +225,13 @@ internal fun PlayerRuntimeController.recomputeNextEpisode(resetVisibility: Boole
         return
     }
     val normalizedType = contentType?.lowercase()
-    if (normalizedType !in listOf("series", "tv", "other", "cloud")) {
+    if (normalizedType !in listOf("series", "tv", "other")) {
         nextEpisodeVideo = null
         clearNextEpisodeAndCancelPostPlay()
         return
     }
 
-    if (normalizedType == "other" || normalizedType == "cloud") {
+    if (normalizedType == "other") {
         val currentId = currentVideoId
         val idx = if (currentId != null) metaVideos.indexOfFirst { it.id == currentId } else -1
         val resolvedNext = if (idx >= 0 && idx < metaVideos.size - 1) metaVideos[idx + 1] else null
@@ -272,7 +250,7 @@ internal fun PlayerRuntimeController.recomputeNextEpisode(resetVisibility: Boole
             released = resolvedNext.released,
             hasAired = true,
             unairedMessage = null,
-            isOtherType = normalizedType == "other" || normalizedType == "cloud"
+            isOtherType = true
         )
         applyRecomputedNextEpisode(nextInfo, resetVisibility)
         return
@@ -529,44 +507,6 @@ internal fun PlayerRuntimeController.maybePrefetchNextEpisodeForBinge(
         }
     )
     maybeStartNextEpisodeThumbnails(type, nextVideo.id, nextVideo.season, nextVideo.episode)
-    maybePrepareNextEpisodeFromAccount(type, nextVideo.id, nextVideo.season, nextVideo.episode)
-}
-
-/**
- * Gets the next episode's link ahead of the press when its release is already in the Real-Debrid or AllDebrid
- * account (a season pack), so the next episode starts without the add step. Nothing new is added.
- */
-internal fun PlayerRuntimeController.maybePrepareNextEpisodeFromAccount(
-    type: String,
-    videoId: String,
-    season: Int?,
-    episode: Int?
-) {
-    if (!NextEpisodeAccountLinks.mayTry(videoId)) return
-    val selection = com.nuvio.tv.core.stream.StreamPrefetchCache.selectionFor(type, videoId, season, episode) ?: return
-    NextEpisodeAccountLinks.markTried(videoId)
-    scope.launch {
-        runCatching { directDebridResolver.prepareFromAccount(selection.winner, season, episode) }
-    }
-}
-
-private object NextEpisodeAccountLinks {
-    private val tried = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
-    private var lastLookAtMs = 0L
-
-    @Synchronized
-    fun mayTry(videoId: String): Boolean {
-        if (videoId in tried) return false
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastLookAtMs < 10_000L) return false
-        lastLookAtMs = now
-        return true
-    }
-
-    fun markTried(videoId: String) {
-        if (tried.size > 50) tried.clear()
-        tried += videoId
-    }
 }
 
 /**
@@ -590,19 +530,9 @@ internal fun PlayerRuntimeController.maybeStartNextEpisodeThumbnails(
         val mode = runCatching { SeekThumbnailPreferences.mode(context) }.getOrNull() ?: return@launch
         if (mode == SeekThumbMode.OFF) return@launch
         val winner = selection.winner
-        val resolved = if (directDebridResolver.shouldResolveToPlayableStream(winner)) {
-            // A resolved link is cached by the resolver; a failed lookup is not repeated for this episode.
-            val result = directDebridResolver.resolveToPlayableStream(winner, season, episode, mayAddToAccount = false)
-            (result as? com.nuvio.tv.core.debrid.DirectDebridPlayableResult.Success)?.stream ?: run {
-                nextEpisodeThumbsFailedFor = videoId
-                return@launch
-            }
-        } else {
-            winner
-        }
-        if (resolved.isTorrent()) return@launch
-        val url = resolved.getStreamUrl()?.takeIf { isThumbnailSource(it) } ?: return@launch
-        val headers = if (resolved === winner) winner.behaviorHints?.proxyHeaders?.request.orEmpty() else emptyMap()
+        if (winner.isTorrent()) return@launch
+        val url = winner.getStreamUrl()?.takeIf { isThumbnailSource(it) } ?: return@launch
+        val headers = winner.behaviorHints?.proxyHeaders?.request.orEmpty()
         android.util.Log.i("ThumbNext", "lookahead winner for $videoId resolved")
         NextEpisodeThumbs.start(
             context = context,

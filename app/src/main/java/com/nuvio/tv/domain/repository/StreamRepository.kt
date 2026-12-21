@@ -12,21 +12,12 @@ interface StreamRepository {
         type: String, videoId: String, season: Int?, episode: Int?
     ): Flow<NetworkResult<List<AddonStreams>>> = kotlinx.coroutines.flow.emptyFlow()
 
-    /** Suspends local plugin work while playback owns the device, then resumes the same search. */
-    fun setLocalPluginSearchPaused(paused: Boolean)
-
-    /** Ends next-episode plugin searches, which run through a playback pause, once their episode has started or playback ends. */
-    fun stopNextEpisodePluginSearches() {}
-
-    /** Every add-on and server of the running search has answered; only local plugins are still out (or paused). */
-    fun sourcesAnsweredExceptPlugins(type: String, videoId: String, season: Int?, episode: Int?): Boolean = false
-
     /**
      * Fetches streams from all installed addons for a given video ID
      * @param type The content type (movie, series, etc.)
      * @param videoId The video ID (for movies: IMDB ID, for series: IMDB_ID:season:episode)
-     * @param season Optional season number for TV shows (used by local plugins)
-     * @param episode Optional episode number for TV shows (used by local plugins)
+     * @param season Optional season number for TV shows
+     * @param episode Optional episode number for TV shows
      * @return Flow of AddonStreams grouped by addon
      */
     fun getStreamsFromAllAddons(
@@ -34,15 +25,11 @@ interface StreamRepository {
         videoId: String,
         season: Int? = null,
         episode: Int? = null,
-        forceRefresh: Boolean = false,
-        priorityBingeGroup: String? = null,
-        preferredPluginOnly: Boolean = false,
-        continuePluginOnly: Boolean = false
+        forceRefresh: Boolean = false
     ): Flow<NetworkResult<List<AddonStreams>>>
 
     /**
-     * Returns streams a recent search already holds for this video, including a plugin
-     * continuation stored under a different search mode. Never starts a search.
+     * Returns streams a recent search already holds for this video. Never starts a search.
      */
     suspend fun getCachedStreamsFromAllAddons(
         type: String,

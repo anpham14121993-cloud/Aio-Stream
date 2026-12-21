@@ -3,8 +3,6 @@ package com.nuvio.tv.ui.screens.stream
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
-import com.nuvio.tv.core.debrid.DirectDebridResolver
-import com.nuvio.tv.core.debrid.ThumbnailCopyDebrid
 import com.nuvio.tv.core.player.thumbnail.ConnectionLedger
 import com.nuvio.tv.core.player.thumbnail.CopyFirst
 import com.nuvio.tv.core.player.thumbnail.CopyHeadStart
@@ -39,7 +37,6 @@ import kotlinx.coroutines.withContext
 internal class PrePickCopyList(
     override val context: Context,
     override val serverPlayback: ServerPlayback,
-    override val directDebridResolver: DirectDebridResolver,
     override val debridSettings: Flow<DebridSettings>,
     val streams: List<Stream>,
     private val season: Int?,
@@ -95,9 +92,7 @@ internal class PrePickCopyList(
  */
 internal class StreamCopyPrePick(
     private val context: Context,
-    private val debrid: ThumbnailCopyDebrid,
     private val serverPlayback: ServerPlayback,
-    private val resolver: DirectDebridResolver,
     private val debridSettings: Flow<DebridSettings>,
     private val identity: String,
     private val title: String,
@@ -148,8 +143,8 @@ internal class StreamCopyPrePick(
         )
         if (!starts) return
         MemoryGovernor.init(context)
-        val list = PrePickCopyList(context, serverPlayback, resolver, debridSettings, streams, season, episode, title)
-        val sources = ThumbnailCopySources(list, debrid)
+        val list = PrePickCopyList(context, serverPlayback, debridSettings, streams, season, episode, title)
+        val sources = ThumbnailCopySources(list)
         val all = sources.offers() ?: return
         val assumed = CopyPrePick.assumedPlaying(all.offers)
         val assumedStream = assumed?.let { sources.streamOf(it) }

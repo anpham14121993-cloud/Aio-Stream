@@ -54,7 +54,7 @@ object V2AppearancePreferenceStore {
             focusStyle = FocusStyle.entries.firstOrNull { it.name == p[focus] } ?: FocusStyle.CINEMATIC_FOCUS,
             accentMode = AccentMode.entries.firstOrNull { it.name == p[accent] } ?: AccentMode.FIXED_THEME,
             glassTintMode = GlassTintMode.entries.firstOrNull { it.name == p[tint] } ?: GlassTintMode.ACCENT,
-            settingsBackground = SettingsBackground.entries.firstOrNull { it.name == p[background] } ?: SettingsBackground.POSTERS,
+            settingsBackground = SettingsBackground.entries.firstOrNull { it.name == p[background] } ?: SettingsBackground.MIDNIGHT,
             settingsPresentation = SettingsPresentation.entries.firstOrNull { it.name == p[settings] } ?: SettingsPresentation.GLASS,
             playerChromeStyle = PlayerChromeStyle.INVISIBLE,
             introAnimationEnabled = p[intro] ?: true,

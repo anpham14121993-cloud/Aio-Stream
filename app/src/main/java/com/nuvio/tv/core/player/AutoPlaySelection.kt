@@ -34,7 +34,6 @@ object AutoPlaySelection {
         val source: StreamAutoPlaySource,
         val installedAddonNames: Set<String>,
         val selectedAddons: Set<String>,
-        val selectedPlugins: Set<String>,
         val preferredBingeGroup: String?
     )
 
@@ -56,7 +55,6 @@ object AutoPlaySelection {
         source = inputs.source,
         installedAddonNames = inputs.installedAddonNames,
         selectedAddons = inputs.selectedAddons,
-        selectedPlugins = inputs.selectedPlugins,
         preferredBingeGroup = inputs.preferredBingeGroup,
         preferBingeGroupInSelection = inputs.preferredBingeGroup != null,
         bingeGroupOnly = bingeGroupOnly,

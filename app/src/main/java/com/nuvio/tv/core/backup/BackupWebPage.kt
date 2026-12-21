@@ -1,22 +1,15 @@
 package com.nuvio.tv.core.backup
 
 import android.content.Context
-import android.content.res.Configuration
 import android.text.format.DateFormat
 import com.nuvio.tv.R
+import com.nuvio.tv.core.util.withAppLocale
 import java.util.Date
-import java.util.Locale
 
 object BackupWebPage {
 
     fun html(baseContext: Context, saving: Boolean, key: String, backups: List<SavedBackup>): String {
-        val tag = baseContext.getSharedPreferences("app_locale", Context.MODE_PRIVATE).getString("locale_tag", null)
-        val context = if (!tag.isNullOrEmpty()) {
-            val config = Configuration(baseContext.resources.configuration)
-            config.setLocale(Locale.forLanguageTag(tag))
-            baseContext.createConfigurationContext(config)
-        } else baseContext
-        val rtl = context.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
+        val context = baseContext.withAppLocale()
         fun s(id: Int) = escape(context.getString(id))
         val dateFormat = DateFormat.getMediumDateFormat(context)
         val timeFormat = DateFormat.getTimeFormat(context)
@@ -38,7 +31,7 @@ ${if (backups.isEmpty()) """<p class="note">${s(R.string.backup_web_none)}</p>""
 <p class="note" id="status" role="status"></p>"""
         }
         return """<!DOCTYPE html>
-<html lang="${escape(context.resources.configuration.locales[0].toLanguageTag())}"${if (rtl) " dir=\"rtl\"" else ""}>
+<html lang="vi">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">

@@ -49,7 +49,6 @@ import com.nuvio.tv.ui.screens.player.PlayerScreen
 import com.nuvio.tv.ui.screens.player.isShortPlaceholderDuration
 import com.nuvio.tv.ui.screens.player.PostPlayRecommendation
 import com.nuvio.tv.ui.screens.player.playerBackOpensCurrentEpisodeStreams
-import com.nuvio.tv.ui.screens.plugin.PluginScreen
 import com.nuvio.tv.ui.screens.search.DiscoverScreen
 import com.nuvio.tv.ui.screens.search.SearchScreen
 import com.nuvio.tv.ui.screens.settings.AboutScreen
@@ -59,7 +58,6 @@ import com.nuvio.tv.ui.screens.settings.PlaybackSettingsScreen
 import com.nuvio.tv.ui.screens.settings.SettingsScreen
 import com.nuvio.tv.ui.screens.settings.SupportersContributorsScreen
 import com.nuvio.tv.ui.screens.settings.ThemeSettingsScreen
-import com.nuvio.tv.ui.screens.settings.TrackingSettingsScreen
 import com.nuvio.tv.ui.screens.party.PartyScreen
 import com.nuvio.tv.ui.screens.settings.TmdbSettingsScreen
 import com.nuvio.tv.ui.screens.stream.StreamScreen
@@ -904,11 +902,6 @@ private fun PlaybackNavHost(
                     nullable = true
                     defaultValue = null
                 },
-                navArgument("cloudSessionToken") {
-                    type = NavType.StringType
-                    nullable = true
-                    defaultValue = null
-                },
                 navArgument("launchStartedAtMs") {
                     type = NavType.StringType
                     nullable = true
@@ -1385,27 +1378,6 @@ private fun PlaybackNavHost(
                 },
                 onNavigateToCatalogSeeAll = { catalogId, addonId, type ->
                     navController.navigate(Screen.CatalogSeeAll.createRoute(catalogId, addonId, type))
-                },
-                onCloudPlaybackResolved = { info ->
-                    val filename = info.filename ?: info.file.name
-                    navController.navigate(
-                        Screen.Player.createRoute(
-                            streamUrl = info.url,
-                            title = filename,
-                            streamName = filename,
-                            contentType = "cloud",
-                            contentName = info.item.name,
-                            videoId = "${info.item.stableKey}:${info.file.stableKey}",
-                            season = 1,
-                            episode = info.sequenceIndex + 1,
-                            episodeTitle = filename,
-                            filename = filename,
-                            videoSize = info.videoSizeBytes,
-                            addonName = info.item.providerName,
-                            streamDescription = info.item.name,
-                            cloudSessionToken = info.sessionToken
-                        )
-                    )
                 }
             )
         }
@@ -1425,7 +1397,7 @@ private fun PlaybackNavHost(
             SettingsScreen(
                 showBuiltInHeader = !hideBuiltInHeaders,
                 onNavigateToAddons = { navController.navigate(Screen.AddonManager.route) },
-                onNavigateToPlugins = { navController.navigate(Screen.Plugins.route) },
+                onNavigateToCatalogOrder = { navController.navigate(Screen.CatalogOrder.route) },
                 onNavigateToScoutTaste = { navController.navigate(Screen.ScoutTaste.route) },
                 onNavigateToScoutRoute = { route -> navController.navigate(route) },
                 onNavigateToWatchParty = { navController.navigate(Screen.WatchParty.route) },
@@ -1444,12 +1416,6 @@ private fun PlaybackNavHost(
             ProfileSelectionScreen(
                 onProfileSelected = {},
                 screenMode = ProfileSelectionMode.Management,
-                onBackPress = { navController.popBackStack() }
-            )
-        }
-
-        composable(Screen.Tracking.route) {
-            TrackingSettingsScreen(
                 onBackPress = { navController.popBackStack() }
             )
         }
@@ -1512,9 +1478,7 @@ private fun PlaybackNavHost(
         composable(Screen.AddonManager.route) {
             AddonManagerScreen(
                 showBuiltInHeader = !hideBuiltInHeaders,
-                onBackPress = { navController.popBackStack() },
-                onNavigateToCatalogOrder = { navController.navigate(Screen.CatalogOrder.route) },
-                onNavigateToCollections = { navController.navigate(Screen.Collections.route) }
+                onBackPress = { navController.popBackStack() }
             )
         }
 
@@ -1602,14 +1566,6 @@ private fun PlaybackNavHost(
             )
         }
 
-        if (AppFeaturePolicy.pluginsEnabled) {
-            composable(Screen.Plugins.route) {
-                PluginScreen(
-                    onBackPress = { navController.popBackStack() }
-                )
-            }
-        }
-
         composable(Screen.Account.route) {
             AuthQrSignInScreen(
                 onBackPress = { navController.popBackStack() }
@@ -1630,6 +1586,7 @@ private fun PlaybackNavHost(
 
         composable(Screen.LayoutSettings.route) {
             LayoutSettingsScreen(
+                onNavigateToCatalogOrder = { navController.navigate(Screen.CatalogOrder.route) },
                 onBackPress = { navController.popBackStack() }
             )
         }

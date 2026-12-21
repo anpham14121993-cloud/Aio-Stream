@@ -94,15 +94,12 @@ class ScoutFolderSupport @Inject constructor(
     }
 
     private suspend fun loadListed(): ScoutListed? = withTimeoutOrNull(LIBRARY_WAIT_MS) {
-        val tabs = library.get().listTabs.first()
         val items = library.get().libraryItems.first()
         val inProgress = watchProgress.get().allProgress.first().filter { it.isInProgress() }.map { it.contentId }
-        val listed = listedTitles(tabs, items, inProgress)
-        val keys = listed.planListKeys + listed.watchingListKeys
+        val listed = listedTitles(items, inProgress)
         ScoutListed(
             ids = listed.planIds + listed.watchingIds,
-            names = items.filter { entry -> entry.listKeys.any(keys::contains) }
-                .mapTo(HashSet()) { scoutExclusionName(it.name, it.releaseInfo) }
+            names = items.mapTo(HashSet()) { scoutExclusionName(it.name, it.releaseInfo) }
         )
     }
 

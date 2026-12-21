@@ -10,7 +10,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -34,7 +33,6 @@ class ServerPlayback internal constructor(
     private val active = mutableMapOf<String, ActivePlayback>()
     private val segmentCache = LinkedHashMap<String, List<ServerSegment>>()
     private val chapterCache = LinkedHashMap<String, List<ServerChapter>>()
-    private val scrobbledByUrl = LinkedHashMap<String, Set<String>>()
     private val stopped = LinkedHashMap<String, ActivePlayback>()
 
     /**
@@ -78,7 +76,6 @@ class ServerPlayback internal constructor(
             unstarted.mapNotNull(active::remove)
         }
         orphans.forEach { it.stop() }
-        scope.launch { runCatching { scrobbledServices(playback.url) } }
         return playback
     }
 
@@ -136,34 +133,6 @@ class ServerPlayback internal constructor(
     /** The address [target]'s server is reached at now; null when its connection is gone. Never contacts the server. */
     fun serverAddress(target: ServerPlaybackTarget?): String? =
         target?.let { repository.connection(it.item.connectionId) }?.let(repository::activeAddress)
-
-    /** Tracking services the server sends the play behind [url] to by itself; Nuvio leaves those to it. */
-    suspend fun scrobbledServices(url: String?): Set<String> {
-        if (url == null) return emptySet()
-        val current = synchronized(lock) { active[url] } ?: return synchronized(lock) { scrobbledByUrl[url] }.orEmpty()
-        val check = synchronized(lock) {
-            current.scrobbleCheck ?: scope.async {
-                try {
-                    withTimeoutOrNull(SCROBBLE_CHECK_TIMEOUT_MS) { current.provider.scrobbledServices(current.liveSession()) }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    Log.w(TAG, "Scrobble check failed: ${error.serverFailure()}")
-                    null
-                }
-            }.also { current.scrobbleCheck = it }
-        }
-        val services = check.await()
-        if (services == null) {
-            synchronized(lock) { if (current.scrobbleCheck === check) current.scrobbleCheck = null }
-            return emptySet()
-        }
-        synchronized(lock) {
-            scrobbledByUrl[url] = services
-            if (scrobbledByUrl.size > SCROBBLED_MEMORY) scrobbledByUrl.remove(scrobbledByUrl.keys.first())
-        }
-        return services
-    }
 
     fun providerName(url: String?): String? = url?.let { synchronized(lock) { active[it] } }?.provider?.displayName
 
@@ -316,7 +285,6 @@ class ServerPlayback internal constructor(
         @Volatile
         var transcodeRefused = false
 
-        var scrobbleCheck: kotlinx.coroutines.Deferred<Set<String>?>? = null
         private var paused = false
         private var stopSent = false
         private var lastReportPositionMs = 0L
@@ -392,8 +360,6 @@ class ServerPlayback internal constructor(
         const val SEGMENTS_TIMEOUT_MS = 3_000L
         const val SEGMENT_CACHE_SIZE = 16
         const val RESUME_TIMEOUT_MS = 1_500L
-        const val SCROBBLE_CHECK_TIMEOUT_MS = 3_000L
-        const val SCROBBLED_MEMORY = 8
         const val STOPPED_MEMORY = 4
     }
 }

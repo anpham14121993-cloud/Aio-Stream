@@ -1,6 +1,6 @@
 package com.nuvio.tv.data.mediaserver.mediabrowser
 
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import com.nuvio.tv.data.mediaserver.ServerChapter
 import com.nuvio.tv.data.mediaserver.ServerConnectTimeout
 import com.nuvio.tv.data.mediaserver.ServerConnection
@@ -309,11 +309,11 @@ class MediaBrowserRequestTest {
                 "ProviderIds": {"Imdb": "tt0078788", "Tmdb": "28"}}]}"""
         }
         val emby = EmbyProvider(http.client, testIdentity)
-        val query = ServerTitleQuery(TrackingExternalIds(imdb = "tt0078788", tmdb = 28), name = "Apocalypse Now", year = 1979)
+        val query = ServerTitleQuery(MediaExternalIds(imdb = "tt0078788", tmdb = 28), name = "Apocalypse Now", year = 1979)
 
         val found = emby.lookupTitle(session("emby", "https://media.example.com"), ServerLibrary("lib1", "Movies", ServerMediaKind.MOVIE), query)
 
-        assertEquals(listOf(ServerIndexEntry("m1", TrackingExternalIds(imdb = "tt0078788", tmdb = 28), year = 1979)), found)
+        assertEquals(listOf(ServerIndexEntry("m1", MediaExternalIds(imdb = "tt0078788", tmdb = 28), year = 1979)), found)
         val request = http.requests.single()
         assertEquals("/emby/Users/u1/Items", request.url.encodedPath)
         assertEquals("imdb.tt0078788,tmdb.28", request.url.queryParameter("anyProviderIdEquals"))
@@ -328,7 +328,7 @@ class MediaBrowserRequestTest {
     fun embyCannotLookUpATitleWithoutImdbTmdbOrTvdbIds() = runTest {
         val http = TestHttp()
         val emby = EmbyProvider(http.client, testIdentity)
-        val query = ServerTitleQuery(TrackingExternalIds(kitsu = 1), name = "Show", year = null)
+        val query = ServerTitleQuery(MediaExternalIds(kitsu = 1), name = "Show", year = null)
 
         assertNull(emby.lookupTitle(session("emby", "https://media.example.com"), ServerLibrary("lib1", "Shows", ServerMediaKind.SERIES), query))
         assertTrue(http.requests.isEmpty())
@@ -346,7 +346,7 @@ class MediaBrowserRequestTest {
         val jellyfin = JellyfinProvider(http.client, testIdentity)
         val session = session("jellyfin", "https://media.example.com")
         val library = ServerLibrary("lib1", "Movies", ServerMediaKind.MOVIE)
-        val ids = TrackingExternalIds(imdb = "tt1675434")
+        val ids = MediaExternalIds(imdb = "tt1675434")
 
         val found = jellyfin.lookupTitle(session, library, ServerTitleQuery(ids, "The Intouchables", 2011, originalName = "Intouchables"))!!
 
@@ -365,7 +365,7 @@ class MediaBrowserRequestTest {
     fun embyAsksOnceWhateverTheOriginalTitle() = runTest {
         val http = TestHttp { """{"Items": []}""" }
         val emby = EmbyProvider(http.client, testIdentity)
-        val query = ServerTitleQuery(TrackingExternalIds(imdb = "tt1675434"), "The Intouchables", 2011, originalName = "Intouchables")
+        val query = ServerTitleQuery(MediaExternalIds(imdb = "tt1675434"), "The Intouchables", 2011, originalName = "Intouchables")
 
         val found = emby.lookupTitle(session("emby", "https://media.example.com"), ServerLibrary("lib1", "Movies", ServerMediaKind.MOVIE), query)
 
@@ -380,7 +380,7 @@ class MediaBrowserRequestTest {
             val provider = if (providerId == "silo") SiloProvider(http.client, testIdentity) else JellyfinProvider(http.client, testIdentity)
             val session = session(providerId, "https://media.example.com")
             val library = ServerLibrary("lib1", "Movies", ServerMediaKind.MOVIE)
-            val ids = TrackingExternalIds(imdb = "tt0078788")
+            val ids = MediaExternalIds(imdb = "tt0078788")
 
             val found = provider.lookupTitle(session, library, ServerTitleQuery(ids, name = "Apocalypse Now", year = 1979))
 

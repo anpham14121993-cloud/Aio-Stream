@@ -21,7 +21,6 @@ internal object NativeMemoryItems {
         val bufferBytes: Long?,
         val pictureBytes: Long?,
         val libassPlayers: Int?,
-        val pluginRuntime: Boolean?,
         val loaderThreads: Int,
         val dispatcherWorkers: Int,
         val playbackThreads: Int,
@@ -39,7 +38,6 @@ internal object NativeMemoryItems {
                 bufferBytes = runCatching { com.nuvio.tv.core.player.PlaybackMemoryFacts.bufferHeldBytes() }.getOrNull(),
                 pictureBytes = runCatching { context.imageLoader.memoryCache?.size }.getOrNull(),
                 libassPlayers = runCatching { com.nuvio.tv.ui.screens.player.libassPlayersAlive() }.getOrNull(),
-                pluginRuntime = runCatching { com.nuvio.tv.core.runtime.PluginRuntimeHooks.started }.getOrNull(),
                 loaderThreads = count(threadNames, LOADER),
                 dispatcherWorkers = count(threadNames, DISPATCHER),
                 playbackThreads = count(threadNames, PLAYBACK),
@@ -57,7 +55,6 @@ internal object NativeMemoryItems {
         add("player buffer ${if (items.bufferBytes == null) "none" else "${mb(items.bufferBytes)} MB"}")
         add("pictures ${mb(items.pictureBytes)} MB")
         add("libass ${items.libassPlayers ?: "?"}")
-        add("plugin runtime ${when (items.pluginRuntime) { true -> "on"; false -> "off"; null -> "?" }}")
         add("loader threads ${items.loaderThreads}")
         add("dispatcher workers ${items.dispatcherWorkers}")
         add("playback threads ${items.playbackThreads}")

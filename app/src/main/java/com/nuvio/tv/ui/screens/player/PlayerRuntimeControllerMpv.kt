@@ -100,7 +100,6 @@ private fun PlayerRuntimeController.startMpvOnAttachedView(view: NuvioMpvSurface
         startWatchProgressSaving()
         updateMpvAvailableTracks()
         scheduleHideControls()
-        emitScrobbleStart()
     }.onFailure {
         val technical = it.message?.trim()?.takeIf { message -> message.isNotEmpty() }
         val explanation = context.getString(com.nuvio.tv.R.string.player_error_mpv_surface_failed)
@@ -256,7 +255,6 @@ private fun PlayerRuntimeController.startMpvPlayback(
         startWatchProgressSaving()
         updateMpvAvailableTracks()
         scheduleHideControls()
-        emitScrobbleStart()
     }.onFailure { error ->
         Log.e(PlayerRuntimeController.TAG, "libmpv initialize failed: ${error.message}", error)
         val technical = error.message?.trim()?.takeIf { it.isNotEmpty() }
@@ -347,11 +345,9 @@ internal fun PlayerRuntimeController.pauseForLifecycle() {
     userPausedManually = true
     shouldEnforceAutoplayOnFirstReady = false
     finishSeekSettle(seek = false, reason = "background")
-    logScrobbleDiagnostic("lifecycle_pause", "userPaused=$userPausedManually")
 
     if (isUsingMpvEngine()) {
         mpvView?.setPaused(true)
-        emitPauseScrobbleForCurrentProgress()
         // The process may be killed while backgrounded; Exo saves on its pause, MPV has to here.
         saveWatchProgress()
         stopWatchProgressSaving()
@@ -383,10 +379,8 @@ internal fun PlayerRuntimeController.releaseForBackground(atPause: Boolean = fal
     Log.i(PlayerRuntimeController.TAG, "BUFFER_MEMORY: player released on leaving the app heldMb=${heldBytes / (1024 * 1024)} " +
         "setting=$releaseDecoderOnBackground at=${if (atPause) "pause" else "stop"}")
     backgroundCrashSavedPositionMs = if (_uiState.value.isLive) 0L else player.currentPosition.coerceAtLeast(0L)
-    // Pausing while buffering fires no isPlaying change, so neither the pause save nor the pause
-    // scrobble ran; do both while the player still reports a position.
+    // Pausing while buffering fires no isPlaying change, so save while the player still reports a position.
     saveWatchProgress()
-    emitPauseScrobbleForCurrentProgress()
     pendingBackgroundCrashRecovery = true
     errorRetryJob?.cancel()
     val stopTrim = (_loadControl as? com.nuvio.tv.core.player.BufferBudgetControl)?.stopTrim
@@ -879,7 +873,6 @@ internal fun PlayerRuntimeController.pauseForStillWatchingPrompt() {
     if (isUsingMpvEngine()) {
         stopMpvProgressUpdatesForPause()
         stopWatchProgressSaving()
-        emitPauseScrobbleForCurrentProgress()
     }
 }
 

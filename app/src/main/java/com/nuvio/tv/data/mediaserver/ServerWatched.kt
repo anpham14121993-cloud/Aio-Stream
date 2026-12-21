@@ -4,7 +4,7 @@ import android.content.Context
 import android.util.Log
 import android.widget.Toast
 import com.nuvio.tv.R
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -127,7 +127,7 @@ class ServerWatched internal constructor(
         }
 
     /** IMDb, TMDB and TVDB ids of a server title, or null when the server has none or cannot be asked. */
-    suspend fun trackerIds(contentId: String): TrackingExternalIds? {
+    suspend fun trackerIds(contentId: String): MediaExternalIds? {
         val ref = ServerItemRef.parse(contentId) ?: return null
         val ids = try {
             withTimeoutOrNull(TRACKER_IDS_TIMEOUT_MS) {
@@ -141,7 +141,7 @@ class ServerWatched internal constructor(
         } catch (_: Exception) {
             return null
         } ?: return null
-        return TrackingExternalIds(imdb = ids.imdb, tmdb = ids.tmdb, tvdb = ids.tvdb).takeIf { it.hasAny }
+        return MediaExternalIds(imdb = ids.imdb, tmdb = ids.tmdb, tvdb = ids.tvdb).takeIf { it.hasAny }
     }
 
     private suspend fun resync(ref: ServerItemRef) {

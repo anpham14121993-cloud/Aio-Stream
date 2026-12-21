@@ -274,7 +274,6 @@ jobs:
           ./gradlew :app:testFullDebugUnitTest \
             -ParcVersionName="${{ steps.resolve_version.outputs.version_name }}" \
             -ParcVersionCode="${{ steps.resolve_version.outputs.version_code }}" \
-            --tests 'com.nuvio.tv.data.repository.MDBListRepositoryTest' \
             --tests 'com.nuvio.tv.data.local.*' \
             --tests 'com.nuvio.tv.domain.model.*' \
             --tests 'com.nuvio.tv.launcher.*' \

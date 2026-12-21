@@ -10,15 +10,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nuvio.tv.R
-import com.nuvio.tv.core.debrid.DebridStreamPresentation
-import com.nuvio.tv.core.debrid.DirectDebridResolveResult
 import com.nuvio.tv.ui.screens.player.SourceFailoverSelection
-import com.nuvio.tv.core.debrid.DirectDebridResolver
-import com.nuvio.tv.core.debrid.DirectDebridStreamPreparer
 import com.nuvio.tv.core.party.PartyPlayerRule
-import com.nuvio.tv.core.plugin.PluginManager
-import com.nuvio.tv.core.plugin.pluginSearchKey
-import com.nuvio.tv.core.plugin.PluginSearchSummary
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.core.torrent.TorrentSettings
 import com.nuvio.tv.core.torrent.TorrentService
@@ -31,12 +24,6 @@ import com.nuvio.tv.core.player.SelectionOutcome
 import com.nuvio.tv.core.player.SelectionSnapshot
 import com.nuvio.tv.core.player.StreamAutoPlayPolicy
 import com.nuvio.tv.core.player.StreamAutoPlaySelector
-import com.nuvio.tv.core.tracking.TrackingMediaKind
-import com.nuvio.tv.core.tracking.TrackingMediaReference
-import com.nuvio.tv.core.tracking.TrackingScrobbleAction
-import com.nuvio.tv.core.tracking.TrackingScrobbleCoordinator
-import com.nuvio.tv.core.tracking.TrackingScrobbleEvent
-import com.nuvio.tv.core.tracking.buildTrackingMediaReference
 import com.nuvio.tv.core.util.parseRuntimeMinutes
 import com.nuvio.tv.core.stream.StreamListHandOver
 import com.nuvio.tv.core.streams.StreamBadgePresentation
@@ -58,7 +45,6 @@ import com.nuvio.tv.domain.model.Stream
 import com.nuvio.tv.domain.model.StreamBadge
 import com.nuvio.tv.domain.model.Video
 import com.nuvio.tv.domain.model.WatchProgress
-import com.nuvio.tv.domain.model.StreamDebridCacheState
 import com.nuvio.tv.domain.model.enabledAddons
 import com.nuvio.tv.domain.repository.AddonRepository
 import com.nuvio.tv.domain.repository.MetaRepository
@@ -95,7 +81,6 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 private const val TAG = "StreamScreenViewModel"
-private const val MAX_NOT_CACHED_FALLBACKS = 3
 private const val DIRECT_AUTOPLAY_HARD_TIMEOUT_MS = 60_000L
 private const val STREAM_FILTER_PAGE_SIZE = 100
 private const val BADGE_PUBLISH_INTERVAL_NS = 300_000_000L
@@ -105,7 +90,6 @@ class StreamScreenViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val streamRepository: StreamRepository,
     private val addonRepository: AddonRepository,
-    private val pluginManager: PluginManager,
     private val metaRepository: MetaRepository,
     private val playerSettingsDataStore: PlayerSettingsDataStore,
     private val streamLinkCacheDataStore: StreamLinkCacheDataStore,
@@ -114,10 +98,6 @@ class StreamScreenViewModel @Inject constructor(
     private val bingeGroupCacheDataStore: BingeGroupCacheDataStore,
     private val torrentSettings: TorrentSettings,
     private val watchProgressRepository: WatchProgressRepository,
-    private val trackingScrobbleCoordinator: TrackingScrobbleCoordinator,
-    private val directDebridResolver: DirectDebridResolver,
-    private val directDebridStreamPreparer: DirectDebridStreamPreparer,
-    private val debridStreamPresentation: DebridStreamPresentation,
     private val debridSettingsDataStore: com.nuvio.tv.data.local.DebridSettingsDataStore,
     private val youTubeStreamResolver: YouTubeStreamResolver,
     private val externalPlaybackTracker: com.nuvio.tv.core.player.ExternalPlaybackTracker,
@@ -126,7 +106,6 @@ class StreamScreenViewModel @Inject constructor(
     private val torrentService: TorrentService,
     private val serverStreams: ServerStreams,
     private val serverPlayback: ServerPlayback,
-    thumbnailCopyDebrid: com.nuvio.tv.core.debrid.ThumbnailCopyDebrid,
     private val partyRuntime: com.nuvio.tv.core.party.PartyRuntime,
     private val profileManager: com.nuvio.tv.core.profile.ProfileManager,
     private val scoutMixSession: com.nuvio.tv.core.player.ScoutMixSession,
@@ -242,7 +221,6 @@ class StreamScreenViewModel @Inject constructor(
     private var sourceChipErrorDismissJob: Job? = null
     private var sessionFillJob: Job? = null
     private var pendingCacheSaveJob: Job? = null
-    private var playedFallbackSource: Stream? = null
     private var streamBadgePresentationJob: Job? = null
     private var streamFilterExpandJob: Job? = null
     private var streamFilterFullList: List<Stream> = emptyList()
@@ -272,13 +250,6 @@ class StreamScreenViewModel @Inject constructor(
     private val logo: String? = savedStateHandle.getOptionalString("logo")
     private val season: Int? = savedStateHandle.get<String>("season")?.toIntOrNull()
     private val episode: Int? = savedStateHandle.get<String>("episode")?.toIntOrNull()
-
-    val pluginSearchSummary: StateFlow<PluginSearchSummary?> = pluginManager
-        .searchSummary(pluginSearchKey(contentType, videoId, season, episode))
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
-    val pluginNames: StateFlow<Map<String, String>> = pluginManager.scrapers
-        .map { list -> list.associate { it.id to it.name } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
     private val episodeName: String? = savedStateHandle.getOptionalString("episodeName")
     private val runtime: Int? = savedStateHandle.get<String>("runtime")?.toIntOrNull()
     private val genres: String? = savedStateHandle.getOptionalString("genres")
@@ -299,7 +270,7 @@ class StreamScreenViewModel @Inject constructor(
     private val autoSelectionOff: Boolean = manualSelection || partyHostMedia != null
     private var partyPickDone = false
     private val copyPrePick = StreamCopyPrePick(
-        context, thumbnailCopyDebrid, serverPlayback, directDebridResolver, debridSettingsDataStore.settings,
+        context, serverPlayback, debridSettingsDataStore.settings,
         identity = videoId,
         title = if (season != null && episode != null) "$contentType|$videoId|$season|$episode"
             else "${contentType.ifBlank { "movie" }}|${contentId ?: videoId}|-1|-1",
@@ -499,9 +470,6 @@ class StreamScreenViewModel @Inject constructor(
             StreamScreenEvent.OnBackPress -> { /* Handle in screen */ }
             StreamScreenEvent.OnResume -> {
                 hostInForeground.value = true
-                if (!externalPlaybackTracker.isTracking) {
-                    streamRepository.setLocalPluginSearchPaused(false)
-                }
                 // Reattach to the repository-owned session if playback stopped
                 // this screen's collector before every source finished.
                 if (!streamLoadCompleted && streamLoadJob == null) {
@@ -530,7 +498,6 @@ class StreamScreenViewModel @Inject constructor(
     }
 
     private fun loadStreams(forceRefresh: Boolean = false) {
-        streamRepository.setLocalPluginSearchPaused(false)
         TtffTrace.begin("streams_load_start")
         ttffSourcesReadyMarked = false
         streamLoadScope?.cancel()
@@ -546,7 +513,6 @@ class StreamScreenViewModel @Inject constructor(
         sessionFillJob?.cancel()
         val newScope = kotlinx.coroutines.CoroutineScope(viewModelScope.coroutineContext + kotlinx.coroutines.SupervisorJob())
         streamLoadScope = newScope
-        directDebridResolver.warmUp()
         streamLoadJob = newScope.launch {
             streamLoadCompleted = false
             // LOAD_SPLIT: on a StreamPrefetchCache hit the addon scrape is already
@@ -700,8 +666,6 @@ class StreamScreenViewModel @Inject constructor(
                     "preScrapeTotal=${SystemClock.elapsedRealtime() - loadSplitT0}ms"
             )
             val installedAddonOrder = installedAddons.map { it.displayName }
-            val directDebridSourceNames = emptyList<String>()
-            val directDebridAvailable = false
             val persistedBingeGroup = if (playerSettings.streamAutoPlayPreferBingeGroupForNextEpisode &&
                 playerSettings.streamAutoPlayReuseBingeGroup) {
                 contentId?.let { bingeGroupCacheDataStore.get(it) }
@@ -728,7 +692,6 @@ class StreamScreenViewModel @Inject constructor(
                 source = playerSettings.streamAutoPlaySource,
                 installedAddonNames = installedAddonOrder.toSet(),
                 selectedAddons = playerSettings.streamAutoPlaySelectedAddons,
-                selectedPlugins = playerSettings.streamAutoPlaySelectedPlugins,
                 preferredBingeGroup = persistedBingeGroup
             )
 
@@ -969,9 +932,7 @@ class StreamScreenViewModel @Inject constructor(
             }
             updateSourceChipsForFetchStart(
                 installedAddons = installedAddons,
-                directDebridSourceNames = directDebridSourceNames,
                 serverSourceNames = serverSourceNames,
-                includePlugins = !isNativeServerRequest,
                 alreadySucceededNames = alreadySucceededNames
             )
 
@@ -980,52 +941,7 @@ class StreamScreenViewModel @Inject constructor(
             var listFailed = false
             var autoSelectTriggered = false
             var timeoutElapsed = false
-            var debridPreparationLaunched = false
             val isUnlimitedTimeout = playerSettings.streamAutoPlayTimeoutSeconds == PlayerSettings.STREAM_AUTOPLAY_TIMEOUT_UNLIMITED
-
-            fun launchDirectDebridPreparationIfNeeded(streamGroups: List<AddonStreams>) {
-                if (debridPreparationLaunched || streamGroups.none { group -> group.streams.any { it.isReadyForDebridPreparation() } }) {
-                    return
-                }
-                debridPreparationLaunched = true
-                // Off the main thread: each prepared link rewrites the whole stream list,
-                // and the badge job can make that update retry many times.
-                viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
-                    directDebridStreamPreparer.prepare(
-                        streams = _uiState.value.allStreams,
-                        season = season,
-                        episode = episode,
-                        playerSettings = playerSettings,
-                        installedAddonNames = installedAddonOrder.toSet()
-                    ) { original, prepared ->
-                        updateUiStateIfChanged { state ->
-                            val updatedGroups = directDebridStreamPreparer.replacePreparedStream(
-                                groups = state.addonStreams,
-                                original = original,
-                                prepared = prepared
-                            )
-                            if (updatedGroups == state.addonStreams) {
-                                state
-                            } else {
-                                val updatedAllStreams = updatedGroups.flatMap { addonStreams ->
-                                    addonStreams.streams
-                                }
-                                val fullFiltered = viewOf(updatedAllStreams, state.selectedAddonFilter)
-                                streamFilterFullList = fullFiltered
-                                val pageEnd = state.filteredStreams.size
-                                    .coerceAtLeast(STREAM_FILTER_PAGE_SIZE.coerceAtMost(fullFiltered.size))
-                                    .coerceAtMost(fullFiltered.size)
-                                state.copy(
-                                    addonStreams = updatedGroups,
-                                    allStreams = updatedAllStreams,
-                                    filteredStreams = if (pageEnd >= fullFiltered.size) fullFiltered
-                                        else fullFiltered.subList(0, pageEnd)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
 
             val streamLoadInner = launch {
                 // A completed details-page prefetch is emitted here as one
@@ -1039,8 +955,7 @@ class StreamScreenViewModel @Inject constructor(
                     videoId = videoId,
                     season = season,
                     episode = episode,
-                    forceRefresh = forceRefresh,
-                    priorityBingeGroup = persistedBingeGroup
+                    forceRefresh = forceRefresh
                 )
                     // Each emission carries the FULL accumulated
                     // list and applySuccess reprocesses all of it (ordering,
@@ -1056,7 +971,6 @@ class StreamScreenViewModel @Inject constructor(
                         is NetworkResult.Success -> {
                             lastSuccessData = result.data
                             applySuccess(result.data, isAllLoaded = false)
-                            launchDirectDebridPreparationIfNeeded(result.data)
 
                             if (autoSelectTriggered || resolvedAutoPlayTarget || autoPlayHandledForSession) {
                                 // Already resolved — nothing more to do.
@@ -1067,26 +981,14 @@ class StreamScreenViewModel @Inject constructor(
                                 if (resolvedAutoPlayTarget) {
                                     autoSelectTriggered = true
                                 } else if (directAutoPlayFlowEnabledForSession && !isUnlimitedTimeout) {
-                                    // Bounded/instant timeout: no match found.
-                                    // If there are still torrents with a pending
-                                    // debrid cache check, wait for the next emission
-                                    // (which will carry the CACHED/NOT_CACHED result)
-                                    // instead of showing the picker immediately.
-                                    val hasCheckingTorrents = result.data.any { group ->
-                                        group.streams.any { s ->
-                                            s.isTorrent() && s.debridCacheStatus?.state == com.nuvio.tv.domain.model.StreamDebridCacheState.CHECKING
-                                        }
-                                    }
-                                    if (!hasCheckingTorrents) {
-                                        autoPlayHandledForSession = true
-                                        directAutoPlayFlowEnabledForSession = false
-                                        updateUiStateIfChanged {
-                                            it.copy(
-                                                isDirectAutoPlayFlow = false,
-                                                showDirectAutoPlayOverlay = false,
-                                                directAutoPlayMessage = null
-                                            )
-                                        }
+                                    autoPlayHandledForSession = true
+                                    directAutoPlayFlowEnabledForSession = false
+                                    updateUiStateIfChanged {
+                                        it.copy(
+                                            isDirectAutoPlayFlow = false,
+                                            showDirectAutoPlayOverlay = false,
+                                            directAutoPlayMessage = null
+                                        )
                                     }
                                 }
                             } else if (directFlowActive && persistedBingeGroup != null && serverFirstNames.isEmpty()) {
@@ -1233,9 +1135,7 @@ class StreamScreenViewModel @Inject constructor(
                 delay(timeoutMs)
             }
             timeoutElapsed = true
-            val directDebridLoadedByTimeout = !directDebridAvailable ||
-                lastSuccessData?.any { it.addonName in directDebridSourceNames } == true
-            if (!autoSelectTriggered && lastSuccessData != null && directDebridLoadedByTimeout) {
+            if (!autoSelectTriggered && lastSuccessData != null) {
                 applySuccess(lastSuccessData, isAllLoaded = true)
                 if (resolvedAutoPlayTarget) {
                     autoSelectTriggered = true
@@ -1248,23 +1148,14 @@ class StreamScreenViewModel @Inject constructor(
             // For unlimited: keep the overlay — we continue checking as more
             // addons respond until the hard timeout below.
             if (directFlowActive && !resolvedAutoPlayTarget && lastSuccessData != null && !isUnlimitedTimeout) {
-                // If torrents are still pending cache check, the next emission
-                // will carry the result — don't tear down yet.
-                val hasCheckingTorrents = lastSuccessData?.any { group ->
-                    group.streams.any { s ->
-                        s.isTorrent() && s.debridCacheStatus?.state == com.nuvio.tv.domain.model.StreamDebridCacheState.CHECKING
-                    }
-                } == true
-                if (!hasCheckingTorrents) {
-                    autoPlayHandledForSession = true
-                    directAutoPlayFlowEnabledForSession = false
-                    updateUiStateIfChanged {
-                        it.copy(
-                            isDirectAutoPlayFlow = false,
-                            showDirectAutoPlayOverlay = false,
-                            directAutoPlayMessage = null
-                        )
-                    }
+                autoPlayHandledForSession = true
+                directAutoPlayFlowEnabledForSession = false
+                updateUiStateIfChanged {
+                    it.copy(
+                        isDirectAutoPlayFlow = false,
+                        showDirectAutoPlayOverlay = false,
+                        directAutoPlayMessage = null
+                    )
                 }
             }
 
@@ -1381,40 +1272,14 @@ class StreamScreenViewModel @Inject constructor(
 
     private suspend fun updateSourceChipsForFetchStart(
         installedAddons: List<com.nuvio.tv.domain.model.Addon>,
-        directDebridSourceNames: List<String>,
         serverSourceNames: List<String>,
-        includePlugins: Boolean,
         alreadySucceededNames: Set<String> = emptySet()
     ) {
         val addonNames = installedAddons
             .filter { it.supportsStreamResourceForChip(contentType) }
             .map { it.displayName }
 
-        val pluginNames = try {
-            if (includePlugins && pluginManager.pluginsEnabled.first()) {
-                val groupByRepository = pluginManager.groupStreamsByRepository.first()
-                val scrapers = pluginManager.enabledScrapers.first()
-                    .filter { it.supportsType(contentType) }
-                if (groupByRepository) {
-                    val repositoriesById = pluginManager.repositories.first().associateBy { it.id }
-                    scrapers
-                        .map { scraper ->
-                            repositoriesById[scraper.repositoryId]?.name?.takeIf { it.isNotBlank() } ?: scraper.name
-                        }
-                        .distinct()
-                } else {
-                    scrapers
-                        .map { it.name }
-                        .distinct()
-                }
-            } else {
-                emptyList()
-            }
-        } catch (_: Exception) {
-            emptyList()
-        }
-
-        val orderedNames = (serverSourceNames + directDebridSourceNames + addonNames + pluginNames).distinct()
+        val orderedNames = (serverSourceNames + addonNames).distinct()
         if (orderedNames.isEmpty()) {
             updateUiStateIfChanged { it.copy(sourceChips = emptyList()) }
             return
@@ -1625,7 +1490,7 @@ class StreamScreenViewModel @Inject constructor(
      */
     private fun viewOf(all: List<Stream>, addonName: String?): List<Stream> {
         val chosen = if (addonName == null) all else all.filter { it.addonName == addonName }
-        if (!listSortBestFirst || all.isEmpty()) return groupStreamsByProvider(chosen)
+        if (!listSortBestFirst || all.isEmpty()) return chosen
         val order = listOrder
         if (order == null || !order.covers(all)) scheduleListOrder(all)
         return order?.apply(chosen) ?: chosen
@@ -1688,131 +1553,14 @@ class StreamScreenViewModel @Inject constructor(
     }
 
     suspend fun resolveStreamForPlayback(stream: Stream): StreamPlaybackInfo? {
-        playedFallbackSource = null
-        return resolveStreamForPlayback(stream, triedKeys = emptySet())
-    }
-
-    private suspend fun resolveStreamForPlayback(stream: Stream, triedKeys: Set<String>): StreamPlaybackInfo? {
         copyPrePick.picked(stream)
         stream.serverTarget?.let { target -> return prepareServerStream(stream, target) }
         TtffTrace.mark("resolve_start")
         if (stream.youTubeIdToResolve() != null) {
             return resolveYouTubeStreamForPlayback(stream)
         }
-        if (!directDebridResolver.shouldResolveToPlayableStream(stream)) {
-            Log.d(TAG, "resolveStreamForPlayback: no debrid resolve needed, using direct URL")
-            TtffTrace.mark("resolve_skip_direct")
-            return getStreamForPlayback(stream)
-        }
-
-        Log.d(TAG, "resolveStreamForPlayback: starting debrid resolve for stream=${stream.name} addon=${stream.addonName}")
-        val resolveStartMs = System.currentTimeMillis()
-
-        val showLoadingStatus = playerSettingsDataStore.playerSettings.first().showPlayerLoadingStatus
-        updateUiStateIfChanged {
-            it.copy(
-                showDirectAutoPlayOverlay = true,
-                directAutoPlayMessage = if (showLoadingStatus) {
-                    context.getString(R.string.debrid_resolving_stream)
-                } else {
-                    null
-                },
-                playbackErrorMessage = null
-            )
-        }
-
-        val basePlaybackInfo = getStreamForPlayback(stream)
-        val result = directDebridResolver.resolve(stream, season, episode)
-        val resolveMs = System.currentTimeMillis() - resolveStartMs
-        Log.d(TAG, "resolveStreamForPlayback: debrid resolve completed in ${resolveMs}ms result=${result::class.simpleName}")
-
-        return when (result) {
-            is DirectDebridResolveResult.Success -> {
-                if (!_uiState.value.isDirectAutoPlayFlow) {
-                    updateUiStateIfChanged {
-                        it.copy(
-                            showDirectAutoPlayOverlay = false,
-                            directAutoPlayMessage = null
-                        )
-                    }
-                } else {
-                    updateUiStateIfChanged {
-                        it.copy(directAutoPlayMessage = null)
-                    }
-                }
-                cancelStreamsLoad()
-                val resolved = basePlaybackInfo.copy(
-                    url = result.url,
-                    isExternal = false,
-                    isTorrent = false,
-                    headers = null,
-                    filename = result.filename ?: basePlaybackInfo.filename,
-                    videoSize = result.videoSize ?: basePlaybackInfo.videoSize
-                )
-                StreamSidecarSubtitles.set(result.url, stream.subtitles)
-                // Save resolved URL to cache for reuse last link
-                if (!result.url.isNullOrBlank()) {
-                    pendingCacheSaveJob = viewModelScope.launch {
-                        streamLinkCacheDataStore.save(
-                            contentKey = streamCacheKey,
-                            url = result.url,
-                            streamName = resolved.streamName,
-                            headers = null,
-                            filename = resolved.filename,
-                            videoHash = resolved.videoHash,
-                            videoSize = resolved.videoSize,
-                            infoHash = resolved.infoHash,
-                            fileIdx = resolved.fileIdx,
-                            bingeGroup = resolved.bingeGroup,
-                            contentLanguage = contentLanguage,
-                            year = year,
-                            addonName = resolved.addonName,
-                            addonLogo = resolved.addonLogo,
-                            streamDescription = resolved.streamDescription
-                        )
-                    }
-                }
-                TtffTrace.mark("resolve_done")
-                resolved
-            }
-            DirectDebridResolveResult.MissingApiKey -> {
-                showDirectDebridPlaybackError(context.getString(R.string.debrid_missing_api_key), refreshStreams = false)
-                null
-            }
-            DirectDebridResolveResult.NotCached -> {
-                val tried = triedKeys + listOfNotNull(SourceFailoverSelection.failoverKey(stream))
-                val next = nextCachedSourceAfter(stream, tried)
-                if (next != null && tried.size <= MAX_NOT_CACHED_FALLBACKS) {
-                    Log.i(TAG, "resolveStreamForPlayback: not cached, trying the next cached source")
-                    updateUiStateIfChanged {
-                        it.copy(directAutoPlayMessage = context.getString(R.string.debrid_not_cached_trying_next))
-                    }
-                    resolveFallbackSource(next, tried)
-                } else {
-                    showDirectDebridPlaybackError(context.getString(R.string.debrid_not_cached), refreshStreams = false)
-                    null
-                }
-            }
-            DirectDebridResolveResult.Stale -> {
-                val tried = triedKeys + listOfNotNull(SourceFailoverSelection.failoverKey(stream))
-                val next = nextCachedSourceAfter(stream, tried)
-                if (next != null && tried.size <= MAX_NOT_CACHED_FALLBACKS) {
-                    Log.i(TAG, "resolveStreamForPlayback: result expired, trying the next cached source")
-                    resolveFallbackSource(next, tried)
-                } else {
-                    showDirectDebridPlaybackError(context.getString(R.string.debrid_stale_stream), refreshStreams = true)
-                    null
-                }
-            }
-            is DirectDebridResolveResult.Busy -> {
-                showDirectDebridPlaybackError(context.getString(R.string.debrid_busy, result.httpStatus), refreshStreams = false)
-                null
-            }
-            DirectDebridResolveResult.Error -> {
-                showDirectDebridPlaybackError(context.getString(R.string.debrid_resolution_failed), refreshStreams = false)
-                null
-            }
-        }
+        TtffTrace.mark("resolve_skip_direct")
+        return getStreamForPlayback(stream)
     }
 
     private suspend fun resolveYouTubeStreamForPlayback(stream: Stream): StreamPlaybackInfo? {
@@ -1832,7 +1580,7 @@ class StreamScreenViewModel @Inject constructor(
 
         val resolved = youTubeStreamResolver.resolve(stream)
         if (resolved == null) {
-            showDirectDebridPlaybackError(context.getString(R.string.youtube_resolution_failed), refreshStreams = false)
+            showStreamPlaybackError(context.getString(R.string.youtube_resolution_failed), refreshStreams = false)
             return null
         }
         if (!_uiState.value.isDirectAutoPlayFlow) {
@@ -1891,12 +1639,7 @@ class StreamScreenViewModel @Inject constructor(
         updateUiStateIfChanged { it.copy(playbackErrorMessage = null) }
     }
 
-    fun rememberPlayedPlugin(bingeGroup: String?) {
-        pluginManager.recordPluginProviderPlay(bingeGroup)
-    }
-
     fun onInternalPlayerLaunching() {
-        streamRepository.setLocalPluginSearchPaused(true)
         updateUiStateIfChanged {
             it.copy(showDirectAutoPlayOverlay = false, directAutoPlayMessage = null)
         }
@@ -1953,7 +1696,6 @@ class StreamScreenViewModel @Inject constructor(
         } else {
             externalPlaybackTracker.stopTracking()
         }
-        streamRepository.setLocalPluginSearchPaused(false)
         updateUiStateIfChanged {
             it.copy(
                 showDirectAutoPlayOverlay = false,
@@ -1972,31 +1714,7 @@ class StreamScreenViewModel @Inject constructor(
         }
     }
 
-    private suspend fun resolveFallbackSource(next: Stream, tried: Set<String>): StreamPlaybackInfo? =
-        resolveStreamForPlayback(next, tried)?.also {
-            if (playedFallbackSource == null) playedFallbackSource = next
-            updateUiStateIfChanged { state ->
-                if (state.isDirectAutoPlayFlow) state.copy(directAutoPlayMessage = null)
-                else state.copy(showDirectAutoPlayOverlay = false, directAutoPlayMessage = null)
-            }
-        }
-
-    /** The next entry in the list, after [stream], that is a ready link or a cached debrid source. */
-    private fun nextCachedSourceAfter(stream: Stream, tried: Set<String>): Stream? {
-        val streams = _uiState.value.filteredStreams
-        val index = streams.indexOfFirst { it == stream }.takeIf { it >= 0 }
-            ?: SourceFailoverSelection.failoverKey(stream)?.let { key ->
-                streams.indexOfFirst { SourceFailoverSelection.failoverKey(it) == key }
-            }
-            ?: -1
-        val startIndex = if (index >= 0) index + 1 else 0
-        return streams.drop(startIndex).firstOrNull { candidate ->
-            SourceFailoverSelection.isAutoFailoverPlayable(candidate, season, episode) &&
-                SourceFailoverSelection.failoverKey(candidate)?.let { it !in tried } == true
-        }
-    }
-
-    private fun showDirectDebridPlaybackError(message: String, refreshStreams: Boolean) {
+    private fun showStreamPlaybackError(message: String, refreshStreams: Boolean) {
         directAutoPlayFlowEnabledForSession = false
         updateUiStateIfChanged {
             it.copy(
@@ -2129,10 +1847,9 @@ class StreamScreenViewModel @Inject constructor(
 
     fun persistBingeGroupForStream(pressed: Stream) {
         val cid = contentId?.takeIf { it.isNotBlank() } ?: return
-        val stream = playedFallbackSource ?: pressed
-        val bg = stream.behaviorHints?.bingeGroup
-        val fn = stream.behaviorHints?.filename
-        val ih = stream.infoHash
+        val bg = pressed.behaviorHints?.bingeGroup
+        val fn = pressed.behaviorHints?.filename
+        val ih = pressed.infoHash
         viewModelScope.launch {
             bingeGroupCacheDataStore.replace(cid, bg, fn, ih)
         }
@@ -2241,7 +1958,6 @@ class StreamScreenViewModel @Inject constructor(
         autoLaunch: Boolean = false,
         context: android.content.Context
     ) {
-        streamRepository.setLocalPluginSearchPaused(true)
         externalOverlayHideJob?.cancel()
         // Preserve the current message; blanking it made the card's Crossfade flash
         // empty before the subtitle/skip fetch set the next one.
@@ -2383,7 +2099,6 @@ class StreamScreenViewModel @Inject constructor(
                     )
                 }
                 externalPlaybackTracker.releaseAutoNextOverlay(forceRelease = true)
-                streamRepository.setLocalPluginSearchPaused(false)
                 return
             } finally {
                 call?.cancel()
@@ -2464,7 +2179,6 @@ class StreamScreenViewModel @Inject constructor(
                 ownsTorrentStream = isTorrentStreamStarted,
                 context = context
             )
-            if (launched) rememberPlayedPlugin(playbackInfo.bingeGroup)
         } finally {
             if (!launched) abortExternalHandoff()
         }
@@ -2472,7 +2186,6 @@ class StreamScreenViewModel @Inject constructor(
 
     private fun abortExternalHandoff() {
         if (externalPlaybackTracker.isOwningTorrentStream) return
-        streamRepository.setLocalPluginSearchPaused(false)
         externalPlayerLaunched = false
         externalPlayerLaunchTimeMs = 0L
         if (isTorrentStreamStarted) {
@@ -2588,9 +2301,6 @@ class StreamScreenViewModel @Inject constructor(
     /**
      * Save watch progress returned by an external player.
      * Called when the external player returns position/duration data via ActivityResult.
-     *
-     * Sends both scrobbleStart + scrobbleStop to Trakt so the playback session is properly
-     * recorded (Trakt requires an active session before stop will persist progress).
      */
     fun saveExternalPlayerProgress(
         playbackInfo: StreamPlaybackInfo,
@@ -2620,45 +2330,6 @@ class StreamScreenViewModel @Inject constructor(
             Log.d(TAG, "Saving external player progress: pos=${positionMs}ms, dur=${effectiveDuration}ms, " +
                 "content=$contentId, video=$videoId")
             watchProgressRepository.saveProgress(progress, playbackInfo.profileId)
-
-            val progressPercent = if (effectiveDuration > 0L) {
-                (positionMs.toFloat() / effectiveDuration.toFloat() * 100f).coerceIn(0f, 100f)
-            } else {
-                0f
-            }
-            if (progressPercent > 0f) {
-                val scrobbleItem = buildScrobbleItem(playbackInfo)
-                if (scrobbleItem != null) {
-                    trackingScrobbleCoordinator.scrobble(
-                        TrackingScrobbleAction.START,
-                        TrackingScrobbleEvent(scrobbleItem, 0.0)
-                    )
-                    trackingScrobbleCoordinator.scrobble(
-                        TrackingScrobbleAction.STOP,
-                        TrackingScrobbleEvent(scrobbleItem, progressPercent.toDouble())
-                    )
-                }
-            }
-        }
-    }
-
-    private fun buildScrobbleItem(playbackInfo: StreamPlaybackInfo): TrackingMediaReference? {
-        val rawContentId = playbackInfo.contentId ?: return null
-        val reference = buildTrackingMediaReference(
-            contentType = playbackInfo.contentType ?: "movie",
-            parentMetaId = rawContentId,
-            videoId = playbackInfo.videoId,
-            title = playbackInfo.contentName ?: playbackInfo.title,
-            releaseInfo = playbackInfo.year,
-            seasonNumber = playbackInfo.season,
-            episodeNumber = playbackInfo.episode,
-            episodeTitle = playbackInfo.episodeTitle
-        )
-        return reference.takeIf { media ->
-            media.hasResolvableIdentity &&
-                (media.kind == TrackingMediaKind.MOVIE ||
-                    media.kind == TrackingMediaKind.ANIME ||
-                    media.episode != null)
         }
     }
 
@@ -2753,10 +2424,6 @@ data class StreamPlaybackInfo(
 private fun playbackUrlFor(playbackInfo: StreamPlaybackInfo): String? =
     playbackInfo.url?.takeIf { it.isNotBlank() }
         ?: if (playbackInfo.isTorrent) playbackInfo.infoHash?.let { "torrent://$it" } else null
-
-private fun Stream.isReadyForDebridPreparation(): Boolean =
-    getStreamUrl() == null &&
-        (isDirectDebrid() || (needsLocalDebridResolve() && debridCacheStatus?.state == StreamDebridCacheState.CACHED))
 
 private fun formatSpeed(context: android.content.Context, bytesPerSec: Long): String {
     return when {

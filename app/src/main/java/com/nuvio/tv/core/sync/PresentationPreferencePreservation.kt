@@ -39,8 +39,7 @@ internal fun captureMissingPresentationChoices(
             "speculative_stream_search_enabled",
             "show_source_line_badges",
             "show_source_line_release_group",
-            "addon_stream_timeout_seconds",
-            "plugin_search_timeout_seconds"
+            "addon_stream_timeout_seconds"
         )
         CalendarSettingsDataStore.FEATURE -> CalendarSettingsKeys.names
         else -> emptySet()

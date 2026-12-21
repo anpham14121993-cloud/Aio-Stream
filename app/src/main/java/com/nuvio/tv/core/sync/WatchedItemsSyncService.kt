@@ -4,9 +4,6 @@ import android.util.Log
 import com.nuvio.tv.core.auth.AuthManager
 import com.nuvio.tv.core.logging.forLog
 import com.nuvio.tv.core.profile.ProfileManager
-import com.nuvio.tv.core.tracking.TrackingProgressProviderRegistry
-import com.nuvio.tv.core.tracking.providerId
-import com.nuvio.tv.data.local.TraktSettingsDataStore
 import com.nuvio.tv.data.local.WatchedItemsGeneration
 import com.nuvio.tv.data.local.WatchedItemsPreferences
 import com.nuvio.tv.data.mediaserver.ServerItemRef
@@ -16,7 +13,6 @@ import com.nuvio.tv.domain.model.WatchedItem
 import com.nuvio.tv.domain.model.WatchedMutationKey
 import io.github.jan.supabase.postgrest.Postgrest
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -47,8 +43,6 @@ class WatchedItemsSyncService @Inject constructor(
     private val authManager: AuthManager,
     private val postgrest: Postgrest,
     private val watchedItemsPreferences: WatchedItemsPreferences,
-    private val trackingProviderRegistry: TrackingProgressProviderRegistry,
-    private val traktSettingsDataStore: TraktSettingsDataStore,
     private val profileManager: ProfileManager,
     private val syncClientIdentity: SyncClientIdentity,
     private val mutationStore: WatchStateMutationStore
@@ -75,11 +69,7 @@ class WatchedItemsSyncService @Inject constructor(
         }
     }
 
-    private suspend fun shouldUseSupabaseWatchProgressSync(profileId: Int): Boolean {
-        val source = traktSettingsDataStore.getWatchProgressSource(profileId)
-        val providerId = source.providerId ?: return true
-        return trackingProviderRegistry.provider(providerId)?.isAuthenticated?.first() != true
-    }
+    private fun shouldUseSupabaseWatchProgressSync(profileId: Int): Boolean = true
 
     private suspend fun fetchDeltaCursor(profileId: Int): Long {
         Log.d(TAG, "fetchDeltaCursor: requesting cursor for profile $profileId")

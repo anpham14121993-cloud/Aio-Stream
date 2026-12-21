@@ -1,6 +1,6 @@
 package com.nuvio.tv.data.mediaserver.silo
 
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import com.nuvio.tv.data.mediaserver.DrawnArtworkWidths
 import com.nuvio.tv.data.mediaserver.ServerConnection
 import com.nuvio.tv.data.mediaserver.ServerHomeRow
@@ -207,7 +207,7 @@ class SiloNativeBrowseTest {
         assertEquals("2011-2019", details.meta.releaseInfo)
         assertEquals(listOf("Winter Is Coming", "The Kingsroad"), details.meta.videos.map { it.title })
         assertEquals("srv1:c1:episode-tvdb-121361-1-2", details.meta.videos.last().id)
-        assertEquals(TrackingExternalIds(imdb = "tt0944947", tmdb = 1399L, tvdb = "121361"), details.externalIds)
+        assertEquals(MediaExternalIds(imdb = "tt0944947", tmdb = 1399L, tvdb = "121361"), details.externalIds)
         assertEquals(listOf(true to 0L, false to 600_000L), details.userStates.map { it.played to it.positionMs })
         assertEquals(56 * 60_000L, details.userStates.last().durationMs)
         assertEquals("http://silo.local:8090/api/v2/artwork/p.webp?exp=1&sig=b", details.meta.castMembers.single().photo)
@@ -229,7 +229,7 @@ class SiloNativeBrowseTest {
         val found = provider.lookupTitle(
             session(),
             movies,
-            ServerTitleQuery(TrackingExternalIds(imdb = "tt0133093", tmdb = 603L), "The Matrix", 1999)
+            ServerTitleQuery(MediaExternalIds(imdb = "tt0133093", tmdb = 603L), "The Matrix", 1999)
         )
 
         assertEquals(listOf("movie-imdb-tt0133093"), found.map { it.itemId })
@@ -250,7 +250,7 @@ class SiloNativeBrowseTest {
             }
         }
 
-        val found = provider.lookupTitle(session(), movies, ServerTitleQuery(TrackingExternalIds(tmdb = 949L), "Heat", 1995))
+        val found = provider.lookupTitle(session(), movies, ServerTitleQuery(MediaExternalIds(tmdb = 949L), "Heat", 1995))
 
         assertEquals(listOf("local-9f"), found.map { it.itemId })
         assertEquals("Heat 1995", http.requests.last().url.queryParameter("q"))
@@ -474,14 +474,14 @@ class SiloNativeBrowseTest {
 
     @Test
     fun contentIdsGiveTheIdTheyWereMadeFrom() {
-        assertEquals(TrackingExternalIds(tmdb = 603L), contentIdExternalIds("movie-tmdb-603"))
-        assertEquals(TrackingExternalIds(tvdb = "121361"), contentIdExternalIds("series-tvdb-121361"))
-        assertEquals(TrackingExternalIds(imdb = "tt0133093"), contentIdExternalIds("movie-imdb-tt0133093"))
-        assertEquals(TrackingExternalIds(), contentIdExternalIds("local-abc"))
-        assertEquals(TrackingExternalIds(), contentIdExternalIds("episode-tvdb-1-1-1"))
+        assertEquals(MediaExternalIds(tmdb = 603L), contentIdExternalIds("movie-tmdb-603"))
+        assertEquals(MediaExternalIds(tvdb = "121361"), contentIdExternalIds("series-tvdb-121361"))
+        assertEquals(MediaExternalIds(imdb = "tt0133093"), contentIdExternalIds("movie-imdb-tt0133093"))
+        assertEquals(MediaExternalIds(), contentIdExternalIds("local-abc"))
+        assertEquals(MediaExternalIds(), contentIdExternalIds("episode-tvdb-1-1-1"))
         assertEquals(
             listOf("series-tvdb-81189", "series-tmdb-1396", "series-imdb-tt0903747"),
-            contentIdCandidates(ServerMediaKind.SERIES, TrackingExternalIds(imdb = "tt0903747", tmdb = 1396L, tvdb = "81189"))
+            contentIdCandidates(ServerMediaKind.SERIES, MediaExternalIds(imdb = "tt0903747", tmdb = 1396L, tvdb = "81189"))
         )
         assertEquals("episode-tmdb-1396-1-2", episodeContentId("series-tmdb-1396", 1, 2))
         assertNull(episodeContentId("42", 1, 2))

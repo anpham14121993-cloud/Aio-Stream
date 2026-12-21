@@ -1,6 +1,6 @@
 package com.nuvio.tv.data.mediaserver.silo
 
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import com.nuvio.tv.data.mediaserver.DrawnArtworkWidths
 import com.nuvio.tv.data.mediaserver.ServerCandidate
 import com.nuvio.tv.data.mediaserver.ServerCapability
@@ -384,7 +384,7 @@ class SiloNativeProvider internal constructor(
         return ServerItemDetails(meta = mapper.details(item, episodes), externalIds = item.externalIds(), userStates = states)
     }
 
-    override suspend fun externalIds(session: ServerSession, itemId: String): TrackingExternalIds =
+    override suspend fun externalIds(session: ServerSession, itemId: String): MediaExternalIds =
         item(session, itemId, mapOf("image_size" to "small")).externalIds()
 
     override suspend fun setPlayed(session: ServerSession, itemId: String, played: Boolean) {
@@ -940,28 +940,6 @@ class SiloNativeProvider internal constructor(
         emptyList()
     }
 
-    /** Silo sends plays to the tracking services a profile connected in Silo itself; those are left to Silo. */
-    override suspend fun scrobbledServices(session: ServerSession): Set<String> = coroutineScope {
-        SCROBBLE_SERVICES.map { service ->
-            async {
-                try {
-                    val connection = get(
-                        session.address,
-                        "$WATCH_PROVIDERS_PATH/$service/connection",
-                        WatchProviderConnectionWire.serializer(),
-                        authHeaders(session)
-                    )
-                    service.takeIf {
-                        connection.connected && connection.scrobbleEnabled && connection.capabilities?.scrobblePlayback != false
-                    }
-                } catch (error: ServerException) {
-                    if (error.failure == ServerFailure.AUTH_REQUIRED) throw error
-                    null
-                }
-            }
-        }.awaitAll().filterNotNull().toSet()
-    }
-
     private suspend fun watchState(session: ServerSession, itemId: String): WatchStateWire =
         get(session.address, "$WATCH_PATH/${pathSegment(itemId)}", WatchStateWire.serializer(), authHeaders(session) + deviceHeaders())
 
@@ -1260,7 +1238,6 @@ class SiloNativeProvider internal constructor(
         const val PLAYBACK_PATH = "/api/v2/playback"
         const val PLAYBACK_START_PATH = "/api/v2/playback/start"
         const val PLAYBACK_CAPABILITIES_PATH = "/api/v2/playback/capabilities"
-        const val WATCH_PROVIDERS_PATH = "/api/v2/watch-providers"
         const val PLAYBACK_PROTOCOL = 3
         const val CAPABILITIES_TTL_MS = 10 * 60_000L
         const val RECENT_PLAY_MS = 10 * 60_000L
@@ -1271,7 +1248,6 @@ class SiloNativeProvider internal constructor(
         const val TRICKPLAY_MANIFESTS = 16
         const val STOP_RETRY_MS = 250L
         const val CATALOG_MAX = 200
-        val SCROBBLE_SERVICES = listOf("trakt", "simkl", "mdblist")
         const val SEARCH_MAX = 100
         const val TITLE_SEARCH_LIMIT = 10
         const val SEASONS_AT_ONCE = 4

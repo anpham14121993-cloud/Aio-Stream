@@ -1,7 +1,7 @@
 package com.nuvio.tv.data.mediaserver
 
 import com.nuvio.tv.core.tmdb.TmdbService
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import com.nuvio.tv.domain.model.WatchProgress
 import com.nuvio.tv.domain.repository.MetaRepository
 import io.mockk.coEvery
@@ -128,7 +128,7 @@ class ServerEpisodeStatesTest {
     @Test
     fun findsTheServerSeriesForACatalogTitle() = runBlocking {
         val provider = FakeServerProvider()
-        provider.indexedIds[FakeServerProvider.SHOW_ID] = TrackingExternalIds(imdb = "tt0944947")
+        provider.indexedIds[FakeServerProvider.SHOW_ID] = MediaExternalIds(imdb = "tt0944947")
         provider.seriesStates[FakeServerProvider.SHOW_ID] = listOf(state(1, played = true))
         val (loader, repository, connection) = loader(provider)
         repository.setCatalogMetadata(connection.id, true)
@@ -159,7 +159,7 @@ class ServerEpisodeStatesTest {
     @Test
     fun catalogTitlesOnlyUseServersThatShareWatchedMarks() = runBlocking {
         val provider = FakeServerProvider()
-        provider.indexedIds[FakeServerProvider.SHOW_ID] = TrackingExternalIds(imdb = "tt0944947")
+        provider.indexedIds[FakeServerProvider.SHOW_ID] = MediaExternalIds(imdb = "tt0944947")
         provider.seriesStates[FakeServerProvider.SHOW_ID] = listOf(state(1, played = true))
         val (loader, repository, connection) = loader(provider)
 

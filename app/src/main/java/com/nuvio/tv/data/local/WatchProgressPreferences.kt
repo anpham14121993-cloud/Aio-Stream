@@ -560,8 +560,7 @@ class WatchProgressPreferences @Inject constructor(
         pendingDeleteKeys: Set<String> = emptySet(),
         lastSuccessfulPushMs: Long? = null,
         profileId: Int = profileManager.activeProfileId.value,
-        removeMissingRemoteEntries: Boolean = true,
-        isNonTraktId: ((String) -> Boolean)? = null
+        removeMissingRemoteEntries: Boolean = true
     ): Boolean {
         var preservedLocalItems = false
         Log.d("WatchProgressPrefs", "mergeRemoteEntries: ${remoteEntries.size} remote entries, profile=$profileId, removeMissing=$removeMissingRemoteEntries")
@@ -578,10 +577,7 @@ class WatchProgressPreferences @Inject constructor(
                     if (localEntry != null && ServerItemRef.isServerId(localEntry.contentId)) {
                         return@forEach
                     }
-                    if (localEntry != null && isNonTraktId != null && isNonTraktId(localEntry.contentId)) {
-                        Log.d("WatchProgressPrefs", "  preserved key=$key (non-Trakt ID: ${localEntry.contentId})")
-                        preservedLocalItems = true
-                    } else if (key in pendingUpsertKeys) {
+                    if (key in pendingUpsertKeys) {
                         Log.d("WatchProgressPrefs", "  preserved pending key=$key")
                         preservedLocalItems = true
                     } else if (localEntry != null && lastSuccessfulPushMs != null && localEntry.lastWatched > lastSuccessfulPushMs) {
@@ -695,31 +691,6 @@ class WatchProgressPreferences @Inject constructor(
             ensureStorageLocked(profileId)
             clearBucketLocked(recentStore(profileId))
             clearBucketLocked(archiveStore(profileId))
-            metadataStore(profileId).edit { preferences ->
-                preferences.remove(watchProgressEntriesKey)
-                preferences.remove(deltaCursorKey)
-                preferences.remove(deltaInitializedKey)
-                preferences[watchProgressStorageVersionKey] = WATCH_PROGRESS_STORAGE_VERSION
-            }
-        }
-    }
-
-    /**
-     * Clear all watch progress entries EXCEPT those with non-Trakt-compatible IDs
-     */
-    suspend fun clearAllPreservingNonTraktIds(
-        profileId: Int = profileManager.activeProfileId.value,
-        isNonTraktId: (String) -> Boolean
-    ) {
-        storageMutex.withLock {
-            ensureStorageLocked(profileId)
-            val current = readBucketsLocked(profileId)
-            val map = mergeWatchProgressBuckets(current.recent, current.archive)
-            val preserved = map.filter { (_, progress) -> isNonTraktId(progress.contentId) }
-            writeBucketsLocked(profileId, current, splitWatchProgressEntries(preserved))
-            if (preserved.isNotEmpty()) {
-                Log.d(TAG, "clearAllPreservingNonTraktIds: preserved ${preserved.size} non-Trakt entries")
-            }
             metadataStore(profileId).edit { preferences ->
                 preferences.remove(watchProgressEntriesKey)
                 preferences.remove(deltaCursorKey)
@@ -965,11 +936,7 @@ class WatchProgressPreferences @Inject constructor(
             lastWatched = lastWatched,
             addonBaseUrl = obj.getString("addonBaseUrl", "addon_base_url"),
             progressPercent = obj.getFloat("progressPercent", "progress_percent"),
-            source = obj.getString("source")?.takeIf { it.isNotBlank() } ?: WatchProgress.SOURCE_LOCAL,
-            traktPlaybackId = obj.getLong("traktPlaybackId", "trakt_playback_id"),
-            traktMovieId = obj.getInt("traktMovieId", "trakt_movie_id"),
-            traktShowId = obj.getInt("traktShowId", "trakt_show_id"),
-            traktEpisodeId = obj.getInt("traktEpisodeId", "trakt_episode_id")
+            source = obj.getString("source")?.takeIf { it.isNotBlank() } ?: WatchProgress.SOURCE_LOCAL
         )
     }
 

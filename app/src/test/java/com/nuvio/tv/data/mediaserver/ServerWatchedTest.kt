@@ -1,7 +1,7 @@
 package com.nuvio.tv.data.mediaserver
 
 import com.nuvio.tv.core.tmdb.TmdbService
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import com.nuvio.tv.domain.repository.AddonRepository
 import com.nuvio.tv.domain.repository.MetaRepository
 import io.mockk.coEvery
@@ -50,8 +50,8 @@ class ServerWatchedTest {
     }
 
     private fun provider() = FakeServerProvider().apply {
-        indexedIds["7"] = TrackingExternalIds(imdb = "tt0111161", tmdb = 278)
-        indexedIds[FakeServerProvider.SHOW_ID] = TrackingExternalIds(imdb = "tt0944947", tmdb = 1399)
+        indexedIds["7"] = MediaExternalIds(imdb = "tt0111161", tmdb = 278)
+        indexedIds[FakeServerProvider.SHOW_ID] = MediaExternalIds(imdb = "tt0944947", tmdb = 1399)
         episodes[1 to 2] = ServerEpisode(itemId = "501", premiereDate = null)
     }
 
@@ -153,14 +153,14 @@ class ServerWatchedTest {
     @Test
     fun trackersGetTheServerTitlesImdbTmdbAndTvdbIds() = runBlocking {
         val provider = provider().apply {
-            indexedIds["8"] = TrackingExternalIds(tvdb = "81189", trakt = 1L)
-            indexedIds["9"] = TrackingExternalIds(trakt = 2L)
+            indexedIds["8"] = MediaExternalIds(tvdb = "81189", trakt = 1L)
+            indexedIds["9"] = MediaExternalIds(trakt = 2L)
         }
         val harness = harness(provider)
         val id = { itemId: String -> ServerItemRef(harness.connection.id, itemId).encode() }
 
-        assertEquals(TrackingExternalIds(imdb = "tt0944947", tmdb = 1399), harness.watched.trackerIds(id(FakeServerProvider.SHOW_ID)))
-        assertEquals(TrackingExternalIds(tvdb = "81189"), harness.watched.trackerIds(id("8")))
+        assertEquals(MediaExternalIds(imdb = "tt0944947", tmdb = 1399), harness.watched.trackerIds(id(FakeServerProvider.SHOW_ID)))
+        assertEquals(MediaExternalIds(tvdb = "81189"), harness.watched.trackerIds(id("8")))
         assertNull(harness.watched.trackerIds(id("9")))
         assertNull(harness.watched.trackerIds(id("unknown")))
         assertNull(harness.watched.trackerIds("tt0111161"))

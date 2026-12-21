@@ -1,6 +1,6 @@
 package com.nuvio.tv.data.mediaserver.silo
 
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import com.nuvio.tv.data.mediaserver.ServerIndexEntry
 import com.nuvio.tv.data.mediaserver.ServerItemRef
 import com.nuvio.tv.data.mediaserver.ServerMediaKind
@@ -305,8 +305,8 @@ internal fun siloKind(type: String): ServerMediaKind? = when (type.trim().lowerc
     else -> null
 }
 
-internal fun CatalogItemWire.externalIds(): TrackingExternalIds {
-    val fromDetail = TrackingExternalIds(
+internal fun CatalogItemWire.externalIds(): MediaExternalIds {
+    val fromDetail = MediaExternalIds(
         imdb = imdbId?.trim()?.lowercase()?.takeIf { IMDB_ID.matches(it) },
         tmdb = tmdbId?.let { LEADING_DIGITS.find(it)?.value?.toLongOrNull() },
         tvdb = tvdbId?.let { LEADING_DIGITS.find(it)?.value }
@@ -315,19 +315,19 @@ internal fun CatalogItemWire.externalIds(): TrackingExternalIds {
 }
 
 /** Silo names items after the id they were first matched with, e.g. movie-tmdb-603 or series-tvdb-121361. */
-internal fun contentIdExternalIds(contentId: String): TrackingExternalIds {
-    val match = CONTENT_ID.matchEntire(contentId.trim()) ?: return TrackingExternalIds()
+internal fun contentIdExternalIds(contentId: String): MediaExternalIds {
+    val match = CONTENT_ID.matchEntire(contentId.trim()) ?: return MediaExternalIds()
     val id = match.groupValues[3]
     return when (match.groupValues[2]) {
-        "tmdb" -> TrackingExternalIds(tmdb = id.toLongOrNull())
-        "tvdb" -> TrackingExternalIds(tvdb = id)
-        "imdb" -> TrackingExternalIds(imdb = id.takeIf { IMDB_ID.matches(it) })
-        else -> TrackingExternalIds()
+        "tmdb" -> MediaExternalIds(tmdb = id.toLongOrNull())
+        "tvdb" -> MediaExternalIds(tvdb = id)
+        "imdb" -> MediaExternalIds(imdb = id.takeIf { IMDB_ID.matches(it) })
+        else -> MediaExternalIds()
     }
 }
 
 /** The content ids Silo would have given a title with [ids], most likely first. */
-internal fun contentIdCandidates(kind: ServerMediaKind, ids: TrackingExternalIds): List<String> {
+internal fun contentIdCandidates(kind: ServerMediaKind, ids: MediaExternalIds): List<String> {
     val tmdb = ids.tmdb?.let { "tmdb-$it" }
     val imdb = ids.imdb?.trim()?.lowercase()?.takeIf { IMDB_ID.matches(it) }?.let { "imdb-$it" }
     val tvdb = ids.tvdb?.trim()?.takeIf { it.all(Char::isDigit) && it.isNotEmpty() }?.let { "tvdb-$it" }

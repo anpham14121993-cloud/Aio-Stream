@@ -4,7 +4,6 @@ import com.nuvio.tv.domain.model.SubtitleFont
 import com.nuvio.tv.data.local.SubtitleOutlineSize
 import androidx.lifecycle.ViewModel
 import androidx.media3.common.util.UnstableApi
-import com.nuvio.tv.core.plugin.PluginManager
 import com.nuvio.tv.data.local.DeviceLocalPlayerPreferences
 import com.nuvio.tv.data.local.LibassRenderScale
 import com.nuvio.tv.data.local.LibassRenderType
@@ -50,7 +49,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -61,7 +59,6 @@ class PlaybackSettingsViewModel @Inject constructor(
     private val deviceLocalPlayerPreferences: DeviceLocalPlayerPreferences,
     private val trailerSettingsDataStore: TrailerSettingsDataStore,
     private val addonRepository: AddonRepository,
-    private val pluginManager: PluginManager,
     private val torrentSettings: TorrentSettings,
     private val torrentService: TorrentService,
     private val serverRepository: com.nuvio.tv.data.mediaserver.ServerRepository
@@ -99,16 +96,6 @@ class PlaybackSettingsViewModel @Inject constructor(
             .map { it.displayName }
             .distinct()
             .sorted()
-    }
-    val enabledPluginNames: Flow<List<String>> = combine(
-        pluginManager.pluginsEnabled,
-        pluginManager.scrapers
-    ) { pluginsEnabled, scrapers ->
-        if (!pluginsEnabled) {
-            emptyList()
-        } else {
-            scrapers.filter { it.enabled }.map { it.name }.distinct().sorted()
-        }
     }
 
     suspend fun setPlayerPreference(preference: PlayerPreference) {
@@ -732,10 +719,6 @@ class PlaybackSettingsViewModel @Inject constructor(
         playerSettingsDataStore.setStreamAutoPlaySelectedAddons(addons)
     }
 
-    suspend fun setStreamAutoPlaySelectedPlugins(plugins: Set<String>) {
-        playerSettingsDataStore.setStreamAutoPlaySelectedPlugins(plugins)
-    }
-
     suspend fun setStreamAutoPlayRegex(regex: String) {
         playerSettingsDataStore.setStreamAutoPlayRegex(regex)
     }
@@ -782,10 +765,6 @@ class PlaybackSettingsViewModel @Inject constructor(
 
     suspend fun setStreamAutoPlayTimeoutSeconds(seconds: Int) {
         playerSettingsDataStore.setStreamAutoPlayTimeoutSeconds(seconds)
-    }
-
-    suspend fun setPluginSearchTimeoutSeconds(seconds: Int) {
-        playerSettingsDataStore.setPluginSearchTimeoutSeconds(seconds)
     }
 
     suspend fun setAddonStreamTimeoutSeconds(seconds: Int) {

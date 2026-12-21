@@ -2,25 +2,21 @@ package com.nuvio.tv.ui.components.posteroptions
 
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.core.tmdb.TmdbService
-import com.nuvio.tv.core.tracking.TrackingMembershipApplyResult
 import com.nuvio.tv.data.local.LayoutPreferenceDataStore
 import com.nuvio.tv.data.mediaserver.ServerItemRef
-import com.nuvio.tv.data.repository.parseContentIds
 import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.LibraryEntryInput
-import com.nuvio.tv.domain.model.LibrarySourceMode
 import com.nuvio.tv.domain.model.Meta
 import com.nuvio.tv.domain.model.MetaPreview
+import com.nuvio.tv.domain.model.parseContentIds
 import com.nuvio.tv.domain.repository.LibraryRepository
 import com.nuvio.tv.domain.repository.MetaRepository
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -129,20 +125,11 @@ data class TitleAlias(val id: String, val type: String) {
     }
 }
 
-/**
- * In the library under its own id or under the alias. Trackers match their entries by every id
- * they know, so only the local library needs the alias.
- */
-@OptIn(ExperimentalCoroutinesApi::class)
+/** In the local library under its own id or under the alias. */
 fun LibraryRepository.isInLibraryOrAlias(itemId: String, itemType: String, alias: TitleAlias?): Flow<Boolean> {
     if (alias == null || alias.sameAs(itemId, itemType)) return isInLibrary(itemId, itemType)
-    return sourceMode.flatMapLatest { mode ->
-        if (mode != LibrarySourceMode.LOCAL) {
-            isInLibrary(itemId, itemType)
-        } else {
-            combine(isInLibrary(itemId, itemType), isInLibrary(alias.id, alias.type)) { own, old -> own || old }
-        }
-    }.distinctUntilChanged()
+    return combine(isInLibrary(itemId, itemType), isInLibrary(alias.id, alias.type)) { own, old -> own || old }
+        .distinctUntilChanged()
 }
 
 /**
@@ -152,12 +139,16 @@ fun LibraryRepository.isInLibraryOrAlias(itemId: String, itemType: String, alias
 suspend fun LibraryRepository.toggleDefaultMerging(
     input: LibraryEntryInput,
     alias: TitleAlias?
-): TrackingMembershipApplyResult {
-    if (alias == null || alias.sameAs(input.itemId, input.itemType)) return toggleDefault(input)
-    if (sourceMode.first() != LibrarySourceMode.LOCAL) return toggleDefault(input)
-    if (!isInLibrary(alias.id, alias.type).first()) return toggleDefault(input)
+) {
+    if (alias == null || alias.sameAs(input.itemId, input.itemType)) {
+        toggleDefault(input)
+        return
+    }
+    if (!isInLibrary(alias.id, alias.type).first()) {
+        toggleDefault(input)
+        return
+    }
     val ownSaved = isInLibrary(input.itemId, input.itemType).first()
     toggleDefault(input.copy(itemId = alias.id, itemType = alias.type))
     if (ownSaved) toggleDefault(input)
-    return TrackingMembershipApplyResult(added = false)
 }

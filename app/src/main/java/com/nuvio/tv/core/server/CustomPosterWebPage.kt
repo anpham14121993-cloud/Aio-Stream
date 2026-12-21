@@ -1,22 +1,13 @@
 package com.nuvio.tv.core.server
 
 import android.content.Context
-import android.content.res.Configuration
 import com.nuvio.tv.R
-import java.util.Locale
+import com.nuvio.tv.core.util.withAppLocale
 
 internal object CustomPosterWebPage {
 
     fun html(rawContext: Context?): String {
-        val context = rawContext?.let { base ->
-            val tag = base.getSharedPreferences("app_locale", Context.MODE_PRIVATE)
-                .getString("locale_tag", null)
-            if (!tag.isNullOrEmpty()) {
-                val config = Configuration(base.resources.configuration)
-                config.setLocale(Locale.forLanguageTag(tag))
-                base.createConfigurationContext(config)
-            } else base
-        }
+        val context = rawContext?.withAppLocale()
 
         val appName = context?.getString(R.string.app_name) ?: "NuvioTV"
         val pageTitle = context?.getString(R.string.web_custom_poster_title) ?: "Custom Poster Source"
@@ -41,7 +32,7 @@ internal object CustomPosterWebPage {
 
         return """
 <!DOCTYPE html>
-<html lang="en">
+<html lang="vi">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">

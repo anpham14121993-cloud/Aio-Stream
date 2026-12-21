@@ -1,6 +1,5 @@
 package com.nuvio.tv.ui.screens.home
 
-import com.nuvio.tv.core.catalog.TrackerListRows
 import com.nuvio.tv.domain.model.CatalogRow
 import com.nuvio.tv.domain.model.ListedTitles
 import com.nuvio.tv.domain.model.MetaPreview
@@ -47,9 +46,8 @@ internal data class HomeListedFilter(
 
     fun hidesFrom(row: CatalogRow, item: MetaPreview): Boolean {
         val listed = titles ?: return false
-        val ownList = TrackerListRows.isListRow(row.addonId)
-        if (hidePlan && listed.isPlanned(item.id) && !(ownList && row.catalogId in listed.planListKeys)) return true
-        return hideWatching && listed.isWatching(item.id) && !(ownList && row.catalogId in listed.watchingListKeys)
+        if (hidePlan && listed.isPlanned(item.id)) return true
+        return hideWatching && listed.isWatching(item.id)
     }
 }
 

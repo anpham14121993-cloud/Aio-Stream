@@ -37,7 +37,6 @@ internal class MdbListRatingsLoader(
         mediaId: String,
         credential: MdbListRatingsCredential
     ): MDBListRatings? {
-        client.checkCredential(credential)
         val key = RequestKey(mediaProvider, mediaType, mediaId, credential)
         val diskKey = "$mediaProvider:$mediaType:$mediaId"
         val deferred = synchronized(lock) {
@@ -69,7 +68,6 @@ internal class MdbListRatingsLoader(
             return diskCached
         }
         val ratings = deferred.await()
-        client.checkCredential(credential)
         return ratings
     }
 
@@ -93,7 +91,6 @@ internal class MdbListRatingsLoader(
     private suspend fun fetchBatch(batch: List<Pair<RequestKey, CompletableDeferred<MDBListRatings?>>>) {
         val first = batch.first().first
         try {
-            client.checkCredential(first.credential)
             val ratings = if (batch.size == 1) {
                 val media = requireNotNull(client.getMedia(first.mediaProvider, first.mediaType, first.mediaId, first.credential))
                 mapOf(first.mediaId to media.toRatings())
@@ -105,7 +102,6 @@ internal class MdbListRatingsLoader(
                         responseId to media.toRatings()
                     }.toMap()
             }
-            client.checkCredential(first.credential)
             synchronized(lock) {
                 batch.forEach { (key, deferred) ->
                     val result = ratings[key.mediaId] ?: MDBListRatings()

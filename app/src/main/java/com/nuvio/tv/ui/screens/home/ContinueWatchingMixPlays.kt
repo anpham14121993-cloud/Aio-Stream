@@ -42,8 +42,7 @@ internal fun withoutMixPlaySeeds(
             position = 1L,
             duration = 1L,
             lastWatched = episode.watchedAt,
-            progressPercent = 100f,
-            traktEpisodeId = null
+            progressPercent = 100f
         )
     }
 }

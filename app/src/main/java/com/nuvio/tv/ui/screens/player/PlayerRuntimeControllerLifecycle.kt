@@ -23,7 +23,6 @@ internal fun PlayerRuntimeController.releasePlayer(
     }
     vs10FlushSeekJob?.cancel()
     vs10FlushSeekJob = null
-    logScrobbleDiagnostic("release_player", "flushPlaybackState=$flushPlaybackState")
 
     // Preserve current subtitle selection across any rebuild. When the user explicitly
     // selected a track, persistedTrackPreference was nulled and the choice lives only
@@ -99,15 +98,13 @@ internal fun PlayerRuntimeController.releasePlayer(
     subtitleTimingRefreshJob = null
     playbackPreparationJob?.cancel()
     playbackPreparationJob = null
-    traktMappingJob?.cancel()
-    traktMappingJob = null
     delayMpvResumeSeekUntilVideoTrack = false
     mpvMediaLoadPrepared = false
     nextEpisodeAutoPlayJob?.cancel()
     nextEpisodeAutoPlayJob = null
     cancelNextEpisodePreload()
-    debridResolveJob?.cancel()
-    debridResolveJob = null
+    streamResolveJob?.cancel()
+    streamResolveJob = null
     stillWatchingPromptJob?.cancel()
     stillWatchingPromptJob = null
     errorRetryJob?.cancel()

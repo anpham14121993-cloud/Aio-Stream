@@ -22,5 +22,3 @@ fun nextRefreshAt(record: CalendarTitleRecord, now: Instant): Instant {
 }
 
 fun CalendarTitleRecord.isDue(now: Instant): Boolean = nextRefreshAtMs <= now.toEpochMilli()
-
-val CALENDAR_TRAKT_REFRESH: Duration = Duration.ofHours(6)

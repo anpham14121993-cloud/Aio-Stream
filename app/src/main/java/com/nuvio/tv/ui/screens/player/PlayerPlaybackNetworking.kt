@@ -230,13 +230,8 @@ internal object PlayerPlaybackNetworking {
         prewarmRequest(url, headers)?.let(prewarmCoordinator::cancel)
     }
 
-    // The chunk client also uses the mutable extension cookie jar. Until its cookie version can
-    // be bound to a warm entry, fall through to normal playback for these authenticated sources.
     internal fun canReusePrewarmFor(url: String, resolvedUrl: String = url): Boolean =
-        listOf(url, resolvedUrl).all { value ->
-            val parsed = value.toHttpUrlOrNull()
-            parsed != null && com.nuvio.tv.NuvioApplication.extensionCookieJar.loadForRequest(parsed).isEmpty()
-        }
+        listOf(url, resolvedUrl).all { value -> value.toHttpUrlOrNull() != null }
 
     internal fun prewarmRequest(url: String?, headers: Map<String, String>?): okhttp3.Request? {
         return try {

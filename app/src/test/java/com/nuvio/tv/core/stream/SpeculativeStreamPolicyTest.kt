@@ -26,7 +26,6 @@ class SpeculativeStreamPolicyTest {
         val started = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Unit>()
         var wait = false
-        override fun setLocalPluginSearchPaused(paused: Boolean) {}
         override fun getStreamsForPrefetch(type: String, videoId: String, season: Int?, episode: Int?) = flow {
             searches.incrementAndGet()
             started.complete(Unit)
@@ -36,8 +35,7 @@ class SpeculativeStreamPolicyTest {
             } finally { cancelled.complete(Unit) }
         }
         override fun getStreamsFromAllAddons(
-            type: String, videoId: String, season: Int?, episode: Int?, forceRefresh: Boolean,
-            priorityBingeGroup: String?, preferredPluginOnly: Boolean, continuePluginOnly: Boolean
+            type: String, videoId: String, season: Int?, episode: Int?, forceRefresh: Boolean
         ) = flow {
             explicit.incrementAndGet()
             emit(NetworkResult.Success(rows))

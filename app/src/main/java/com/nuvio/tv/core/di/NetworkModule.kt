@@ -1,37 +1,24 @@
 package com.nuvio.tv.core.di
 
 import android.content.Context
-import android.util.Log
 import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.core.network.NoDelaySocketFactory
 import com.nuvio.tv.core.network.ReportTransport
 import com.nuvio.tv.data.remote.api.AniSkipApi
 import com.nuvio.tv.data.remote.api.AnimeSkipApi
 import com.nuvio.tv.data.remote.api.AddonApi
-import com.nuvio.tv.data.remote.api.AllDebridApi
 import com.nuvio.tv.data.remote.api.AuthDiagnosticReportApi
 import com.nuvio.tv.data.remote.api.GitHubReleaseApi
 import com.nuvio.tv.data.remote.api.SupportersApi
-import com.nuvio.tv.data.remote.api.TraktApi
 import com.nuvio.tv.data.remote.api.TrailerApi
 import com.nuvio.tv.data.remote.api.IntroDbApi
 import com.nuvio.tv.data.remote.api.ImdbTapframeApi
 import com.nuvio.tv.data.remote.api.MDBListApi
 import com.nuvio.tv.data.remote.api.ParentalGuideApi
 import com.nuvio.tv.data.remote.api.ReportRelayApi
-import com.nuvio.tv.data.remote.api.PremiumizeApi
-import com.nuvio.tv.data.remote.api.RealDebridApi
 import com.nuvio.tv.data.remote.api.SeriesGraphApi
 import com.nuvio.tv.data.remote.api.TmdbApi
-import com.nuvio.tv.data.remote.api.TorboxApi
 import com.nuvio.tv.data.remote.api.UniqueContributionsApi
-import com.nuvio.tv.data.simkl.OkHttpSimklEngine
-import com.nuvio.tv.data.simkl.SimklApiClient
-import com.nuvio.tv.data.simkl.SimklApiConfiguration
-import com.nuvio.tv.data.simkl.SimklAuthError
-import com.nuvio.tv.data.simkl.SimklAuthStorage
-import com.nuvio.tv.data.simkl.defaultSimklApiConfiguration
-import com.nuvio.tv.LocaleCache
 import com.nuvio.tv.core.logging.redactLinksForLog
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -53,17 +40,11 @@ import java.io.File
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Named
 import javax.inject.Singleton
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
-
-private object TraktHttpTrace {
-    private val requestCounter = AtomicLong(0L)
-    fun nextRequestId(): Long = requestCounter.incrementAndGet()
-}
 
 private fun normalizedBaseUrl(rawUrl: String, fallback: String): String {
     val trimmed = rawUrl.trim()
@@ -78,20 +59,7 @@ private fun normalizedBaseUrl(rawUrl: String, fallback: String): String {
  * primary tag is given the highest q-weight; English is appended at q=0.7 as
  * a sensible fallback for addons that don't support the requested locale.
  */
-private fun buildAcceptLanguageHeader(): String {
-    val explicit = LocaleCache.localeTag
-        .takeIf { it.isNotBlank() && it != LocaleCache.UNSET }
-    val primaryTag = (explicit ?: java.util.Locale.getDefault().toLanguageTag())
-        .takeIf { it.isNotBlank() && it != "und" }
-        ?: "en"
-    return if (primaryTag.equals("en", ignoreCase = true) ||
-        primaryTag.startsWith("en-", ignoreCase = true)
-    ) {
-        primaryTag
-    } else {
-        "$primaryTag,en;q=0.7"
-    }
-}
+private fun buildAcceptLanguageHeader(): String = "vi-VN,vi;q=0.9"
 
 /**
  * Masks credentials in a line about to be logged (query keys such as MDBList `apikey`, addon
@@ -247,26 +215,6 @@ object NetworkModule {
         })
         .build()
 
-    @Provides
-    @Singleton
-    @Named("directDebrid")
-    fun provideDirectDebridOkHttpClient(): OkHttpClient =
-        OkHttpClient.Builder()
-            .dns(IPv4FirstDns())
-            .socketFactory(NoDelaySocketFactory)
-            .withSharedDispatcher()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .addInterceptor { chain ->
-                val version = BuildConfig.VERSION_NAME.ifBlank { "dev" }
-                val request = chain.request().newBuilder()
-                    .header("User-Agent", "Nuvio/$version")
-                    .header("Accept-Language", buildAcceptLanguageHeader())
-                    .build()
-                chain.proceed(request)
-            }
-            .build()
-
     /**
      * TLS-validating client for fixed commercial endpoints (TMDB, Trakt).
      * The shared client above disables certificate/hostname validation as a
@@ -308,101 +256,6 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    @Named("simkl")
-    fun provideSimklOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
-        .dns(IPv4FirstDns())
-        .socketFactory(NoDelaySocketFactory)
-        .withSharedDispatcher()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .build()
-
-    @Provides
-    @Singleton
-    fun provideSimklApiConfiguration(): SimklApiConfiguration = defaultSimklApiConfiguration()
-
-    @Provides
-    @Singleton
-    fun provideSimklApiClient(
-        @Named("simkl") okHttpClient: OkHttpClient,
-        configuration: SimklApiConfiguration,
-        storage: SimklAuthStorage
-    ): SimklApiClient = SimklApiClient(
-        engine = OkHttpSimklEngine(okHttpClient),
-        configuration = configuration,
-        authorization = storage::authorization,
-        onUnauthorized = { authorization ->
-            storage.clearAuth(
-                error = SimklAuthError.AUTHORIZATION_REVOKED,
-                scope = authorization.scope,
-                expectedAccessToken = authorization.accessToken
-            )
-        }
-    )
-
-    @Provides
-    @Singleton
-    @Named("trakt")
-    fun provideTraktOkHttpClient(
-        @Named("validated") okHttpClient: OkHttpClient
-    ): OkHttpClient = okHttpClient.newBuilder()
-        .addInterceptor { chain ->
-            val request = chain.request()
-            val version = BuildConfig.VERSION_NAME.ifBlank { "dev" }
-            val newRequest = request.newBuilder()
-                .header("Content-Type", "application/json")
-                .header("User-Agent", "Nuvio/$version")
-                .header("trakt-api-key", BuildConfig.TRAKT_CLIENT_ID)
-                .header("trakt-api-version", "2")
-                .build()
-
-            if (!BuildConfig.DEBUG) {
-                return@addInterceptor chain.proceed(newRequest)
-            }
-
-            val requestId = TraktHttpTrace.nextRequestId()
-            val target = buildString {
-                append(newRequest.url.encodedPath)
-                newRequest.url.encodedQuery?.let { query ->
-                    append('?')
-                    append(query)
-                }
-            }
-            val startNs = System.nanoTime()
-            Log.d("TraktHttp", "REQ #$requestId ${newRequest.method} $target")
-
-            try {
-                val response = chain.proceed(newRequest)
-                val durationMs = (System.nanoTime() - startNs) / 1_000_000L
-                val retryAfter = response.header("Retry-After")
-                val rateLimit = response.header("X-Ratelimit")
-                val page = response.header("X-Pagination-Page")
-                val pageCount = response.header("X-Pagination-Page-Count")
-                val pageInfo = if (page != null || pageCount != null) {
-                    " page=${page ?: "-"} pageCount=${pageCount ?: "-"}"
-                } else {
-                    ""
-                }
-                val retryInfo = retryAfter?.let { " retryAfter=${it}s" } ?: ""
-                val rateInfo = rateLimit?.let { " rate=$it" } ?: ""
-                Log.d(
-                    "TraktHttp",
-                    "RES #$requestId ${response.code} ${newRequest.method} $target ${durationMs}ms$retryInfo$pageInfo$rateInfo"
-                )
-                response
-            } catch (error: Exception) {
-                val durationMs = (System.nanoTime() - startNs) / 1_000_000L
-                Log.w(
-                    "TraktHttp",
-                    "ERR #$requestId ${newRequest.method} $target ${durationMs}ms ${error.javaClass.simpleName}: ${error.message}"
-                )
-                throw error
-            }
-        }
-        .build()
-
-    @Provides
-    @Singleton
     fun provideRetrofit(
         @Named("addonPermissive") okHttpClient: OkHttpClient,
         moshi: Moshi
@@ -432,103 +285,13 @@ object NetworkModule {
 
     @Provides
     @Singleton
-    @Named("trakt")
-    fun provideTraktRetrofit(
-        @Named("trakt") okHttpClient: OkHttpClient,
-        moshi: Moshi
-    ): Retrofit =
-        Retrofit.Builder()
-            .baseUrl(BuildConfig.TRAKT_API_URL.ifBlank { "https://api.trakt.tv/" })
-            .client(okHttpClient)
-            .addConverterFactory(MoshiConverterFactory.create(moshi))
-            .build()
-
-    @Provides
-    @Singleton
     fun provideAddonApi(retrofit: Retrofit): AddonApi =
         retrofit.create(AddonApi::class.java)
 
     @Provides
     @Singleton
-    @Named("torbox")
-    fun provideTorboxRetrofit(
-        @Named("directDebrid") okHttpClient: OkHttpClient,
-        moshi: Moshi
-    ): Retrofit =
-        Retrofit.Builder()
-            .baseUrl("https://api.torbox.app/")
-            .client(okHttpClient)
-            .addConverterFactory(MoshiConverterFactory.create(moshi))
-            .build()
-
-    @Provides
-    @Singleton
-    fun provideTorboxApi(@Named("torbox") retrofit: Retrofit): TorboxApi =
-        retrofit.create(TorboxApi::class.java)
-
-    @Provides
-    @Singleton
-    @Named("realdebrid")
-    fun provideRealDebridRetrofit(
-        @Named("directDebrid") okHttpClient: OkHttpClient,
-        moshi: Moshi
-    ): Retrofit =
-        Retrofit.Builder()
-            .baseUrl("https://api.real-debrid.com/rest/1.0/")
-            .client(okHttpClient)
-            .addConverterFactory(MoshiConverterFactory.create(moshi))
-            .build()
-
-    @Provides
-    @Singleton
-    fun provideRealDebridApi(@Named("realdebrid") retrofit: Retrofit): RealDebridApi =
-        retrofit.create(RealDebridApi::class.java)
-
-    @Provides
-    @Singleton
-    @Named("alldebrid")
-    fun provideAllDebridRetrofit(
-        @Named("directDebrid") okHttpClient: OkHttpClient,
-        moshi: Moshi
-    ): Retrofit =
-        Retrofit.Builder()
-            .baseUrl("https://api.alldebrid.com/")
-            .client(okHttpClient)
-            .addConverterFactory(MoshiConverterFactory.create(moshi))
-            .build()
-
-    @Provides
-    @Singleton
-    fun provideAllDebridApi(@Named("alldebrid") retrofit: Retrofit): AllDebridApi =
-        retrofit.create(AllDebridApi::class.java)
-
-    @Provides
-    @Singleton
-    @Named("premiumize")
-    fun providePremiumizeRetrofit(
-        @Named("directDebrid") okHttpClient: OkHttpClient,
-        moshi: Moshi
-    ): Retrofit =
-        Retrofit.Builder()
-            .baseUrl("https://www.premiumize.me/")
-            .client(okHttpClient)
-            .addConverterFactory(MoshiConverterFactory.create(moshi))
-            .build()
-
-    @Provides
-    @Singleton
-    fun providePremiumizeApi(@Named("premiumize") retrofit: Retrofit): PremiumizeApi =
-        retrofit.create(PremiumizeApi::class.java)
-
-    @Provides
-    @Singleton
     fun provideTmdbApi(@Named("tmdb") retrofit: Retrofit): TmdbApi =
         retrofit.create(TmdbApi::class.java)
-
-    @Provides
-    @Singleton
-    fun provideTraktApi(@Named("trakt") retrofit: Retrofit): TraktApi =
-        retrofit.create(TraktApi::class.java)
 
     @Provides
     @Singleton

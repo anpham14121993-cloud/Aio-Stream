@@ -95,9 +95,6 @@ class ScoutMixLibrary @Inject constructor(
             .first { it !is NetworkResult.Loading }
         val meta = (result as? NetworkResult.Success)?.data ?: return@withTimeoutOrNull null
         val state = shufflePlayback.observe(profileId, meta.id, meta.apiType).first()
-        val elsewhere = meta.videos.filter { video ->
-            video.episode?.let { watchProgress.isWatchedByVideoId(video.id, it) } == true
-        }.mapNotNull { video -> video.season?.let { season -> video.episode?.let { season to it } } }.toSet()
-        ScoutMixEpisodes(meta, state.watched + elsewhere, state.progress)
+        ScoutMixEpisodes(meta, state.watched, state.progress)
     }
 }

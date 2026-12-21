@@ -3,8 +3,6 @@ package com.nuvio.tv.core.streams
 import com.nuvio.tv.domain.model.Addon
 import com.nuvio.tv.domain.model.AddonResource
 import com.nuvio.tv.domain.model.Meta
-import com.nuvio.tv.domain.model.RepositoryType
-import com.nuvio.tv.domain.model.ScraperInfo
 import com.nuvio.tv.domain.model.Stream
 import com.nuvio.tv.domain.model.Video
 import io.mockk.every
@@ -49,18 +47,6 @@ class PlaybackAvailabilityTest {
     }
 
     @Test
-    fun `plugins honor enabled state and existing type aliases for both runtimes`() {
-        for (runtime in RepositoryType.entries) {
-            val scraper = scraper().copy(type = runtime, supportedTypes = listOf("tv"))
-            val available = PlaybackAvailability(scrapers = listOf(scraper))
-            assertTrue(available.canStream("series", "tt123:1:1"))
-            assertTrue(available.canStream("other", "channel:1"))
-            assertFalse(available.canStream("movie", "tt123"))
-            assertFalse(available.copy(scrapers = listOf(scraper.copy(enabled = false))).canStream("series", "tt123:1:1"))
-        }
-    }
-
-    @Test
     fun `embedded streams allow only the matching video without installed sources`() {
         val video = video()
         val available = PlaybackAvailability()
@@ -86,12 +72,6 @@ class PlaybackAvailabilityTest {
         id = "addon", name = "Addon", version = "1", description = null, logo = null,
         baseUrl = "https://example.com", catalogs = emptyList(), types = emptyList(),
         resources = listOf(AddonResource("stream", listOf("movie"), listOf("tt")))
-    )
-
-    private fun scraper() = ScraperInfo(
-        id = "scraper", name = "Scraper", description = "", version = "1", filename = "scraper.js",
-        supportedTypes = listOf("movie"), enabled = true, manifestEnabled = true, logo = null,
-        contentLanguage = emptyList(), repositoryId = "repo", formats = null
     )
 
     private fun video() = Video(

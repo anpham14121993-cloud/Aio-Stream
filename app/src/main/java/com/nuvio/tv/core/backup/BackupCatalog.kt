@@ -36,7 +36,6 @@ object BackupCatalog {
         profile("experience_settings", skipKeys = setOf("essential_chosen")),
         profile("player_settings"),
         profile("stream_badge_settings"),
-        profile("plugin_settings"),
         profile("trailer_settings", deviceKeys = setOf("trailer_allow_4k")),
         profile("tmdb_settings"),
         profile("mdblist_settings"),
@@ -51,9 +50,7 @@ object BackupCatalog {
         profile("scout_mixes"),
         profile("scout_ask"),
         profile("animeskip_settings"),
-        profile("wetrakr_settings"),
         BackupStoreSpec(BackupStoreKind.PROFILE_STORE, "addon_preferences", BackupPart.SECRETS),
-        BackupStoreSpec(BackupStoreKind.PROFILE_STORE, "trakt_auth_store", BackupPart.SECRETS),
         BackupStoreSpec(BackupStoreKind.PROFILE_STORE, "audio_delay_route_preference", BackupPart.DEVICE),
 
         history(BackupHistory.LIBRARY, "library_delta_cursor", "library_delta_initialized"),
@@ -86,17 +83,11 @@ object BackupCatalog {
         BackupStoreSpec(BackupStoreKind.PREFS, "network_dns", BackupPart.SETTINGS),
         BackupStoreSpec(BackupStoreKind.PREFS, "nuvio_tv_autosync", BackupPart.SETTINGS),
         BackupStoreSpec(BackupStoreKind.PREFS, "app_icon", BackupPart.SETTINGS),
-        BackupStoreSpec(BackupStoreKind.PREFS, "app_locale", BackupPart.SETTINGS),
         BackupStoreSpec(BackupStoreKind.PREFS, "server_configuration", BackupPart.SECRETS),
         BackupStoreSpec(BackupStoreKind.PREFS, "image_performance", BackupPart.DEVICE),
         BackupStoreSpec(BackupStoreKind.PREFS, "watch_party_friends", BackupPart.SECRETS),
-        BackupStoreSpec(BackupStoreKind.PREFS, "real_debrid_tokens", BackupPart.SECRETS),
-        BackupStoreSpec(BackupStoreKind.PREFS, "nuvio_simkl_auth", BackupPart.SECRETS),
         BackupStoreSpec(BackupStoreKind.PREFS, BackupSupporter.STORE, BackupPart.SECRETS),
 
-        BackupStoreSpec(BackupStoreKind.PROTECTED, "floppy_auth", BackupPart.SECRETS, keyAlias = "com.nuvio.tv.floppy.credentials.v1"),
-        BackupStoreSpec(BackupStoreKind.PROTECTED, "mdblist_auth", BackupPart.SECRETS, keyAlias = "com.nuvio.tv.mdblist.credentials.v1"),
-        BackupStoreSpec(BackupStoreKind.PROTECTED, "wetrakr_auth", BackupPart.SECRETS, keyAlias = "com.nuvio.tv.wetrakr.credentials.v1"),
         BackupStoreSpec(BackupStoreKind.PROTECTED, "scout_ask_keys", BackupPart.SECRETS, keyAlias = "scout_ask_keys_v1"),
 
         BackupStoreSpec(BackupStoreKind.FILE, "scout_taste", BackupPart.SETTINGS, filePrefix = "scout/taste")

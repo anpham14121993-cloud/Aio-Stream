@@ -2,7 +2,6 @@ package com.nuvio.tv.ui.screens.player
 
 import com.nuvio.tv.core.player.DolbyVisionConversionStats
 import com.nuvio.tv.core.player.DoviBridge
-import com.nuvio.tv.data.repository.AddonEventDispatcher
 import android.content.Context
 import android.os.Debug
 import androidx.lifecycle.SavedStateHandle
@@ -15,14 +14,7 @@ import java.net.URI
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.media3.exoplayer.ExoPlayer
-import com.nuvio.tv.core.debrid.DirectDebridResolver
-import com.nuvio.tv.core.debrid.DirectDebridStreamPreparer
-import com.nuvio.tv.core.cloud.CloudLibraryPlaybackSessionStore
-import com.nuvio.tv.core.cloud.CloudLibraryPlaybackProgressStore
-import com.nuvio.tv.core.cloud.CloudLibraryRepository
-import com.nuvio.tv.core.plugin.PluginManager
 import com.nuvio.tv.core.player.StreamAutoPlayPolicy
-import com.nuvio.tv.core.tracking.TrackingScrobbleCoordinator
 import com.nuvio.tv.core.torrent.TorrentService
 import com.nuvio.tv.core.torrent.TorrentSettings
 import com.nuvio.tv.data.local.AudioDelayRouteDataStore
@@ -34,7 +26,6 @@ import com.nuvio.tv.data.local.StreamBadgeSettingsDataStore
 import com.nuvio.tv.data.repository.ParentalGuideRepository
 import com.nuvio.tv.data.repository.MDBListRepository
 import com.nuvio.tv.data.repository.SkipIntroRepository
-import com.nuvio.tv.data.repository.TraktEpisodeMappingService
 import com.nuvio.tv.domain.repository.AddonRepository
 import com.nuvio.tv.domain.repository.MetaRepository
 import com.nuvio.tv.domain.repository.StreamRepository
@@ -43,12 +34,9 @@ import com.nuvio.tv.core.tmdb.TmdbService
 import com.nuvio.tv.core.tmdb.TmdbMetadataService
 import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.data.local.TmdbSettingsDataStore
-import com.nuvio.tv.data.local.TraktAuthDataStore
-import com.nuvio.tv.data.local.TraktSettingsDataStore
 import com.nuvio.tv.data.local.TrailerSettingsDataStore
 import com.nuvio.tv.data.local.WatchedSeriesStateHolder
 import com.nuvio.tv.data.mediaserver.ServerThumbnailSource
-import com.nuvio.tv.data.repository.TraktRelatedService
 import com.nuvio.tv.data.trailer.TrailerService
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -66,12 +54,8 @@ class PlayerViewModel @Inject constructor(
     private val metaRepository: MetaRepository,
     private val streamRepository: StreamRepository,
     private val addonRepository: AddonRepository,
-    private val pluginManager: PluginManager,
     private val subtitleRepository: com.nuvio.tv.domain.repository.SubtitleRepository,
     private val parentalGuideRepository: ParentalGuideRepository,
-    private val trackingScrobbleCoordinator: TrackingScrobbleCoordinator,
-    private val addonEventDispatcher: AddonEventDispatcher,
-    private val traktEpisodeMappingService: TraktEpisodeMappingService,
     private val skipIntroRepository: SkipIntroRepository,
     private val playerSettingsDataStore: PlayerSettingsDataStore,
     private val deviceLocalPlayerPreferences: DeviceLocalPlayerPreferences,
@@ -94,17 +78,7 @@ class PlayerViewModel @Inject constructor(
     private val trailerPlayerPool: com.nuvio.tv.core.player.TrailerPlayerPool,
     private val trailerService: TrailerService,
     private val trailerSettingsDataStore: TrailerSettingsDataStore,
-    private val traktRelatedService: TraktRelatedService,
-    private val traktAuthDataStore: TraktAuthDataStore,
-    private val traktSettingsDataStore: TraktSettingsDataStore,
-    private val simklRelatedService: com.nuvio.tv.data.simkl.SimklRelatedService,
-    private val simklAuthRepository: com.nuvio.tv.data.simkl.SimklAuthRepository,
-    private val directDebridResolver: DirectDebridResolver,
     private val youTubeStreamResolver: com.nuvio.tv.core.streams.YouTubeStreamResolver,
-    private val directDebridStreamPreparer: DirectDebridStreamPreparer,
-    private val cloudLibraryRepository: CloudLibraryRepository,
-    private val cloudPlaybackProgressStore: CloudLibraryPlaybackProgressStore,
-    private val cloudPlaybackSessionStore: CloudLibraryPlaybackSessionStore,
     private val streamBadgePresentation: com.nuvio.tv.core.streams.StreamBadgePresentation,
     private val debridSettingsDataStore: com.nuvio.tv.data.local.DebridSettingsDataStore,
     private val playbackIssueReportRepository: com.nuvio.tv.data.repository.PlaybackIssueReportRepository,
@@ -115,7 +89,6 @@ class PlayerViewModel @Inject constructor(
     private val tvRecommendationManager: com.nuvio.tv.core.recommendations.TvRecommendationManager,
     private val serverPlayback: com.nuvio.tv.data.mediaserver.ServerPlayback,
     private val serverStreams: com.nuvio.tv.data.mediaserver.ServerStreams,
-    private val thumbnailCopyDebrid: com.nuvio.tv.core.debrid.ThumbnailCopyDebrid,
     profileManager: com.nuvio.tv.core.profile.ProfileManager,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
@@ -137,12 +110,8 @@ class PlayerViewModel @Inject constructor(
         streamRepository = streamRepository,
         prefetchSelectionSupplier = prefetchSelectionSupplier,
         addonRepository = addonRepository,
-        pluginManager = pluginManager,
         subtitleRepository = subtitleRepository,
         parentalGuideRepository = parentalGuideRepository,
-        trackingScrobbleCoordinator = trackingScrobbleCoordinator,
-        addonEventDispatcher = addonEventDispatcher,
-        traktEpisodeMappingService = traktEpisodeMappingService,
         skipIntroRepository = skipIntroRepository,
         playerSettingsDataStore = playerSettingsDataStore,
         deviceLocalPlayerPreferences = deviceLocalPlayerPreferences,
@@ -159,12 +128,7 @@ class PlayerViewModel @Inject constructor(
         tmdbService = tmdbService,
         tmdbMetadataService = tmdbMetadataService,
         tmdbSettingsDataStore = tmdbSettingsDataStore,
-        directDebridResolver = directDebridResolver,
         youTubeStreamResolver = youTubeStreamResolver,
-        directDebridStreamPreparer = directDebridStreamPreparer,
-        cloudLibraryRepository = cloudLibraryRepository,
-        cloudPlaybackProgressStore = cloudPlaybackProgressStore,
-        cloudPlaybackSessionStore = cloudPlaybackSessionStore,
         streamBadgePresentation = streamBadgePresentation,
         debridSettingsDataStore = debridSettingsDataStore,
         playbackIssueReportRepository = playbackIssueReportRepository,
@@ -187,11 +151,6 @@ class PlayerViewModel @Inject constructor(
         tmdbSettingsDataStore = tmdbSettingsDataStore,
         mdbListRepository = mdbListRepository,
         mdbListSettingsDataStore = mdbListSettingsDataStore,
-        traktRelatedService = traktRelatedService,
-        traktAuthDataStore = traktAuthDataStore,
-        traktSettingsDataStore = traktSettingsDataStore,
-        simklRelatedService = simklRelatedService,
-        simklAuthRepository = simklAuthRepository,
         layoutPreferenceDataStore = layoutPreferenceDataStore,
         watchProgressRepository = watchProgressRepository,
         watchedSeriesStateHolder = watchedSeriesStateHolder,
@@ -213,12 +172,6 @@ class PlayerViewModel @Inject constructor(
                 .map { it.isPlaying || it.isBuffering }
                 .distinctUntilChanged()
                 .collect { active -> screensaverController.setPlaybackActive(active) }
-        }
-        viewModelScope.launch {
-            controller.uiState
-                .map { it.currentStreamInfoHash }
-                .distinctUntilChanged()
-                .collect { thumbnailCopyDebrid.notePlaying(it) }
         }
         viewModelScope.launch(Dispatchers.IO) {
             com.nuvio.tv.core.performance.ArtCompileStatus.logOnce(context, PlayerRuntimeController.TAG)
@@ -1022,7 +975,7 @@ class PlayerViewModel @Inject constructor(
     fun currentStreamMimeType(): String? = controller.currentStreamMimeType
 
     /** The source list as copies for a 4K or Usenet title's thumbnails. */
-    internal fun thumbnailCopySources(): ThumbnailCopySources = ThumbnailCopySources(controller, thumbnailCopyDebrid)
+    internal fun thumbnailCopySources(): ThumbnailCopySources = ThumbnailCopySources(controller)
 
     /** The media server's own seek thumbnails for [url] when it is a server stream. */
     fun serverThumbnails(url: String?): ServerThumbnailSource? = serverPlayback.thumbnails(url)
@@ -1207,7 +1160,6 @@ class PlayerViewModel @Inject constructor(
             return
         }
         val contentId = controller.contentId
-            ?: controller.cloudPlaybackContext?.item?.stableKey
             ?: run {
             onResult(false)
             return
@@ -1270,7 +1222,6 @@ class PlayerViewModel @Inject constructor(
                     resumePositionMs = resumePositionMs,
                     subtitles = cachedSubtitles,
                     nextEpisodeSnapshot = nextEpisodeSnapshot,
-                    cloudSessionToken = controller.cloudSessionToken,
                     context = activityContext
                 )
             } catch (_: Exception) {

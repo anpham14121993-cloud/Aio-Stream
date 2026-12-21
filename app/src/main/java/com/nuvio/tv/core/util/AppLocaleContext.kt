@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import java.util.Locale
 
-private val VIETNAMESE_LOCALE = Locale.forLanguageTag("vi-VN")
+val VIETNAMESE_LOCALE: Locale = Locale.forLanguageTag("vi-VN")
 
 /**
  * Pins the application interface strictly to Vietnamese (`vi-VN`).
@@ -15,5 +15,6 @@ fun processLocale(@Suppress("UNUSED_PARAMETER") tag: String?, @Suppress("UNUSED_
 fun Context.withAppLocale(): Context {
     val configuration = Configuration(resources.configuration)
     configuration.setLocale(VIETNAMESE_LOCALE)
+    configuration.setLayoutDirection(VIETNAMESE_LOCALE)
     return createConfigurationContext(configuration)
 }

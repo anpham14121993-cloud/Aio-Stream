@@ -148,8 +148,7 @@ class ServerPlaybackTest {
             regexPattern = "",
             source = StreamAutoPlaySource.INSTALLED_ADDONS_ONLY,
             installedAddonNames = emptySet(),
-            selectedAddons = emptySet(),
-            selectedPlugins = setOf("Some plugin")
+            selectedAddons = emptySet()
         )
         assertEquals(stream, selected)
     }

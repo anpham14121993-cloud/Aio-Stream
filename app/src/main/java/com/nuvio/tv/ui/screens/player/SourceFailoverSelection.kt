@@ -2,7 +2,6 @@ package com.nuvio.tv.ui.screens.player
 
 import com.nuvio.tv.core.player.thumbnail.CopyChoice
 import com.nuvio.tv.domain.model.Stream
-import com.nuvio.tv.domain.model.StreamDebridCacheState
 
 /**
  * Which list entry the player may switch to on its own when a source fails.
@@ -27,18 +26,10 @@ internal object SourceFailoverSelection {
         if (stream.isExternal()) return false
         if (isUsenet(stream)) return false
         if (stream.serverTarget != null) return true
-        when (stream.debridCacheStatus?.state) {
-            null, StreamDebridCacheState.CACHED -> Unit
-            StreamDebridCacheState.CHECKING,
-            StreamDebridCacheState.NOT_CACHED,
-            StreamDebridCacheState.UNKNOWN -> return false
-        }
-        if (!stream.isDirectDebrid()) {
-            if (stream.isTorrent()) return false
-            val url = stream.getStreamUrl()?.trim() ?: return false
-            if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
-                return false
-            }
+        if (stream.isTorrent()) return false
+        val url = stream.getStreamUrl()?.trim() ?: return false
+        if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+            return false
         }
         val resolve = stream.clientResolve
         if (resolve != null) {

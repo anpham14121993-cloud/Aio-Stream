@@ -57,7 +57,6 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.nuvio.tv.ui.components.NuvioDialog
-import com.nuvio.tv.data.local.WatchProgressSource
 
 @Composable
 fun MDBListSettingsContent(
@@ -66,27 +65,9 @@ fun MDBListSettingsContent(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showApiKeyDialog by remember { mutableStateOf(false) }
-    var showWatchProgressDialog by remember { mutableStateOf(false) }
     val notSetLabel = stringResource(R.string.mdblist_not_set)
-    // Hoisted at composable scope on purpose: the formatter below is a plain
-    // function type, so a composable-only call cannot be made from inside it.
-    // This mirrors the tracking settings screen, where the picker's other
-    // entry point lives.
-    val strWatchProgressTrakt = stringResource(R.string.trakt_watch_progress_source_trakt)
-    val strWatchProgressNuvio = stringResource(R.string.trakt_watch_progress_source_nuvio)
-    val strWatchProgressMdbList = stringResource(R.string.trakt_watch_progress_source_mdblist)
-    val strWatchProgressSimkl = stringResource(R.string.simkl_name)
-    val watchProgressFormatter: (WatchProgressSource) -> String = { source ->
-        when (source) {
-            WatchProgressSource.TRAKT -> strWatchProgressTrakt
-            WatchProgressSource.SIMKL -> strWatchProgressSimkl
-            WatchProgressSource.NUVIO_SYNC -> strWatchProgressNuvio
-            WatchProgressSource.MDBLIST -> strWatchProgressMdbList
-            WatchProgressSource.WETRAKR -> "WeTrakr"
-        }
-    }
 
-    LaunchedEffect(uiState.enabled, uiState.apiKey, uiState.isConnected) {
+    LaunchedEffect(uiState.enabled, uiState.apiKey) {
         viewModel.refreshAccount()
     }
 
@@ -133,10 +114,7 @@ fun MDBListSettingsContent(
                     SettingsActionRow(
                         title = stringResource(R.string.mdblist_api_key_title),
                         subtitle = stringResource(R.string.mdblist_ratings_credentials_subtitle),
-                        value = maskApiKey(uiState.apiKey, stringResource(
-                            if (uiState.isConnected) R.string.mdblist_ratings_connected_account
-                            else R.string.mdblist_not_set
-                        )),
+                        value = maskApiKey(uiState.apiKey, notSetLabel),
                         onClick = { showApiKeyDialog = true },
                         enabled = uiState.enabled
                     )
@@ -148,7 +126,7 @@ fun MDBListSettingsContent(
                         subtitle = stringResource(R.string.mdblist_account_subtitle),
                         value = uiState.username ?: notSetLabel,
                         onClick = { viewModel.refreshAccount() },
-                        enabled = uiState.enabled || uiState.isConnected,
+                        enabled = uiState.enabled,
                         trailingIcon = null
                     )
                 }
@@ -161,7 +139,7 @@ fun MDBListSettingsContent(
                             stringResource(if (supporter) R.string.mdblist_plan_supporter else R.string.mdblist_plan_free)
                         } ?: notSetLabel,
                         onClick = { viewModel.refreshAccount() },
-                        enabled = uiState.enabled || uiState.isConnected,
+                        enabled = uiState.enabled,
                         trailingIcon = null
                     )
                 }
@@ -174,18 +152,8 @@ fun MDBListSettingsContent(
                         subtitle = stringResource(R.string.mdblist_requests_subtitle),
                         value = if (used != null && limit != null) "" + used + " / " + limit else notSetLabel,
                         onClick = { viewModel.refreshAccount() },
-                        enabled = uiState.enabled || uiState.isConnected,
+                        enabled = uiState.enabled,
                         trailingIcon = null
-                    )
-                }
-
-                item(key = "mdblist_watch_progress") {
-                    SettingsActionRow(
-                        title = stringResource(R.string.trakt_watch_progress_title),
-                        subtitle = stringResource(R.string.trakt_watch_progress_subtitle),
-                        value = watchProgressFormatter(uiState.watchProgressSource),
-                        onClick = { showWatchProgressDialog = true },
-                        enabled = uiState.enabled || uiState.isConnected
                     )
                 }
 
@@ -243,30 +211,6 @@ fun MDBListSettingsContent(
             SettingsVerticalScrollIndicators(state = mdbListState)
             }
         }
-    }
-
-    if (showWatchProgressDialog) {
-        SettingsSingleChoiceDialog(
-            title = stringResource(R.string.trakt_watch_progress_dialog_title),
-            subtitle = stringResource(R.string.trakt_watch_progress_dialog_subtitle),
-            options = listOfNotNull(
-                SettingsPickerOption(WatchProgressSource.TRAKT, stringResource(R.string.trakt_watch_progress_source_trakt)),
-                SettingsPickerOption(WatchProgressSource.NUVIO_SYNC, stringResource(R.string.trakt_watch_progress_source_nuvio)),
-                if (uiState.isConnected || uiState.watchProgressSource == WatchProgressSource.MDBLIST) {
-                    SettingsPickerOption(WatchProgressSource.MDBLIST, stringResource(R.string.trakt_watch_progress_source_mdblist))
-                } else {
-                    null
-                }
-            ),
-            selectedValue = uiState.watchProgressSource,
-            onOptionSelected = { source ->
-                viewModel.onWatchProgressSourceSelected(source)
-                showWatchProgressDialog = false
-            },
-            onDismiss = { showWatchProgressDialog = false },
-            width = 620.dp,
-            maxHeight = 320.dp
-        )
     }
 
     if (showApiKeyDialog) {

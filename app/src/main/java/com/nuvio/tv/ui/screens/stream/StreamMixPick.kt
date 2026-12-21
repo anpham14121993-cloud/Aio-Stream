@@ -14,6 +14,5 @@ internal fun PlayerSettings.forMixPick(pickForMe: Boolean): PlayerSettings =
         streamAutoPlayMode = StreamAutoPlayMode.FIRST_STREAM,
         streamAutoPlaySource = StreamAutoPlaySource.ALL_SOURCES,
         streamAutoPlaySelectedAddons = emptySet(),
-        streamAutoPlaySelectedPlugins = emptySet(),
         streamAutoPlayRegex = ""
     )

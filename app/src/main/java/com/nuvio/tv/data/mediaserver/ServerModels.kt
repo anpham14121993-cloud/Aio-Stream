@@ -1,6 +1,6 @@
 package com.nuvio.tv.data.mediaserver
 
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.Meta
 import com.nuvio.tv.domain.model.MetaPreview
@@ -184,12 +184,12 @@ data class ServerPage<T>(
 
 data class ServerTitle(
     val preview: MetaPreview,
-    val externalIds: TrackingExternalIds = TrackingExternalIds()
+    val externalIds: MediaExternalIds = MediaExternalIds()
 )
 
 data class ServerItemDetails(
     val meta: Meta,
-    val externalIds: TrackingExternalIds,
+    val externalIds: MediaExternalIds,
     val userStates: List<ServerUserState> = emptyList()
 )
 

@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -57,8 +56,7 @@ internal class ContinueWatchingMetaStore(private val dir: File) {
 private const val CW_META_SAVE_DELAY_MS = 5_000L
 
 private suspend fun HomeViewModel.cwMetaStoreContext(profileId: Int): String {
-    val source = runCatching { traktSettingsDataStore.watchProgressSource.first() }.getOrNull()
-    return "$profileId|$source|${com.nuvio.tv.LocaleCache.localeTag}|$externalMetaPrefetchEnabled"
+    return "$profileId|local|${com.nuvio.tv.LocaleCache.localeTag}|$externalMetaPrefetchEnabled"
 }
 
 /** Reads the active profile's saved details into the in-memory cache once per profile and settings. */

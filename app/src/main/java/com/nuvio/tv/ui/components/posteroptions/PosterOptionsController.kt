@@ -1,18 +1,13 @@
 package com.nuvio.tv.ui.components.posteroptions
 
 import android.util.Log
-import com.nuvio.tv.core.tracking.TrackingMembershipRemovalConfirmation
-import com.nuvio.tv.core.tracking.mergeTrackingMembershipWithTabs
-import com.nuvio.tv.core.tracking.toggleTrackingMembershipSelection
 import com.nuvio.tv.data.local.WatchedSeriesStateHolder
-import com.nuvio.tv.data.repository.parseContentIds
 import com.nuvio.tv.domain.model.LibraryEntryInput
-import com.nuvio.tv.domain.model.LibrarySourceMode
-import com.nuvio.tv.domain.model.ListMembershipChanges
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.Video
 import com.nuvio.tv.domain.model.WatchProgress
 import com.nuvio.tv.domain.model.isSeriesLikeType
+import com.nuvio.tv.domain.model.parseContentIds
 import com.nuvio.tv.domain.repository.LibraryRepository
 import com.nuvio.tv.domain.repository.MetaRepository
 import com.nuvio.tv.domain.repository.WatchProgressRepository
@@ -20,11 +15,10 @@ import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
@@ -55,50 +49,12 @@ class PosterOptionsController @Inject constructor(
     private var scope: CoroutineScope? = null
     private var bound = false
     private var showJob: kotlinx.coroutines.Job? = null
-    private var pendingMembershipChanges: ListMembershipChanges? = null
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun bind(scope: CoroutineScope) {
         if (bound) return
         bound = true
         this.scope = scope
-
-        libraryRepository.sourceMode
-            .distinctUntilChanged()
-            .onEach { mode ->
-                _state.update { current ->
-                    val resetPicker = mode == LibrarySourceMode.LOCAL
-                    if (resetPicker) {
-                        current.copy(
-                            librarySourceMode = mode,
-                            listPickerActive = false,
-                            listPickerPending = false,
-                            listPickerError = null,
-                            listPickerTitle = null,
-                            listPickerContentType = null,
-                            listPickerMembership = emptyMap()
-                        )
-                    } else {
-                        current.copy(librarySourceMode = mode)
-                    }
-                }
-            }
-            .launchIn(scope)
-
-        libraryRepository.membershipListTabs
-            .distinctUntilChanged()
-            .onEach { tabs ->
-                _state.update { current ->
-                    current.copy(
-                        libraryListTabs = tabs,
-                        listPickerMembership = mergeTrackingMembershipWithTabs(
-                            tabs = tabs,
-                            membership = current.listPickerMembership
-                        )
-                    )
-                }
-            }
-            .launchIn(scope)
 
         targetFlow
             .flatMapLatest { shown ->
@@ -232,190 +188,6 @@ class PosterOptionsController @Inject constructor(
         }
     }
 
-    fun openListPicker() {
-        val state = _state.value
-        val item = state.target ?: return
-        if (state.librarySourceMode == LibrarySourceMode.LOCAL) {
-            toggleLibrary()
-            dismiss()
-            return
-        }
-        val scope = this.scope ?: return
-
-        _state.update { current ->
-            current.copy(
-                target = null,
-                listPickerActive = true,
-                listPickerTitle = item.name,
-                listPickerContentType = item.apiType,
-                listPickerPending = true,
-                listPickerError = null,
-                listPickerMembership = mergeTrackingMembershipWithTabs(
-                    tabs = current.libraryListTabs,
-                    membership = emptyMap()
-                )
-            )
-        }
-        targetFlow.value = null
-
-        scope.launch {
-            val canonical = titleIdentity.resolve(item, state.addonBaseUrl.takeIf { it.isNotBlank() })
-            val input = canonical.toLibraryEntryInput(state.addonBaseUrl.takeIf { it.isNotBlank() })
-            activeListPickerInput = input
-            runCatching {
-                libraryRepository.getMembershipSnapshot(input)
-            }.onSuccess { snapshot ->
-                _state.update { current ->
-                    current.copy(
-                        listPickerPending = false,
-                        listPickerError = null,
-                        listPickerMembership = mergeTrackingMembershipWithTabs(
-                            tabs = current.libraryListTabs,
-                            membership = snapshot.listMembership
-                        )
-                    )
-                }
-            }.onFailure { error ->
-                Log.w(TAG, "Failed to load list picker for ${canonical.id}: ${error.message}")
-                _state.update { current ->
-                    current.copy(
-                        listPickerPending = false,
-                        listPickerError = error.message ?: appContext.getString(com.nuvio.tv.R.string.poster_options_error_load_lists_failed)
-                    )
-                }
-            }
-        }
-    }
-
-    fun toggleListMembership(listKey: String) {
-        _state.update { current ->
-            val nextMembership = toggleTrackingMembershipSelection(
-                tabs = current.libraryListTabs,
-                membership = current.listPickerMembership,
-                listKey = listKey,
-                contentType = current.listPickerContentType
-            ) ?: return@update current
-            current.copy(
-                listPickerMembership = nextMembership,
-                listPickerError = null
-            )
-        }
-    }
-
-    fun saveListPicker() {
-        val state = _state.value
-        if (state.listPickerPending) return
-        if (state.librarySourceMode == LibrarySourceMode.LOCAL) return
-        val input = activeListPickerInput ?: return
-        val scope = this.scope ?: return
-
-        _state.update { it.copy(listPickerPending = true, listPickerError = null) }
-        scope.launch {
-            runCatching {
-                libraryRepository.applyMembershipChanges(
-                    item = input,
-                    changes = ListMembershipChanges(
-                        desiredMembership = _state.value.listPickerMembership
-                    )
-                )
-            }.onSuccess { result ->
-                if (result.requiresRemovalConfirmation) {
-                    pendingMembershipChanges = ListMembershipChanges(
-                        desiredMembership = _state.value.listPickerMembership
-                    )
-                    _state.update {
-                        it.copy(
-                            listPickerPending = false,
-                            removalConfirmations = result.requiredRemovalConfirmations
-                        )
-                    }
-                } else {
-                    closeListPickerAfterSave()
-                }
-            }.onFailure { error ->
-                Log.w(TAG, "Failed to save list picker: ${error.message}")
-                _state.update {
-                    it.copy(
-                        listPickerPending = false,
-                        listPickerError = error.message ?: appContext.getString(com.nuvio.tv.R.string.poster_options_error_update_lists_failed)
-                    )
-                }
-            }
-        }
-    }
-
-    fun dismissListPicker() {
-        activeListPickerInput = null
-        pendingMembershipChanges = null
-        _state.update {
-            it.copy(
-                listPickerActive = false,
-                listPickerPending = false,
-                listPickerError = null,
-                listPickerTitle = null,
-                listPickerContentType = null,
-                removalConfirmations = emptyList()
-            )
-        }
-    }
-
-    fun confirmDestructiveRemoval() {
-        val input = activeListPickerInput ?: return
-        val changes = pendingMembershipChanges ?: return
-        val confirmations = _state.value.removalConfirmations
-        val scope = this.scope ?: return
-        _state.update { it.copy(listPickerPending = true) }
-        scope.launch {
-            runCatching {
-                libraryRepository.applyMembershipChanges(
-                    item = input,
-                    changes = changes,
-                    confirmedRemovalProviders = confirmations.mapTo(linkedSetOf(), TrackingMembershipRemovalConfirmation::providerId)
-                )
-            }.onSuccess { result ->
-                if (result.requiresRemovalConfirmation) {
-                    _state.update {
-                        it.copy(
-                            listPickerPending = false,
-                            removalConfirmations = result.requiredRemovalConfirmations
-                        )
-                    }
-                } else {
-                    closeListPickerAfterSave()
-                }
-            }.onFailure { error ->
-                _state.update {
-                    it.copy(
-                        listPickerPending = false,
-                        removalConfirmations = emptyList(),
-                        listPickerError = error.message
-                            ?: appContext.getString(com.nuvio.tv.R.string.poster_options_error_update_lists_failed)
-                    )
-                }
-            }
-        }
-    }
-
-    fun cancelDestructiveRemoval() {
-        pendingMembershipChanges = null
-        _state.update { it.copy(removalConfirmations = emptyList()) }
-    }
-
-    private fun closeListPickerAfterSave() {
-        activeListPickerInput = null
-        pendingMembershipChanges = null
-        _state.update {
-            it.copy(
-                listPickerActive = false,
-                listPickerPending = false,
-                listPickerError = null,
-                listPickerTitle = null,
-                listPickerContentType = null,
-                removalConfirmations = emptyList()
-            )
-        }
-    }
-
     fun toggleMovieWatched() {
         val state = _state.value
         val item = state.target ?: return
@@ -424,8 +196,6 @@ class PosterOptionsController @Inject constructor(
         val scope = this.scope ?: return
 
         val currentlyWatched = state.isWatched
-        // Collect all known ID variants: original UI id (e.g. "tmdb:123"),
-        // canonical id (e.g. "tt1979376"), and imdbId field if available.
         val optimisticIds = buildSet {
             add(item.id)
             state.originalItemId?.takeIf { it != item.id }?.let(::add)
@@ -445,7 +215,6 @@ class PosterOptionsController @Inject constructor(
                 }
             }.onFailure { error ->
                 Log.w(TAG, "Failed to toggle watched for ${canonical.id}: ${error.message}")
-                // Revert optimistic update on failure
                 watchProgressRepository.revertOptimisticWatchedMovie(optimisticIds, add = !currentlyWatched)
             }
             _state.update { it.copy(isWatchedPending = false) }
@@ -463,8 +232,6 @@ class PosterOptionsController @Inject constructor(
         val scope = this.scope ?: return
 
         val currentlyWatched = state.isWatched
-
-        // Optimistic UI update — badge changes immediately
         val currentIds = watchedSeriesStateHolder.fullyWatchedSeriesIds.value
         val optimisticIds = if (currentlyWatched) currentIds - item.id else currentIds + item.id
         watchedSeriesStateHolder.update(optimisticIds)
@@ -480,7 +247,6 @@ class PosterOptionsController @Inject constructor(
                 }
             }.onFailure { error ->
                 Log.w(TAG, "Failed to toggle series watched for ${canonical.id}: ${error.message}")
-                // Revert optimistic update on failure
                 watchedSeriesStateHolder.update(currentIds)
             }
             _state.update { it.copy(isWatchedPending = false) }
@@ -489,8 +255,6 @@ class PosterOptionsController @Inject constructor(
 
     private suspend fun markSeriesWatched(item: MetaPreview) {
         val episodes = fetchSeriesEpisodes(item).filter { it.season != null && it.episode != null && it.season != 0 }
-        // Without episodes the only mark left is a show-level one, which trackers answer by marking
-        // every episode watched. Fail instead so the optimistic badge is reverted.
         check(episodes.isNotEmpty()) { "No episodes found for ${item.id}" }
 
         val progressList = episodes.map { video ->
@@ -543,8 +307,6 @@ class PosterOptionsController @Inject constructor(
         )
     }
 
-    private var activeListPickerInput: LibraryEntryInput? = null
-
     companion object {
         private const val TAG = "PosterOptionsCtrl"
     }
@@ -575,10 +337,6 @@ private fun MetaPreview.toLibraryEntryInput(addonBaseUrl: String?): LibraryEntry
         ?.getOrNull(1)
         ?.toIntOrNull()
     val parsedIds = parseContentIds(id)
-    // The library renders as portrait. If the source MetaPreview was built for landscape
-    // display (e.g. TMDB collection / more-like-this), its `poster` field holds the backdrop.
-    // Prefer `rawPosterUrl` (the proper portrait) when available so the saved entry isn't a
-    // stretched/cropped landscape inside a portrait card.
     val isLandscapeSource = posterShape == com.nuvio.tv.domain.model.PosterShape.LANDSCAPE
     val portraitPoster = rawPosterUrl?.takeIf { it.isNotBlank() }
     val savedPoster = if (isLandscapeSource && portraitPoster != null) portraitPoster else poster
@@ -588,8 +346,6 @@ private fun MetaPreview.toLibraryEntryInput(addonBaseUrl: String?): LibraryEntry
         itemType = apiType,
         title = name,
         year = year,
-        traktId = parsedIds.trakt,
-        simklId = parsedIds.simkl,
         imdbId = parsedIds.imdb,
         tmdbId = parsedIds.tmdb,
         poster = savedPoster,

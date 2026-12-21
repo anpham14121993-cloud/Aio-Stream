@@ -8,10 +8,7 @@ import com.nuvio.tv.data.mediaserver.ServerPlaybackTarget
 import com.nuvio.tv.domain.model.AddonStreams
 import com.nuvio.tv.domain.model.DebridStreamPreferences
 import com.nuvio.tv.domain.model.Stream
-import com.nuvio.tv.domain.model.pluginBingeGroup
 import com.nuvio.tv.domain.model.StreamBehaviorHints
-import com.nuvio.tv.domain.model.StreamDebridCacheState
-import com.nuvio.tv.domain.model.StreamDebridCacheStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -24,7 +21,6 @@ class StreamAutoPlaySelectorTest {
         source = StreamAutoPlaySource.ALL_SOURCES,
         installedAddonNames = setOf("AddonA", "AddonB"),
         selectedAddons = emptySet(),
-        selectedPlugins = emptySet(),
         preferredBingeGroup = null
     )
 
@@ -41,7 +37,6 @@ class StreamAutoPlaySelectorTest {
             source = baseInputs.source,
             installedAddonNames = baseInputs.installedAddonNames,
             selectedAddons = baseInputs.selectedAddons,
-            selectedPlugins = baseInputs.selectedPlugins,
             preferredBingeGroup = baseInputs.preferredBingeGroup,
             preferBingeGroupInSelection = baseInputs.preferredBingeGroup != null,
             debridStreamPreferences = null
@@ -152,7 +147,6 @@ class StreamAutoPlaySelectorTest {
             source = StreamAutoPlaySource.ALL_SOURCES,
             installedAddonNames = setOf("AddonA", "AddonB"),
             selectedAddons = emptySet(),
-            selectedPlugins = emptySet(),
             preferredBingeGroup = "same-group",
             preferBingeGroupInSelection = true
         )
@@ -182,7 +176,6 @@ class StreamAutoPlaySelectorTest {
             source = StreamAutoPlaySource.ALL_SOURCES,
             installedAddonNames = setOf("AddonA", "AddonB"),
             selectedAddons = emptySet(),
-            selectedPlugins = emptySet(),
             preferredBingeGroup = "missing-group",
             preferBingeGroupInSelection = true
         )
@@ -197,20 +190,19 @@ class StreamAutoPlaySelectorTest {
             url = "https://example.com/addon-match.m3u8",
             bingeGroup = "same-group"
         )
-        val allowedPluginMatch = stream(
-            addonName = "PluginAllowed",
-            url = "https://example.com/plugin-match.m3u8",
+        val allowedAddonMatch = stream(
+            addonName = "AddonAllowed",
+            url = "https://example.com/allowed-match.m3u8",
             bingeGroup = "same-group"
         )
 
         val selected = StreamAutoPlaySelector.selectAutoPlayStream(
-            streams = listOf(filteredOutAddonMatch, allowedPluginMatch),
+            streams = listOf(filteredOutAddonMatch, allowedAddonMatch),
             mode = StreamAutoPlayMode.FIRST_STREAM,
             regexPattern = "",
-            source = StreamAutoPlaySource.ENABLED_PLUGINS_ONLY,
-            installedAddonNames = setOf("AddonFilteredOut"),
-            selectedAddons = emptySet(),
-            selectedPlugins = setOf("PluginAllowed"),
+            source = StreamAutoPlaySource.INSTALLED_ADDONS_ONLY,
+            installedAddonNames = setOf("AddonAllowed"),
+            selectedAddons = setOf("AddonAllowed"),
             preferredBingeGroup = "same-group",
             preferBingeGroupInSelection = true
         )
@@ -225,28 +217,23 @@ class StreamAutoPlaySelectorTest {
             url = "https://example.com/addon.m3u8",
             bingeGroup = "other-group"
         )
-        val allowedPlugin = stream(
-            addonName = "PluginAllowed",
-            url = "https://example.com/plugin.m3u8"
+        val allowedAddon = stream(
+            addonName = "AddonAllowed",
+            url = "https://example.com/allowed.m3u8"
         )
 
         val selected = StreamAutoPlaySelector.selectAutoPlayStream(
-            streams = listOf(filteredOutAddon, allowedPlugin),
+            streams = listOf(filteredOutAddon, allowedAddon),
             mode = StreamAutoPlayMode.FIRST_STREAM,
             regexPattern = "",
-            source = StreamAutoPlaySource.ENABLED_PLUGINS_ONLY,
-            installedAddonNames = setOf("AddonFilteredOut"),
-            selectedAddons = emptySet(),
-            selectedPlugins = setOf("PluginAllowed"),
+            source = StreamAutoPlaySource.INSTALLED_ADDONS_ONLY,
+            installedAddonNames = setOf("AddonAllowed"),
+            selectedAddons = setOf("AddonAllowed"),
             preferredBingeGroup = "same-group",
             preferBingeGroupInSelection = true
         )
 
-        if (AppFeaturePolicy.pluginsEnabled) {
-            assertEquals(allowedPlugin, selected)
-        } else {
-            assertEquals(filteredOutAddon, selected)
-        }
+        assertEquals(allowedAddon, selected)
     }
 
     @Test
@@ -269,7 +256,6 @@ class StreamAutoPlaySelectorTest {
             source = StreamAutoPlaySource.ALL_SOURCES,
             installedAddonNames = setOf("AddonA", "AddonB"),
             selectedAddons = emptySet(),
-            selectedPlugins = emptySet(),
             preferredBingeGroup = "unmatched-group",
             preferBingeGroupInSelection = true
         )
@@ -297,7 +283,6 @@ class StreamAutoPlaySelectorTest {
             source = StreamAutoPlaySource.ALL_SOURCES,
             installedAddonNames = setOf("Jellyfin · Home"),
             selectedAddons = emptySet(),
-            selectedPlugins = emptySet(),
             preferredBingeGroup = null,
             preferBingeGroupInSelection = false
         )
@@ -326,7 +311,6 @@ class StreamAutoPlaySelectorTest {
             source = StreamAutoPlaySource.ALL_SOURCES,
             installedAddonNames = setOf("AddonA", "AddonB"),
             selectedAddons = emptySet(),
-            selectedPlugins = emptySet(),
             preferredBingeGroup = "   ",
             preferBingeGroupInSelection = true
         )
@@ -351,243 +335,11 @@ class StreamAutoPlaySelectorTest {
             source = StreamAutoPlaySource.ALL_SOURCES,
             installedAddonNames = setOf("AddonA"),
             selectedAddons = emptySet(),
-            selectedPlugins = emptySet(),
             preferredBingeGroup = "same-group",
             preferBingeGroupInSelection = true
         )
 
         assertEquals(matched, selected)
-    }
-
-    @Test
-    fun `plugin binge group is selected when the autoplay source only allows addons`() {
-        val plugin = stream(
-            addonName = "ExamplePlugin",
-            url = "https://example.com/e6.mkv",
-            name = "480p",
-            bingeGroup = "local-plugin-example-plugin|480"
-        )
-
-        val selected = StreamAutoPlaySelector.selectAutoPlayStream(
-            streams = listOf(plugin),
-            mode = StreamAutoPlayMode.MANUAL,
-            regexPattern = "",
-            source = StreamAutoPlaySource.INSTALLED_ADDONS_ONLY,
-            installedAddonNames = setOf("ExampleAddon"),
-            selectedAddons = emptySet(),
-            selectedPlugins = emptySet(),
-            preferredBingeGroup = "local-plugin-example-plugin|480",
-            preferBingeGroupInSelection = true
-        )
-
-        assertEquals(plugin, selected)
-    }
-
-    @Test
-    fun `plugin binge group selects the played quality instead of the first stream`() {
-        val fullHd = stream(
-            addonName = "Example",
-            url = "https://example.com/1080.m3u8",
-            name = "1080p",
-            bingeGroup = "local-plugin-example|1080p"
-        )
-        val hd = stream(
-            addonName = "Example",
-            url = "https://example.com/720.m3u8",
-            name = "720p",
-            bingeGroup = "local-plugin-example|720p"
-        )
-
-        val selected = StreamAutoPlaySelector.selectAutoPlayStream(
-            streams = listOf(fullHd, hd),
-            mode = StreamAutoPlayMode.FIRST_STREAM,
-            regexPattern = "",
-            source = StreamAutoPlaySource.ALL_SOURCES,
-            installedAddonNames = emptySet(),
-            selectedAddons = emptySet(),
-            selectedPlugins = emptySet(),
-            preferredBingeGroup = "local-plugin-example|720p",
-            preferBingeGroupInSelection = true
-        )
-
-        assertEquals(hd, selected)
-    }
-
-    @Test
-    fun `plugin binge group keeps the source and label when the episode title and host change`() {
-        val saved = pluginBingeGroup(
-            scraperId = "src",
-            url = "https://cdn-a.example.net/ep1.m3u8",
-            name = "ExampleHost",
-            title = "Episode 1 Dual Audio",
-            quality = "720p"
-        )
-        val otherLabel = pluginBingeGroup(
-            scraperId = "src",
-            url = "https://cdn-b.example.net/ep2.m3u8",
-            name = "ExampleHost",
-            title = "Episode 2 Original",
-            quality = "720p"
-        )
-        val sameLabel = pluginBingeGroup(
-            scraperId = "src",
-            url = "https://cdn-c.example.net/ep2.m3u8",
-            name = "ExampleHost",
-            title = "Episode 2 Dual Audio",
-            quality = "720p"
-        )
-        val original = stream(
-            addonName = "Example",
-            url = "https://example.com/original.m3u8",
-            bingeGroup = otherLabel
-        )
-        val dual = stream(
-            addonName = "Example",
-            url = "https://example.com/dual.m3u8",
-            bingeGroup = sameLabel
-        )
-
-        val selected = StreamAutoPlaySelector.selectAutoPlayStream(
-            streams = listOf(original, dual),
-            mode = StreamAutoPlayMode.FIRST_STREAM,
-            regexPattern = "",
-            source = StreamAutoPlaySource.ALL_SOURCES,
-            installedAddonNames = emptySet(),
-            selectedAddons = emptySet(),
-            selectedPlugins = emptySet(),
-            preferredBingeGroup = saved,
-            preferBingeGroupInSelection = true
-        )
-
-        assertEquals(dual, selected)
-    }
-
-    @Test
-    fun `a different plugin quality falls back when that variant is missing`() {
-        val fullHd = stream(
-            addonName = "Example",
-            url = "https://example.com/1080.m3u8",
-            bingeGroup = "local-plugin-example|1080p"
-        )
-
-        val selected = StreamAutoPlaySelector.selectAutoPlayStream(
-            streams = listOf(fullHd),
-            mode = StreamAutoPlayMode.FIRST_STREAM,
-            regexPattern = "",
-            source = StreamAutoPlaySource.ALL_SOURCES,
-            installedAddonNames = emptySet(),
-            selectedAddons = emptySet(),
-            selectedPlugins = emptySet(),
-            preferredBingeGroup = "local-plugin-example|720p",
-            preferBingeGroupInSelection = true
-        )
-
-        assertEquals(fullHd, selected)
-    }
-
-    @Test
-    fun `legacy plugin binge group still matches the same provider`() {
-        val other = stream(
-            addonName = "Other",
-            url = "https://example.com/other.m3u8",
-            bingeGroup = "local-plugin-other|1080p"
-        )
-        val provider = stream(
-            addonName = "Example",
-            url = "https://example.com/1080.m3u8",
-            bingeGroup = "local-plugin-example|1080p"
-        )
-
-        val selected = StreamAutoPlaySelector.selectAutoPlayStream(
-            streams = listOf(other, provider),
-            mode = StreamAutoPlayMode.FIRST_STREAM,
-            regexPattern = "",
-            source = StreamAutoPlaySource.ALL_SOURCES,
-            installedAddonNames = emptySet(),
-            selectedAddons = emptySet(),
-            selectedPlugins = emptySet(),
-            preferredBingeGroup = "local-plugin-example",
-            preferBingeGroupInSelection = true
-        )
-
-        assertEquals(provider, selected)
-    }
-
-    @Test
-    fun `addon binge group still matches a torrent while its debrid check is running`() {
-        val nextFilename = "Show.S01E02.1080p.mkv"
-        val checking = stream(
-            addonName = "ExampleAddon",
-            name = "1080p",
-            infoHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            bingeGroup = "example-addon|1080p",
-            cacheState = StreamDebridCacheState.CHECKING,
-            filename = nextFilename
-        )
-        val otherQuality = stream(
-            addonName = "ExampleAddon",
-            name = "720p",
-            infoHash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            bingeGroup = "example-addon|720p",
-            cacheState = StreamDebridCacheState.CACHED,
-            filename = "Show.S01E02.720p.mkv"
-        )
-
-        val filenameMatches = listOf(otherQuality, checking).filter { candidate ->
-            FilenameEpisodeMatcher.matches(candidate.behaviorHints?.filename, nextFilename)
-        }
-        val selected = StreamAutoPlaySelector.selectEarlyBingeGroupMatch(
-            filenameMatches,
-            "example-addon|1080p"
-        )
-
-        assertEquals(checking, selected)
-        assertNull(
-            StreamAutoPlaySelector.selectEarlyBingeGroupMatch(
-                filenameMatches,
-                "example-addon|720p"
-            )
-        )
-    }
-
-    @Test
-    fun `first stream skips checking and not cached local debrid streams`() {
-        val checking = stream(
-            addonName = "AddonA",
-            name = "Checking",
-            infoHash = "abc123",
-            cacheState = StreamDebridCacheState.CHECKING
-        )
-        val notCached = stream(
-            addonName = "AddonA",
-            name = "Not cached",
-            infoHash = "def456",
-            cacheState = StreamDebridCacheState.NOT_CACHED
-        )
-        val unknown = stream(
-            addonName = "AddonA",
-            name = "Unknown",
-            infoHash = "unknown",
-            cacheState = StreamDebridCacheState.UNKNOWN
-        )
-        val cached = stream(
-            addonName = "AddonA",
-            name = "Cached",
-            infoHash = "ghi789",
-            cacheState = StreamDebridCacheState.CACHED
-        )
-
-        val selected = StreamAutoPlaySelector.selectAutoPlayStream(
-            streams = listOf(checking, notCached, unknown, cached),
-            mode = StreamAutoPlayMode.FIRST_STREAM,
-            regexPattern = "",
-            source = StreamAutoPlaySource.ALL_SOURCES,
-            installedAddonNames = setOf("AddonA"),
-            selectedAddons = emptySet(),
-            selectedPlugins = emptySet()
-        )
-
-        assertEquals(cached, selected)
     }
 
     @Test
@@ -607,8 +359,7 @@ class StreamAutoPlaySelectorTest {
             regexPattern = "",
             source = StreamAutoPlaySource.ALL_SOURCES,
             installedAddonNames = setOf("AddonA"),
-            selectedAddons = emptySet(),
-            selectedPlugins = emptySet()
+            selectedAddons = emptySet()
         )
 
         if (AppFeaturePolicy.inAppTrailerPlaybackEnabled) {
@@ -630,8 +381,7 @@ class StreamAutoPlaySelectorTest {
             regexPattern = "",
             source = StreamAutoPlaySource.ALL_SOURCES,
             installedAddonNames = setOf("AddonA"),
-            selectedAddons = emptySet(),
-            selectedPlugins = emptySet()
+            selectedAddons = emptySet()
         )
 
         assertEquals(direct, selected)
@@ -648,8 +398,7 @@ class StreamAutoPlaySelectorTest {
             regexPattern = "youtube",
             source = StreamAutoPlaySource.ALL_SOURCES,
             installedAddonNames = setOf("AddonA"),
-            selectedAddons = emptySet(),
-            selectedPlugins = emptySet()
+            selectedAddons = emptySet()
         )
 
         if (AppFeaturePolicy.inAppTrailerPlaybackEnabled) {
@@ -657,32 +406,6 @@ class StreamAutoPlaySelectorTest {
         } else {
             assertNull(selected)
         }
-    }
-
-    @Test
-    fun `orderAddonStreams keeps cached local torrent groups in installed addon order`() {
-        val regular = addonStreams(
-            "AddonA",
-            stream(
-                addonName = "AddonA",
-                url = "https://example.com/regular.m3u8"
-            )
-        )
-        val cachedDebrid = addonStreams(
-            "AddonB",
-            stream(
-                addonName = "AddonB",
-                infoHash = "abc123",
-                cacheState = StreamDebridCacheState.CACHED
-            )
-        )
-
-        val ordered = StreamAutoPlaySelector.orderAddonStreams(
-            streams = listOf(regular, cachedDebrid),
-            installedOrder = listOf("AddonA", "AddonB")
-        )
-
-        assertEquals(listOf(regular, cachedDebrid), ordered)
     }
 
     @Test
@@ -704,8 +427,7 @@ class StreamAutoPlaySelectorTest {
             regexPattern = "",
             source = StreamAutoPlaySource.ALL_SOURCES,
             installedAddonNames = setOf("AddonA", "AddonB"),
-            selectedAddons = emptySet(),
-            selectedPlugins = emptySet()
+            selectedAddons = emptySet()
         )
 
         assertEquals(losslessRemux, selected)
@@ -730,8 +452,7 @@ class StreamAutoPlaySelectorTest {
             regexPattern = "",
             source = StreamAutoPlaySource.ALL_SOURCES,
             installedAddonNames = setOf("AddonA"),
-            selectedAddons = emptySet(),
-            selectedPlugins = emptySet()
+            selectedAddons = emptySet()
         )
 
         assertEquals(fourKLossy, selected)
@@ -756,7 +477,6 @@ class StreamAutoPlaySelectorTest {
             source = baseInputs.source,
             installedAddonNames = baseInputs.installedAddonNames,
             selectedAddons = baseInputs.selectedAddons,
-            selectedPlugins = baseInputs.selectedPlugins,
             preferredBingeGroup = null,
             preferBingeGroupInSelection = prefer,
             debridStreamPreferences = null
@@ -893,20 +613,6 @@ class StreamAutoPlaySelectorTest {
     }
 
     @Test
-    fun `best quality with a binge group skips files in the group that cannot play`() {
-        val groupSmall = aioStream("g-small", "1.44 GiB", gib(1.44), bingeGroup = "aio|FLUX")
-        val groupLargeUncached = aioStream("g-large", "5.71 GiB", gib(5.71), bingeGroup = "aio|FLUX").copy(
-            debridCacheStatus = StreamDebridCacheStatus(
-                providerId = "torbox",
-                providerName = "Torbox",
-                state = StreamDebridCacheState.NOT_CACHED
-            )
-        )
-
-        assertEquals(groupSmall, selectBest(listOf(groupSmall, groupLargeUncached), bingeGroup = "aio|FLUX"))
-    }
-
-    @Test
     fun `first stream with a binge group still takes the first match in list order`() {
         val groupSmall = aioStream("g-small", "1.44 GiB", gib(1.44), bingeGroup = "aio|FLUX")
         val groupLarge = aioStream("g-large", "5.71 GiB", gib(5.71), bingeGroup = "aio|FLUX")
@@ -1014,7 +720,6 @@ class StreamAutoPlaySelectorTest {
         name: String? = null,
         bingeGroup: String? = null,
         infoHash: String? = null,
-        cacheState: StreamDebridCacheState? = null,
         ytId: String? = null,
         externalUrl: String? = null,
         filename: String? = null
@@ -1035,14 +740,7 @@ class StreamAutoPlaySelectorTest {
             filename = filename
         ),
         addonName = addonName,
-        addonLogo = null,
-        debridCacheStatus = cacheState?.let {
-            StreamDebridCacheStatus(
-                providerId = "torbox",
-                providerName = "Torbox",
-                state = it
-            )
-        }
+        addonLogo = null
     )
 
     private fun addonStreams(

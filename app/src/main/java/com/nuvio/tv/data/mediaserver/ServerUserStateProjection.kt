@@ -3,7 +3,7 @@ package com.nuvio.tv.data.mediaserver
 import android.os.SystemClock
 import android.util.Log
 import com.nuvio.tv.core.profile.ProfileManager
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import com.nuvio.tv.data.local.WatchProgressPreferences
 import com.nuvio.tv.data.local.WatchedItemsPreferences
 import com.nuvio.tv.domain.model.ContentType
@@ -63,7 +63,7 @@ class ServerUserStateProjection internal constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val resumeMutex = Mutex()
     private val lastResumeImportAt = ConcurrentHashMap<String, Long>()
-    private val externalIdCache = ConcurrentHashMap<String, TrackingExternalIds>()
+    private val externalIdCache = ConcurrentHashMap<String, MediaExternalIds>()
 
     fun start() {
         scope.launch {

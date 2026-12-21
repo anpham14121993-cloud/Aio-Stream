@@ -18,13 +18,11 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import com.nuvio.tv.core.debrid.ThumbnailCopyDebridEntryPoint
 import com.nuvio.tv.core.player.PlayerSessionTracker
 import com.nuvio.tv.data.local.ImagePerformancePreferences
 import com.nuvio.tv.data.mediaserver.ServerThumbnailSource
 import com.nuvio.tv.ui.screens.player.ParallelRangeDataSource
 import com.nuvio.tv.ui.screens.player.SlowStartServer
-import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -717,10 +715,6 @@ object SeekThumbnails {
                     ?.filter { it.absolutePath != active }?.forEach { it.deleteRecursively() }
             }
                 .onFailure { Log.w(TAG, "startup housekeeping failed: ${it.javaClass.simpleName}") }
-            runCatching {   // TorBox copies an earlier run added for thumbnails and could not remove
-                val debrid = EntryPointAccessors.fromApplication(app, ThumbnailCopyDebridEntryPoint::class.java)
-                if (debrid.thumbnailCopyAdded().hasRecords()) debrid.thumbnailCopyDebrid().sweepLeftovers()
-            }
         }
     }
 

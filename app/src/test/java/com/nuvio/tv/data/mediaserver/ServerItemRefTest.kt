@@ -1,6 +1,6 @@
 package com.nuvio.tv.data.mediaserver
 
-import com.nuvio.tv.core.tracking.parseTrackingExternalIds
+import com.nuvio.tv.domain.model.parseMediaExternalIds
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -34,7 +34,7 @@ class ServerItemRefTest {
 
     @Test
     fun encodedIdsCarryNoExternalIdentity() {
-        assertFalse(parseTrackingExternalIds(ServerItemRef("c1", "12345").encode()).hasAny)
+        assertFalse(parseMediaExternalIds(ServerItemRef("c1", "12345").encode()).hasAny)
     }
 
     @Test

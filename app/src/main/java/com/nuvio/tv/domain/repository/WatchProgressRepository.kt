@@ -58,19 +58,9 @@ interface WatchProgressRepository {
     ): Flow<Map<Pair<Int, Int>, WatchProgress>> = getAllEpisodeProgress(contentId)
 
     /**
-     * Get the aired episode order for a series when available from the current progress backend.
-     */
-    fun getAiredEpisodeOrder(contentId: String): Flow<List<Pair<Int, Int>>>
-
-    /**
      * Get completed series episode seeds suitable for building a lightweight "Next Up".
      */
     fun observeNextUpSeeds(): Flow<List<WatchProgress>>
-
-    /**
-     * Emits true when the remote progress source has completed its initial load.
-     */
-    fun observeRemoteProgressLoaded(): Flow<Boolean>
 
     /**
      * Emits immediate optimistic updates that should patch Continue Watching
@@ -107,14 +97,6 @@ interface WatchProgressRepository {
      * Empty map when no data is available.
      */
     suspend fun getWatchedShowEpisodes(): Map<String, Set<Pair<Int, Int>>>
-
-    /**
-     * Returns sibling ID mapping: each content ID maps to its alternate IDs
-     * from the same show (e.g. IMDB ↔ TMDB). Empty map for non-Trakt sources.
-     */
-    suspend fun getShowIdSiblings(): Map<String, Set<String>>
-
-    fun isWatchedByVideoId(videoId: String, episode: Int): Boolean? = null
 
     /**
      * Save or update watch progress
@@ -159,13 +141,12 @@ interface WatchProgressRepository {
     /**
      * Mark content as completed
      */
-    suspend fun markAsCompleted(progress: WatchProgress, broadcastTrackingHistory: Boolean = true)
+    suspend fun markAsCompleted(progress: WatchProgress)
 
     suspend fun markAsCompleted(
         progress: WatchProgress,
-        profileId: Int,
-        broadcastTrackingHistory: Boolean = true
-    ) = markAsCompleted(progress, broadcastTrackingHistory)
+        profileId: Int
+    ) = markAsCompleted(progress)
 
     /**
      * Mark multiple episodes as completed in a single batch operation.
@@ -187,16 +168,6 @@ interface WatchProgressRepository {
      */
     suspend fun clearAll()
 
-    /**
-     * Returns true if the show is dropped/hidden from progress on the active source.
-     */
-    fun isDroppedShow(contentId: String): Boolean
-
-    fun hasActiveTrackingProgressProvider(): Boolean
-    fun activeProviderOwnsCompletedHistoryProjection(): Boolean
-    fun activeProviderLoadedEpisodeProgress(contentId: String): Map<Pair<Int, Int>, WatchProgress>? = null
-    fun activeProviderContinueWatchingCutoffEpochMs(daysCap: Int, nowEpochMs: Long): Long?
-    fun shouldUseAsNextUpSeed(progress: WatchProgress, nowEpochMs: Long): Boolean
     suspend fun normalizeParentContentId(parentContentId: String, videoId: String?): String
 
     suspend fun normalizeParentContentId(

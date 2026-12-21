@@ -116,7 +116,6 @@ internal fun SettingsCategory.searchTitle(): Int = when (this) {
     SettingsCategory.PLAYBACK -> R.string.settings_playback
     SettingsCategory.SCOUT -> R.string.scout_title
     SettingsCategory.INTEGRATION -> R.string.settings_integration
-    SettingsCategory.TRACKING -> R.string.settings_tracking_title
     SettingsCategory.ADVANCED -> R.string.settings_advanced
     SettingsCategory.BACKUP -> R.string.backup_title
     SettingsCategory.REPORT -> R.string.report_panel_title

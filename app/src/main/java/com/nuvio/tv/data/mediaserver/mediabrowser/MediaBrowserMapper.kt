@@ -1,7 +1,7 @@
 package com.nuvio.tv.data.mediaserver.mediabrowser
 
-import com.nuvio.tv.core.tracking.TrackingExternalIds
-import com.nuvio.tv.core.tracking.parseTrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
+import com.nuvio.tv.domain.model.parseMediaExternalIds
 import com.nuvio.tv.data.mediaserver.ServerCandidate
 import com.nuvio.tv.data.mediaserver.ServerItemRef
 import com.nuvio.tv.data.mediaserver.ServerMediaKind
@@ -51,7 +51,7 @@ internal class MediaBrowserMapper(
     fun resumeTitle(item: BaseItem): ServerTitle? {
         val preview = resumePreview(item) ?: return null
         val isEpisode = item.type.equals("Episode", ignoreCase = true)
-        return ServerTitle(preview, if (isEpisode) TrackingExternalIds() else item.externalIds())
+        return ServerTitle(preview, if (isEpisode) MediaExternalIds() else item.externalIds())
     }
 
     private fun resumePreview(item: BaseItem): MetaPreview? {
@@ -210,10 +210,10 @@ internal fun BaseItem.mediaKind(): ServerMediaKind? = when {
     else -> null
 }
 
-internal fun BaseItem.externalIds(): TrackingExternalIds {
-    val ids = providerIds.entries.fold(TrackingExternalIds()) { ids, (key, value) ->
+internal fun BaseItem.externalIds(): MediaExternalIds {
+    val ids = providerIds.entries.fold(MediaExternalIds()) { ids, (key, value) ->
         val id = value?.trim()?.takeIf { it.isNotEmpty() } ?: return@fold ids
-        ids.mergeMissing(parseTrackingExternalIds("${providerNamespace(key)}:$id"))
+        ids.mergeMissing(parseMediaExternalIds("${providerNamespace(key)}:$id"))
     }
     return ids.copy(imdb = ids.imdb?.takeIf { it.startsWith("tt") })
 }

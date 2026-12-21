@@ -128,7 +128,6 @@ class PrefetchSelectionSupplier @Inject constructor(
             source = settings.streamAutoPlaySource,
             installedAddonNames = installedAddonOrder.toSet(),
             selectedAddons = settings.streamAutoPlaySelectedAddons,
-            selectedPlugins = settings.streamAutoPlaySelectedPlugins,
             preferredBingeGroup = preferredBingeGroup
         )
 

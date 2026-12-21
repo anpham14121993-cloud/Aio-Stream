@@ -24,7 +24,6 @@ internal enum class SettingsCategory(val group: SettingsRailGroup) {
     LAYOUT(SettingsRailGroup.LOOK),
     CONTENT_DISCOVERY(SettingsRailGroup.WATCH),
     SCOUT(SettingsRailGroup.WATCH),
-    TRACKING(SettingsRailGroup.SERVICES),
     BACKUP(SettingsRailGroup.SYSTEM),
     EXPERIENCE(SettingsRailGroup.SYSTEM)
 }

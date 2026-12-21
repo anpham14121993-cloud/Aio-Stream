@@ -88,7 +88,6 @@ import com.nuvio.tv.core.player.DolbyVisionHlsExtractorFactory
 import com.nuvio.tv.core.player.DoviBridge
 import com.nuvio.tv.core.player.LastPlaybackDiagnostics
 import com.nuvio.tv.core.player.AudioPassthroughPolicy
-import com.nuvio.tv.core.tracking.TrackingScrobbleAction
 import com.nuvio.tv.core.util.findCause
 import com.nuvio.tv.ui.screens.settings.MemoryBudget
 import com.nuvio.tv.data.local.AudioLanguageOption
@@ -2114,11 +2113,6 @@ internal fun PlayerRuntimeController.initializePlayer(
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (isReleasingPlayer) return
-                        logScrobbleDiagnostic(
-                            "exo_playback_state",
-                            "playbackState=$playbackState playWhenReady=$playWhenReady isPlaying=$isPlaying " +
-                                "userPaused=$userPausedManually"
-                        )
                         if (playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_READY) {
                             mediaSourceFactory.unlockStartupPrefetch()
                         }
@@ -2388,11 +2382,6 @@ internal fun PlayerRuntimeController.initializePlayer(
                         playbackSpeedAwareAudioSink?.setPlaybackActive(isPlaying)
                         bufferMemoryKeeper?.onPlayingChanged(isPlaying)
                         if (!isPlaying) lateVideoLastNotPlayingMs = SystemClock.elapsedRealtime()
-                        logScrobbleDiagnostic(
-                            "exo_is_playing_changed",
-                            "isPlaying=$isPlaying playbackState=$playbackState playWhenReady=$playWhenReady " +
-                                "userPaused=$userPausedManually"
-                        )
                         _uiState.update { it.copy(isPlaying = isPlaying) }
                         updateTtsPlaybackClock(
                             mediaMs = currentPosition.coerceAtLeast(0L),
@@ -2408,10 +2397,9 @@ internal fun PlayerRuntimeController.initializePlayer(
                             startWatchProgressSaving()
                             scheduleHideControls()
                             tryShowParentalGuide()
-                            emitScrobbleStart()
                         } else {
                             if (userPausedManually) schedulePauseOverlay() else cancelPauseOverlay()
-                            // A held scrub is not a user pause: no scrobble, no progress save.
+                            // A held scrub is not a user pause: no progress save.
                             if (scrubHoldPaused && playbackState == Player.STATE_READY) {
                                 refreshStableProgressResetGate()
                                 return
@@ -2423,11 +2411,6 @@ internal fun PlayerRuntimeController.initializePlayer(
                             if (playbackState == Player.STATE_BUFFERING) {
                                 saveWatchProgressIfNeeded()
                             } else {
-                                when (trackingActionForNonPlayingState(playbackState)) {
-                                    TrackingScrobbleAction.PAUSE -> emitPauseScrobbleForCurrentProgress()
-                                    TrackingScrobbleAction.STOP -> emitStopScrobbleForCurrentProgress()
-                                    TrackingScrobbleAction.START, null -> Unit
-                                }
                                 saveWatchProgress()
                             }
                         }

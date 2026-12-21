@@ -21,8 +21,7 @@ class CachedSourceRefreshCandidateTest {
         url: String? = null,
         infoHash: String? = null,
         addonName: String = "Torrents",
-        filename: String? = null,
-        debridResolved: Boolean = false
+        filename: String? = null
     ) = Stream(
         name = name,
         title = null,
@@ -36,8 +35,7 @@ class CachedSourceRefreshCandidateTest {
             StreamBehaviorHints(notWebReady = null, bingeGroup = null, countryWhitelist = null, proxyHeaders = null, filename = it)
         },
         addonName = addonName,
-        addonLogo = null,
-        debridResolved = debridResolved
+        addonLogo = null
     )
 
     @Test
@@ -45,13 +43,6 @@ class CachedSourceRefreshCandidateTest {
         val torrent = stream(infoHash = "abc")
 
         assertEquals(torrent, findCachedSourceRefreshCandidate(listOf(torrent), failedUrl, expected))
-    }
-
-    @Test
-    fun preparedDebridStreamWithTheFailedUrlIsStillACandidate() {
-        val prepared = stream(url = failedUrl, infoHash = "abc", debridResolved = true)
-
-        assertEquals(prepared, findCachedSourceRefreshCandidate(listOf(prepared), failedUrl, expected))
     }
 
     @Test

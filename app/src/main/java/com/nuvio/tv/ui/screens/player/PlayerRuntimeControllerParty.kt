@@ -71,7 +71,6 @@ internal class PartyPlayerBridge(
             controller.startProgressUpdates()
             controller.startWatchProgressSaving()
             controller.scheduleHideControls()
-            controller.emitScrobbleStart()
         } else {
             controller._exoPlayer?.play()
         }
@@ -85,7 +84,6 @@ internal class PartyPlayerBridge(
             controller.setPlaybackPaused(true)
             controller.stopMpvProgressUpdatesForPause()
             controller.stopWatchProgressSaving()
-            controller.emitPauseScrobbleForCurrentProgress()
         } else {
             controller._exoPlayer?.pause()
         }

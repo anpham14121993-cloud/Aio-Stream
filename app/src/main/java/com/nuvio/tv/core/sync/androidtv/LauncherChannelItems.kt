@@ -3,7 +3,7 @@ package com.nuvio.tv.core.sync.androidtv
 import com.nuvio.tv.core.recommendations.watchNextDescription
 import com.nuvio.tv.data.local.CachedInProgressItem
 import com.nuvio.tv.data.local.CachedNextUpItem
-import com.nuvio.tv.data.local.TraktSettingsDataStore
+import com.nuvio.tv.data.local.ContinueWatchingSettingsDataStore
 import com.nuvio.tv.domain.model.Meta
 import com.nuvio.tv.domain.model.WatchProgress
 
@@ -32,7 +32,7 @@ internal fun buildChannelItems(
     settings: ChannelSettingsSnapshot,
     nowMs: Long = System.currentTimeMillis()
 ): List<WatchProgress> {
-    val cutoffMs = if (settings.daysCap == TraktSettingsDataStore.CONTINUE_WATCHING_DAYS_CAP_ALL) {
+    val cutoffMs = if (settings.daysCap == ContinueWatchingSettingsDataStore.CONTINUE_WATCHING_DAYS_CAP_ALL) {
         null
     } else {
         val windowMs = settings.daysCap.toLong() * 24L * 60L * 60L * 1000L

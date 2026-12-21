@@ -6,17 +6,13 @@ import android.util.Log
 import com.nuvio.tv.core.auth.AuthManager
 import com.nuvio.tv.core.logging.forLog
 import com.nuvio.tv.core.player.PlayerSessionTracker
-import com.nuvio.tv.core.plugin.PluginManager
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.data.local.StartupSyncPreferences
-import com.nuvio.tv.data.local.effectivePluginProfileId
 import com.nuvio.tv.data.local.WatchProgressPreferences
 import com.nuvio.tv.data.repository.AddonRepositoryImpl
 import com.nuvio.tv.data.repository.LibraryRepositoryImpl
 import com.nuvio.tv.data.repository.WatchProgressRepositoryImpl
 import com.nuvio.tv.domain.model.AuthState
-import com.nuvio.tv.domain.model.LibrarySourceMode
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,7 +28,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.coroutines.coroutineContext
 
 private const val TAG = "StartupSyncService"
 private const val FORCE_RESYNC_MIN_INTERVAL_MS = 30_000L
@@ -56,7 +51,6 @@ internal data class SurfacePullFreshness(
 @Singleton
 class StartupSyncService @Inject constructor(
     private val authManager: AuthManager,
-    private val pluginSyncService: PluginSyncService,
     private val addonSyncService: AddonSyncService,
     private val collectionSyncService: CollectionSyncService,
     private val homeCatalogSettingsSyncService: HomeCatalogSettingsSyncService,
@@ -66,7 +60,6 @@ class StartupSyncService @Inject constructor(
     private val profileSettingsSyncService: ProfileSettingsSyncService,
     private val providerCredentialSyncService: ProviderCredentialSyncService,
     private val profileSyncService: ProfileSyncService,
-    private val pluginManager: dagger.Lazy<PluginManager>,
     private val addonRepository: AddonRepositoryImpl,
     private val watchProgressRepository: WatchProgressRepositoryImpl,
     private val libraryRepository: LibraryRepositoryImpl,
@@ -79,19 +72,6 @@ class StartupSyncService @Inject constructor(
     private var startupPullJob: Job? = null
     private var activityPullJob: Job? = null
     private var periodicSurfacePullJob: Job? = null
-    private val pluginSyncGenerationLock = Any()
-    private var pluginSyncGeneration = 0
-    private val pluginSyncScheduler = PluginSyncScheduler(
-        scope = scope,
-        onReplace = {
-            synchronized(pluginSyncGenerationLock) { pluginSyncGeneration++ }
-        },
-        currentGeneration = {
-            synchronized(pluginSyncGenerationLock) { pluginSyncGeneration }
-        }
-    ) { profileId, generation ->
-        pullPlugins(profileId, generation)
-    }
     private var lastPulledKey: String? = null
     private var lastPulledIncludedProfileSettings: Boolean = false
     private var lastPulledAtMs: Long = 0L
@@ -127,7 +107,6 @@ class StartupSyncService @Inject constructor(
                         activityPullJob = null
                         periodicSurfacePullJob?.cancel()
                         periodicSurfacePullJob = null
-                        pluginSyncScheduler.cancel()
                         lastPulledKey = null
                         lastPulledIncludedProfileSettings = false
                         lastPulledAtMs = 0L
@@ -234,7 +213,6 @@ class StartupSyncService @Inject constructor(
             Log.i(TAG, "Realtime surface pull requested profile=$profileId surface=$surface")
             when (surface) {
                 "addons" -> pullRealtimeAddons(profileId)
-                "plugins" -> enqueuePluginSync()
                 "library" -> pullNuvioLibrary(profileId)
                 "watch_progress" -> {
                     syncWatchProgressDelta(
@@ -456,7 +434,6 @@ class StartupSyncService @Inject constructor(
                     )
                 }
             }
-            if (isActive) enqueuePluginSync()
         }
         return true
     }
@@ -588,25 +565,20 @@ class StartupSyncService @Inject constructor(
 
         coroutineScope {
             val libraryJob = async {
-                val isTrackingLibrary = libraryRepository.sourceMode.first() != LibrarySourceMode.LOCAL
-                if (!isTrackingLibrary) {
-                    libraryRepository.isSyncingFromRemote = true
-                    try {
-                        val result = librarySyncService.syncFromRemote(profileId).getOrElse { throw it }
-                        libraryRepository.hasCompletedInitialPull = true
-                        Log.d(
-                            TAG,
-                            "Library sync completed profile=$profileId snapshot=${result.usedSnapshot} " +
-                                "upserts=${result.appliedUpserts} deletes=${result.appliedDeletes}"
-                        )
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Failed to pull library, continuing with other syncs", e.forLog())
-                        libraryRepository.hasCompletedInitialPull = true
-                    } finally {
-                        libraryRepository.isSyncingFromRemote = false
-                    }
-                } else {
+                libraryRepository.isSyncingFromRemote = true
+                try {
+                    val result = librarySyncService.syncFromRemote(profileId).getOrElse { throw it }
                     libraryRepository.hasCompletedInitialPull = true
+                    Log.d(
+                        TAG,
+                        "Library sync completed profile=$profileId snapshot=${result.usedSnapshot} " +
+                            "upserts=${result.appliedUpserts} deletes=${result.appliedDeletes}"
+                    )
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to pull library, continuing with other syncs", e.forLog())
+                    libraryRepository.hasCompletedInitialPull = true
+                } finally {
+                    libraryRepository.isSyncingFromRemote = false
                 }
             }
 
@@ -670,59 +642,7 @@ class StartupSyncService @Inject constructor(
         }
     }
 
-    /**
-     * Plugin reconcile downloads each repository before it returns, so it runs after the
-     * startup pull has already published addons and watch state. The same effective profile
-     * is pulled once more when a request arrives during the download. A different effective
-     * profile cancels that download and starts its own. Profiles that use primary plugins
-     * share profile 1.
-     */
-    private fun enqueuePluginSync() {
-        if (!authManager.isAuthenticated) return
-        val active = profileManager.activeProfile
-        val profileId = effectivePluginProfileId(
-            usesPrimaryPlugins = active?.usesPrimaryPlugins == true,
-            activeProfileId = profileManager.activeProfileId.value
-        )
-        pluginSyncScheduler.enqueue(profileId)
-    }
-
-    private suspend fun pullPlugins(profileId: Int, generation: Int) {
-        if (!authManager.isAuthenticated) return
-        pluginManager.get().discardPendingSync()
-        pluginManager.get().isSyncingFromRemote = true
-        try {
-            val remotePlugins = pluginSyncService.getRemoteRepoUrls().getOrElse { throw it }
-            pluginManager.get().reconcileWithRemoteRepoUrls(
-                remotePlugins = remotePlugins,
-                removeMissingLocal = true
-            )
-            Log.d(TAG, "Pulled ${remotePlugins.size} plugin repos from remote for profile $profileId")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to pull plugins from remote, keeping local cache", e.forLog())
-        } finally {
-            val ownsPull = synchronized(pluginSyncGenerationLock) { pluginSyncGeneration == generation }
-            if (ownsPull) {
-                pluginManager.get().isSyncingFromRemote = false
-                if (coroutineContext.isActive) {
-                    pluginManager.get().flushPendingSync()
-                } else {
-                    pluginManager.get().discardPendingSync()
-                }
-            }
-        }
-    }
-
     private suspend fun pullNuvioLibrary(profileId: Int): Boolean {
-        val isTrackingLibrary = libraryRepository.sourceMode.first() != LibrarySourceMode.LOCAL
-        if (isTrackingLibrary) {
-            libraryRepository.hasCompletedInitialPull = true
-            Log.d(TAG, "Skipping Nuvio library pull for profile $profileId because a tracking library provider is active")
-            return true
-        }
-
         libraryRepository.isSyncingFromRemote = true
         return try {
             val result = librarySyncService.syncFromRemote(profileId).getOrElse { throw it }

@@ -40,8 +40,6 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.nuvio.tv.domain.model.HomeLayout
-import com.nuvio.tv.domain.model.LibraryListTab
-import com.nuvio.tv.domain.model.LibrarySourceMode
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.WatchedTitlesMode
 import com.nuvio.tv.domain.model.isSeriesLikeType
@@ -59,11 +57,7 @@ import com.nuvio.tv.ui.components.rememberPosterCardStyle
 import androidx.compose.ui.res.stringResource
 import com.nuvio.tv.R
 import com.nuvio.tv.ui.support.SupporterThanksNote
-import com.nuvio.tv.ui.components.posteroptions.PosterListPickerDialog
-import com.nuvio.tv.core.tracking.LOCAL_LIBRARY_LIST_KEY
-import com.nuvio.tv.core.tracking.supportsMembershipFor
 import com.nuvio.tv.data.local.StartupAuthNotice
-import com.nuvio.tv.ui.components.posteroptions.TrackingRemovalConfirmationDialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -489,7 +483,7 @@ fun HomeScreen(
         }
 
         val startupAuthNotice = uiState.startupAuthNotice
-        if (startupAuthNotice != null) {
+        if (startupAuthNotice == StartupAuthNotice.NUVIO) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -501,10 +495,7 @@ fun HomeScreen(
                     .padding(horizontal = 18.dp, vertical = 10.dp)
             ) {
                 Text(
-                    text = when (startupAuthNotice) {
-                        StartupAuthNotice.NUVIO -> stringResource(R.string.auth_notice_nuvio_logged_out)
-                        StartupAuthNotice.TRAKT -> stringResource(R.string.auth_notice_trakt_logged_out)
-                    },
+                    text = stringResource(R.string.auth_notice_nuvio_logged_out),
                     style = MaterialTheme.typography.bodyMedium,
                     color = NuvioTheme.colors.TextPrimary
                 )
@@ -542,7 +533,6 @@ fun HomeScreen(
             title = item.name,
             isInLibrary = uiState.posterLibraryMembership[statusKey] == true,
             isLibraryPending = statusKey in uiState.posterLibraryPending,
-            showManageLists = uiState.librarySourceMode != LibrarySourceMode.LOCAL,
             isWatched = movieWatchedStatus[statusKey] == true,
             isWatchedPending = statusKey in uiState.movieWatchedPending,
             scoutTitle = com.nuvio.tv.domain.model.ScoutTitle(item.id, item.apiType, item.name, item.poster),
@@ -557,10 +547,6 @@ fun HomeScreen(
                 viewModel.togglePosterLibrary(item, selectedPoster.addonBaseUrl)
                 posterOptionsTarget = null
             },
-            onManageLists = {
-                viewModel.openPosterListPicker(item, selectedPoster.addonBaseUrl)
-                posterOptionsTarget = null
-            },
             onToggleWatched = {
                 if (isSeries) {
                     viewModel.togglePosterSeriesWatched(item, selectedPoster.addonBaseUrl)
@@ -569,38 +555,6 @@ fun HomeScreen(
                 }
                 posterOptionsTarget = null
             }
-        )
-    }
-
-    if (uiState.showPosterListPicker) {
-        val localTab = LibraryListTab(
-            key = LOCAL_LIBRARY_LIST_KEY,
-            title = stringResource(R.string.trakt_library_source_nuvio),
-            type = LibraryListTab.Type.WATCHLIST
-        )
-        val contentType = uiState.posterListPickerContentType.orEmpty()
-        val destinationTabs = uiState.libraryListTabs.filter { tab ->
-            tab.supportsMembershipFor(contentType)
-        }
-        PosterListPickerDialog(
-            title = uiState.posterListPickerTitle ?: stringResource(R.string.detail_lists_fallback),
-            tabs = listOf(localTab) + destinationTabs,
-            membership = uiState.posterListPickerMembership,
-            isPending = uiState.posterListPickerPending,
-            error = uiState.posterListPickerError,
-            onToggle = { key -> viewModel.togglePosterListPickerMembership(key) },
-            onSave = { viewModel.savePosterListPickerMembership() },
-            onDismiss = { viewModel.dismissPosterListPicker() }
-        )
-    }
-
-    if (uiState.posterListPickerRemovalConfirmations.isNotEmpty()) {
-        TrackingRemovalConfirmationDialog(
-            itemTitle = uiState.posterListPickerTitle.orEmpty(),
-            confirmations = uiState.posterListPickerRemovalConfirmations,
-            isPending = uiState.posterListPickerPending,
-            onConfirm = viewModel::confirmPosterListPickerRemoval,
-            onDismiss = viewModel::cancelPosterListPickerRemoval
         )
     }
 }
@@ -847,13 +801,11 @@ private fun HomePosterOptionsDialog(
     title: String,
     isInLibrary: Boolean,
     isLibraryPending: Boolean,
-    showManageLists: Boolean,
     isWatched: Boolean,
     isWatchedPending: Boolean,
     onDismiss: () -> Unit,
     onDetails: () -> Unit,
     onToggleLibrary: () -> Unit,
-    onManageLists: () -> Unit,
     onToggleWatched: () -> Unit,
     scoutTitle: com.nuvio.tv.domain.model.ScoutTitle? = null,
     scoutAddonBaseUrl: String? = null,
@@ -885,14 +837,6 @@ private fun HomePosterOptionsDialog(
             onClick = onToggleLibrary,
             enabled = !isLibraryPending
         )
-
-        if (showManageLists) {
-            PanelActionRow(
-                label = stringResource(R.string.library_manage_lists),
-                onClick = onManageLists,
-                enabled = !isLibraryPending
-            )
-        }
 
         PanelActionRow(
             label = if (isWatched) {

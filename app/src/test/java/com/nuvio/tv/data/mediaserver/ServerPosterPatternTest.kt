@@ -1,6 +1,6 @@
 package com.nuvio.tv.data.mediaserver
 
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.PosterShape
@@ -30,8 +30,8 @@ class ServerPosterPatternTest {
     }
 
     private fun provider() = FakeServerProvider().apply {
-        indexedIds["0"] = TrackingExternalIds(imdb = "tt0111161", tmdb = 278)
-        indexedIds["1"] = TrackingExternalIds(tmdb = 550)
+        indexedIds["0"] = MediaExternalIds(imdb = "tt0111161", tmdb = 278)
+        indexedIds["1"] = MediaExternalIds(tmdb = 550)
     }
 
     @Test
@@ -61,7 +61,7 @@ class ServerPosterPatternTest {
 
     @Test
     fun searchAndCollectionPagesTakeThePattern() = runTest {
-        val provider = FakeServerProvider().apply { indexedIds["7"] = TrackingExternalIds(imdb = "tt0068646") }
+        val provider = FakeServerProvider().apply { indexedIds["7"] = MediaExternalIds(imdb = "tt0068646") }
         val (catalog, _, connection) = catalog(provider)
 
         val search = catalog.catalog(
@@ -153,13 +153,13 @@ class ServerPosterPatternTest {
     @Test
     fun collectionsAndTitlesWithoutIdsKeepTheirPoster() {
         val ref = ServerItemRef("c1", "b1").encode()
-        val collection = ServerTitle(item(ref, ContentType.UNKNOWN, rawType = "collection"), TrackingExternalIds(tmdb = 10))
+        val collection = ServerTitle(item(ref, ContentType.UNKNOWN, rawType = "collection"), MediaExternalIds(tmdb = 10))
         assertSame(collection.preview, collection.withPosterPattern(collection.preview, ID_PATTERN))
 
         val bare = ServerTitle(item(ref, ContentType.MOVIE))
         assertSame(bare.preview, bare.withPosterPattern(bare.preview, ID_PATTERN))
 
-        val tvdbOnly = ServerTitle(item(ref, ContentType.SERIES), TrackingExternalIds(tvdb = "81189"))
+        val tvdbOnly = ServerTitle(item(ref, ContentType.SERIES), MediaExternalIds(tvdb = "81189"))
         assertSame(tvdbOnly.preview, tvdbOnly.withPosterPattern(tvdbOnly.preview, IMDB_PATTERN))
         assertEquals(
             "https://posters.example/series/tvdb:81189.jpg",

@@ -17,12 +17,9 @@ import com.nuvio.tv.domain.model.DebridStreamSortKey
 import com.nuvio.tv.domain.model.DebridStreamSortMode
 import com.nuvio.tv.domain.model.DebridStreamVisualTag
 import com.nuvio.tv.domain.model.Stream
-import com.nuvio.tv.domain.model.StreamDebridCacheState
 import java.util.concurrent.ConcurrentHashMap
 
 object DirectDebridStreamFilter {
-    const val FALLBACK_SOURCE_NAME = "Direct Debrid"
-
     private const val FACTS_CACHE_SIZE = 4096
     private const val TITLE_PATTERN_CACHE_SIZE = 256
 
@@ -100,40 +97,6 @@ object DirectDebridStreamFilter {
 
     private class TitlePattern(val regex: Regex?)
 
-    fun filterInstant(streams: List<Stream>, settings: DebridSettings? = null): List<Stream> {
-        val instantStreams = streams
-            .filter { isInstantCandidate(it) }
-            .map { stream ->
-                val sourceName = sourceName(stream)
-                stream.copy(
-                    name = stream.name ?: sourceName,
-                    addonName = sourceName,
-                    addonLogo = null
-                )
-            }
-            .distinctBy { stream ->
-                listOf(
-                    stream.clientResolve?.infoHash?.lowercase(),
-                    stream.clientResolve?.fileIdx?.toString(),
-                    stream.clientResolve?.filename,
-                    stream.name,
-                    stream.title
-                ).joinToString("|")
-            }
-        return if (settings == null) instantStreams else applyPreferences(instantStreams, settings)
-    }
-
-    fun isInstantCandidate(stream: Stream): Boolean {
-        val resolve = stream.clientResolve ?: return false
-        return resolve.type.equals("debrid", ignoreCase = true) &&
-            DebridProviders.isSupported(resolve.service) &&
-            resolve.isCached == true
-    }
-
-    fun isDirectDebridSourceName(addonName: String): Boolean {
-        return DebridProviders.all().any { addonName == DebridProviders.instantName(it.id) }
-    }
-
     fun applyPreferences(streams: List<Stream>, settings: DebridSettings): List<Stream> =
         presentWithCopies(streams, settings).shown
 
@@ -172,15 +135,11 @@ object DirectDebridStreamFilter {
         matchedStreams: List<Pair<Stream, StreamFacts>>,
         preferences: DebridStreamPreferences
     ): List<Pair<Stream, StreamFacts>> {
-        // Cached streams always sort above CHECKING/UNKNOWN entries; the sort
-        // is stable, so relative order within each cache bucket is preserved.
         val orderedStreams = if (preferences.sortCriteria.isEmpty()) {
-            matchedStreams.sortedBy { (stream, _) -> cachedRank(stream) }
+            matchedStreams
         } else {
             matchedStreams.sortedWith { left, right ->
-                val byCache = cachedRank(left.first).compareTo(cachedRank(right.first))
-                if (byCache != 0) byCache
-                else compareFacts(left.second, right.second, preferences.sortCriteria)
+                compareFacts(left.second, right.second, preferences.sortCriteria)
             }
         }
 
@@ -594,8 +553,7 @@ object DirectDebridStreamFilter {
             resolve?.torrentName,
             resolve?.filename,
             raw?.torrentName,
-            raw?.filename,
-            stream.debridCacheStatus?.cachedName
+            raw?.filename
         )
     }
 
@@ -623,16 +581,6 @@ object DirectDebridStreamFilter {
         val words = title.lowercase().split(NON_ALPHANUMERIC_RUN_REGEX).filter { it.isNotEmpty() }
         if (words.isEmpty()) return null
         return Regex("(^|[^a-z0-9])${words.joinToString("[^a-z0-9]+")}(?=[^a-z0-9]|\$)")
-    }
-
-    private fun cachedRank(stream: Stream): Int {
-        if (stream.clientResolve?.isCached == true) return 0
-        if (stream.debridCacheStatus?.state == StreamDebridCacheState.CACHED) return 0
-        return 1
-    }
-
-    private fun sourceName(stream: Stream): String {
-        return DebridProviders.instantName(stream.clientResolve?.service)
     }
 
     private fun Int.gigabytes(): Long = this * 1_000_000_000L

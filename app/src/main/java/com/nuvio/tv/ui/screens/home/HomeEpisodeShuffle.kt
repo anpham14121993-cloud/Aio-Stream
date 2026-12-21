@@ -62,13 +62,16 @@ private fun HomeViewModel.finishedShuffleSeeds() = combine(
     traktSettingsDataStore.dismissedNextUpKeys,
     episodeShuffleStore.profiles
 ) { seeds, daysCap, dismissed, profile ->
-    val cutoff = watchProgressRepository.activeProviderContinueWatchingCutoffEpochMs(daysCap, System.currentTimeMillis())
+    val cutoff = if (daysCap == com.nuvio.tv.data.local.ContinueWatchingSettingsDataStore.CONTINUE_WATCHING_DAYS_CAP_ALL) {
+        null
+    } else {
+        System.currentTimeMillis() - daysCap * 86_400_000L
+    }
     seeds.filter { seed ->
         profile.settings(seed.contentId, seed.contentType).enabled &&
             (seed.season ?: 0) > 0 && seed.episode != null &&
             (cutoff == null || seed.lastWatched >= cutoff) &&
             nextUpDismissKey(seed.contentId, seed.season, seed.episode) !in dismissed &&
-            !watchProgressRepository.isDroppedShow(seed.contentId) &&
             shouldUseAsCompletedSeed(seed)
     }.sortedByDescending { it.lastWatched }.distinctBy { it.contentId }
 }.distinctUntilChanged()

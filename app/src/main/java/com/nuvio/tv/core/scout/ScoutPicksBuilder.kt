@@ -18,7 +18,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
@@ -43,16 +42,11 @@ private const val ROW_ITEMS = 30
 private const val ROW_KEYWORD_CHOICES = 3
 private const val FACTS_KEEP = 1500
 private const val SHOWN_KEEP = 2000
-private const val RELATED_ITEMS = 10
 private const val FRESH_PAGES = 3
 private const val FRESH_VOTES = 20
 private const val FRESH_LOOKUPS = 150
 private const val FRESH_SKIP_TOP = 20
 private const val FRESH_WINDOW_MS = 270L * 24 * 60 * 60 * 1000
-private const val RELATED_MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
-
-@com.squareup.moshi.JsonClass(generateAdapter = true)
-data class ScoutRelatedIds(val ids: List<Int>, val fetchedAt: Long)
 
 data class ScoutImproved(
     val picked: List<ScoutPick>,
@@ -68,17 +62,10 @@ class ScoutPicksBuilder @Inject constructor(
     private val tmdbApi: TmdbApi,
     private val taste: dagger.Lazy<ScoutTasteRepository>,
     private val ai: dagger.Lazy<ScoutPicksAi>,
-    private val profileManager: ProfileManager,
-    private val tmdbService: com.nuvio.tv.core.tmdb.TmdbService,
-    private val traktApi: dagger.Lazy<com.nuvio.tv.data.remote.api.TraktApi>,
-    private val traktAuth: dagger.Lazy<com.nuvio.tv.data.repository.TraktAuthService>,
-    private val traktStore: dagger.Lazy<com.nuvio.tv.data.local.TraktAuthDataStore>
+    private val profileManager: ProfileManager
 ) {
     private val factsAdapter = Moshi.Builder().build().adapter<List<ScoutTasteTitle>>(
         Types.newParameterizedType(List::class.java, ScoutTasteTitle::class.java)
-    )
-    private val relatedAdapter = Moshi.Builder().build().adapter<Map<String, ScoutRelatedIds>>(
-        Types.newParameterizedType(Map::class.java, String::class.java, ScoutRelatedIds::class.java)
     )
     private val shownAdapter = Moshi.Builder().build().adapter<Map<String, ScoutShown>>(
         Types.newParameterizedType(Map::class.java, String::class.java, ScoutShown::class.java)
@@ -145,8 +132,7 @@ class ScoutPicksBuilder @Inject constructor(
         }.filter { it.isNotEmpty() }.map { ScoutSeed("", false, "", SOURCE_WEIGHT, null) to it }
 
         val known = readFacts(now)
-        val related = relatedResults(results.map { it.first }.filter { it.weight > 0 && it.name.isNotBlank() }, known, now, language)
-        val found = scoutTally(results + extra + related, exclusions.copy(tmdbKeys = exclusions.tmdbKeys + resting(now)))
+        val found = scoutTally(results + extra, exclusions.copy(tmdbKeys = exclusions.tmdbKeys + resting(now)))
         val candidates = lookUpCandidates(found, known, now)
         val tally = found.filterValues { (pick, _) -> scoutWithinCeiling(pick, known[pick.key]?.ageLevel, ageCeiling) }
         val all = candidates + items.associate { it.first.contentId to it.first }
@@ -289,64 +275,6 @@ class ScoutPicksBuilder @Inject constructor(
     private fun readFacts(now: Long): MutableMap<String, ScoutTasteTitle> =
         runCatching { factsAdapter.fromJson(factsFile().readText()).orEmpty() }.getOrDefault(emptyList())
             .filter { it.fresh(now) }.associateBy { it.contentId }.toMutableMap()
-
-    /** Trakt's related lists, built from what people watched. Only for a profile signed in to Trakt. */
-    private suspend fun relatedResults(
-        seeds: List<ScoutSeed>,
-        known: MutableMap<String, ScoutTasteTitle>,
-        now: Long,
-        language: String?
-    ): List<Pair<ScoutSeed, List<ScoutPick>>> {
-        if (!traktStore.get().isEffectivelyAuthenticated.first()) return emptyList()
-        val file = File(context.filesDir, "scout/related.json")
-        val cache = runCatching { relatedAdapter.fromJson(file.readText()).orEmpty() }.getOrDefault(emptyMap())
-            .filterValues { now - it.fetchedAt in 0 until RELATED_MAX_AGE_MS }.toMutableMap()
-        val gate = Semaphore(MAX_REQUESTS)
-        val out = coroutineScope {
-            seeds.map { seed ->
-                async {
-                    val media = if (seed.tv) "tv" else "movie"
-                    val id = runCatching { tmdbService.ensureTmdbId(seed.contentId, media)?.toIntOrNull() }.getOrNull()
-                        ?: return@async null
-                    val key = "$media:$id"
-                    val ids = synchronized(cache) { cache[key] }?.ids ?: gate.withPermit { fetchRelated(id, seed.tv) }?.also { found ->
-                        synchronized(cache) { cache[key] = ScoutRelatedIds(found, now) }
-                    } ?: return@async null
-                    seed to ids.mapNotNull { other ->
-                        val otherKey = "$media:$other"
-                        val facts = synchronized(known) { known[otherKey] } ?: gate.withPermit {
-                            runCatching { scoutLookUpFacts(tmdbApi, other, seed.tv, otherKey, now, language) }.getOrNull()
-                        }?.also { synchronized(known) { known[otherKey] = it } }
-                        facts?.toScoutPick(other, seed.tv)
-                    }
-                }
-            }.awaitAll().filterNotNull()
-        }
-        runCatching { file.apply { parentFile?.mkdirs() }.writeText(relatedAdapter.toJson(cache)) }
-        return out
-    }
-
-    private suspend fun fetchRelated(tmdbId: Int, tv: Boolean): List<Int>? {
-        val type = if (tv) "show" else "movie"
-        val api = traktApi.get()
-        return try {
-            val search = traktAuth.get().executeAuthorizedRequest { header -> api.searchById(header, "tmdb", tmdbId.toString(), type) }
-            val hit = search?.takeIf { it.isSuccessful }?.body().orEmpty().firstOrNull { it.type.equals(type, ignoreCase = true) }
-            val slug = (if (tv) hit?.show?.ids else hit?.movie?.ids)?.let { it.slug ?: it.trakt?.toString() } ?: return null
-            if (tv) {
-                traktAuth.get().executeAuthorizedRequest { header -> api.getShowRelated(header, slug, "min", 1, RELATED_ITEMS) }
-                    ?.takeIf { it.isSuccessful }?.body()?.mapNotNull { it.ids?.tmdb }
-            } else {
-                traktAuth.get().executeAuthorizedRequest { header -> api.getMovieRelated(header, slug, "min", 1, RELATED_ITEMS) }
-                    ?.takeIf { it.isSuccessful }?.body()?.mapNotNull { it.ids?.tmdb }
-            }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            Log.w(TAG, "No related: ${error.javaClass.simpleName}")
-            null
-        }
-    }
 
     private suspend fun lookUpCandidates(
         tally: Map<String, Pair<ScoutPick, Double>>,

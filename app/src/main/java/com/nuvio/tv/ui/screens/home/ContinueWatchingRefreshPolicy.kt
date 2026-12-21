@@ -40,8 +40,7 @@ internal fun cwMetaIsOtherTitle(answeredId: String?, askedId: String): Boolean {
     val asked = com.nuvio.tv.core.calendar.CalendarIds.fromContentId(askedId)
     if (answered.isEmpty || asked.isEmpty || answered.sharesIdWith(asked)) return false
     return (answered.imdb != null && asked.imdb != null) || (answered.tmdb != null && asked.tmdb != null) ||
-        (answered.tvdb != null && asked.tvdb != null) || (answered.trakt != null && asked.trakt != null) ||
-        (answered.simkl != null && asked.simkl != null)
+        (answered.tvdb != null && asked.tvdb != null)
 }
 
 /** A stored episode list is fetched again once it is due, but never while the player is open. */

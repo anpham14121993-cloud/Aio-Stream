@@ -1,6 +1,6 @@
 package com.nuvio.tv.data.mediaserver
 
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import com.nuvio.tv.domain.model.Meta
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.PosterShape
@@ -27,7 +27,7 @@ internal class FakeServerProvider(
         ServerCapability.USER_STATE_WRITE
     ) + listOfNotNull(ServerCapability.HOME_ROWS.takeIf { homeRows })
 
-    val indexedIds = mutableMapOf<String, TrackingExternalIds>()
+    val indexedIds = mutableMapOf<String, MediaExternalIds>()
     val episodes = mutableMapOf<Pair<Int, Int>, ServerEpisode>()
     val seriesEpisodes = mutableMapOf<String, Map<Pair<Int, Int>, ServerEpisode>>()
     val goneItems = mutableSetOf<String>()
@@ -173,8 +173,8 @@ internal class FakeServerProvider(
         return resumeEntries.toList()
     }
 
-    override suspend fun externalIds(session: ServerSession, itemId: String): TrackingExternalIds =
-        indexedIds[itemId] ?: TrackingExternalIds()
+    override suspend fun externalIds(session: ServerSession, itemId: String): MediaExternalIds =
+        indexedIds[itemId] ?: MediaExternalIds()
 
     fun resumeMovie(connection: ServerConnection, itemId: String, positionMs: Long, lastPlayed: Long?) = ServerResumeEntry(
         title = title(ServerSession(connection, "token"), itemId),
@@ -218,7 +218,7 @@ internal class FakeServerProvider(
                     emptyList()
                 }
             ),
-            externalIds = indexedIds[itemId] ?: TrackingExternalIds(),
+            externalIds = indexedIds[itemId] ?: MediaExternalIds(),
             userStates = userStates[itemId].orEmpty()
         )
     }
@@ -386,7 +386,7 @@ internal class FakeServerProvider(
             imdbRating = null,
             genres = emptyList()
         ),
-        externalIds = indexedIds[itemId] ?: TrackingExternalIds()
+        externalIds = indexedIds[itemId] ?: MediaExternalIds()
     )
 
     companion object {

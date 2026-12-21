@@ -16,7 +16,7 @@ import com.nuvio.tv.data.mediaserver.ServerSegmentKind
 import com.nuvio.tv.data.mediaserver.ServerSession
 import com.nuvio.tv.data.mediaserver.ServerSignInIssue
 import com.nuvio.tv.data.mediaserver.ServerTitleQuery
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import com.nuvio.tv.data.mediaserver.mediabrowser.TestHttp
 import com.nuvio.tv.data.mediaserver.mediabrowser.testIdentity
 import com.nuvio.tv.domain.model.ContentType
@@ -440,7 +440,7 @@ class PlexProviderTest {
             if (request.url.encodedPath == "/library/sections/1/all") Reply(200, container(""""Metadata":[$movie]""")) else null
         }
 
-        val found = requireNotNull(provider.lookupTitle(session(), movies, ServerTitleQuery(TrackingExternalIds(imdb = "tt0133093"), "The Matrix", 1999)))
+        val found = requireNotNull(provider.lookupTitle(session(), movies, ServerTitleQuery(MediaExternalIds(imdb = "tt0133093"), "The Matrix", 1999)))
 
         assertEquals(listOf("101"), found.map { it.itemId })
         assertEquals("tt0133093", found.single().ids.imdb)
@@ -624,7 +624,7 @@ class PlexProviderTest {
     fun titleLookupWithoutANameLeavesItToTheIndex() = runTest {
         val (provider, http) = plex { null }
 
-        assertNull(provider.lookupTitle(session(), movies, ServerTitleQuery(TrackingExternalIds(imdb = "tt0133093"), null, 1999)))
+        assertNull(provider.lookupTitle(session(), movies, ServerTitleQuery(MediaExternalIds(imdb = "tt0133093"), null, 1999)))
         assertTrue(http.requests.isEmpty())
     }
 

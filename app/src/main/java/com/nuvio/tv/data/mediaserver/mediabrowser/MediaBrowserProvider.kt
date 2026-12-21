@@ -1,6 +1,6 @@
 package com.nuvio.tv.data.mediaserver.mediabrowser
 
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import com.nuvio.tv.data.mediaserver.ServerCandidate
 import com.nuvio.tv.data.mediaserver.ServerCapability
 import com.nuvio.tv.data.mediaserver.ServerEpisode
@@ -388,7 +388,7 @@ internal abstract class MediaBrowserProvider(
             .distinctBy { it.title.preview.id }
     }
 
-    override suspend fun externalIds(session: ServerSession, itemId: String): TrackingExternalIds =
+    override suspend fun externalIds(session: ServerSession, itemId: String): MediaExternalIds =
         item(session, itemId, "ProviderIds").externalIds()
 
     override suspend fun details(session: ServerSession, itemId: String): ServerItemDetails {

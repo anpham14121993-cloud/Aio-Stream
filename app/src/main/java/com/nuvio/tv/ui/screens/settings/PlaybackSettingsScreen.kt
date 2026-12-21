@@ -83,7 +83,6 @@ fun PlaybackSettingsContent(
         cacheClearEnabled = torrentCacheClearAvailable
     )
     val installedAddonNames by viewModel.installedAddonNames.collectAsStateWithLifecycle(initialValue = emptyList())
-    val enabledPluginNames by viewModel.enabledPluginNames.collectAsStateWithLifecycle(initialValue = emptyList())
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
     var openDialog by remember { mutableStateOf<PlaybackDialog?>(null) }
@@ -201,7 +200,6 @@ fun PlaybackSettingsContent(
         settings = playerSettings,
         p2p = p2p,
         installedAddonNames = installedAddonNames,
-        enabledPluginNames = enabledPluginNames,
         onUpdate = onUpdate,
         onDismiss = { openDialog = null }
     )

@@ -46,8 +46,7 @@
         android:largeHeap="true"
         android:usesCleartextTraffic="true"
         android:networkSecurityConfig="@xml/network_security_config"
-        android:supportsRtl="true"
-        android:localeConfig="@xml/locale_config"
+        android:supportsRtl="false"
         android:theme="@style/Theme.MyApplication">
         <provider
             android:name="androidx.core.content.FileProvider"

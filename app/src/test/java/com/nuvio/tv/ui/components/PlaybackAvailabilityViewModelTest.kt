@@ -1,14 +1,11 @@
 package com.nuvio.tv.ui.components
 
 import androidx.lifecycle.ViewModelStore
-import com.nuvio.tv.core.build.AppFeaturePolicy
-import com.nuvio.tv.data.local.PluginDataStore
 import com.nuvio.tv.data.mediaserver.ServerRepository
 import com.nuvio.tv.data.mediaserver.ServerStreams
 import com.nuvio.tv.data.mediaserver.ServersUiState
 import com.nuvio.tv.domain.model.Addon
 import com.nuvio.tv.domain.model.AddonResource
-import com.nuvio.tv.domain.model.ScraperInfo
 import com.nuvio.tv.domain.repository.AddonRepository
 import com.nuvio.tv.domain.repository.MetaRepository
 import io.mockk.coVerify
@@ -37,14 +34,9 @@ class PlaybackAvailabilityViewModelTest {
         val viewModelStore = ViewModelStore()
         try {
             val addons = MutableStateFlow<List<Addon>>(emptyList())
-            val scrapers = MutableStateFlow<List<ScraperInfo>>(emptyList())
-            val pluginsEnabled = MutableStateFlow(true)
             val addonRepository = mockk<AddonRepository>()
-            val pluginDataStore = mockk<PluginDataStore>()
             val metaRepository = mockk<MetaRepository>()
             every { addonRepository.getInstalledAddons() } returns addons
-            every { pluginDataStore.scrapers } returns scrapers
-            every { pluginDataStore.pluginsEnabled } returns pluginsEnabled
             every { metaRepository.getCachedMeta(any(), any()) } returns null
             val serverRepository = mockk<ServerRepository> {
                 every { uiState } returns MutableStateFlow(ServersUiState())
@@ -54,7 +46,6 @@ class PlaybackAvailabilityViewModelTest {
             }
             val viewModel = PlaybackAvailabilityViewModel(
                 addonRepository,
-                pluginDataStore,
                 metaRepository,
                 serverRepository,
                 serverStreams
@@ -78,19 +69,7 @@ class PlaybackAvailabilityViewModelTest {
             addons.value = listOf(addon.copy(enabled = false))
             runCurrent()
             assertFalse(viewModel.availability.value.canStream("movie", "tt123"))
-
-            scrapers.value = listOf(ScraperInfo(
-                id = "scraper", name = "Scraper", description = "", version = "1", filename = "scraper.js",
-                supportedTypes = listOf("movie"), enabled = true, manifestEnabled = true, logo = null,
-                contentLanguage = emptyList(), repositoryId = "repo", formats = null
-            ))
-            runCurrent()
-            assertTrue(viewModel.availability.value.canStream("movie", "tt123") == AppFeaturePolicy.pluginsEnabled)
-            pluginsEnabled.value = false
-            runCurrent()
-            assertFalse(viewModel.availability.value.canStream("movie", "tt123"))
             addons.value = emptyList()
-            scrapers.value = emptyList()
             runCurrent()
             assertFalse(viewModel.availability.value.canStream("movie", "tt123"))
 

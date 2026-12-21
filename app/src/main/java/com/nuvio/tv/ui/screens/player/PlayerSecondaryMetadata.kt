@@ -24,7 +24,6 @@ internal fun playerMovieYear(value: String?): String? = value?.trim()
 internal fun playerSecondaryMetadata(state: PlayerUiState, designation: String, episodeTitle: String?): String? =
     when (state.contentType?.lowercase()) {
         "movie" -> playerMovieYear(state.releaseYear)
-        "cloud" -> null // Cloud file names are not episode metadata.
         else -> if (state.currentSeason != null && state.currentEpisode != null) {
             listOfNotNull(designation, episodeTitle?.trim()?.takeIf(String::isNotEmpty)).joinToString(" • ")
         } else null

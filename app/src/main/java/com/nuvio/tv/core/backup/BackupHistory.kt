@@ -30,7 +30,6 @@ internal object BackupHistory {
     private const val PROGRESS_MAP = "watch_progress_map"
 
     private val addonAddressFields = setOf("addonBaseUrl", "addon_base_url")
-    private val keptLinkFields = setOf("trackingSourceUrl", "tracking_source_url")
     private val publicPictureHosts = setOf(
         "image.tmdb.org",
         "images.metahub.space",
@@ -43,11 +42,7 @@ internal object BackupHistory {
         "media.kitsu.app",
         "media.kitsu.io",
         "s4.anilist.co",
-        "walter.trakt.tv",
-        "walter-r2.trakt.tv",
-        "media.trakt.tv",
-        "assets.fanart.tv",
-        "simkl.in"
+        "assets.fanart.tv"
     )
 
     private val json = Json
@@ -94,8 +89,8 @@ internal object BackupHistory {
 
     private fun scrubElement(element: JsonElement): JsonElement = when (element) {
         is JsonObject -> JsonObject(
-            element.filterNot { (name, value) -> name in addonAddressFields || (name !in keptLinkFields && isPrivateLink(value)) }
-                .mapValues { (name, value) -> if (name in keptLinkFields) value else scrubElement(value) }
+            element.filterNot { (name, value) -> name in addonAddressFields || isPrivateLink(value) }
+                .mapValues { (_, value) -> scrubElement(value) }
         )
         is JsonArray -> JsonArray(element.filterNot(::isPrivateLink).map(::scrubElement))
         is JsonPrimitive -> scrubNested(element)

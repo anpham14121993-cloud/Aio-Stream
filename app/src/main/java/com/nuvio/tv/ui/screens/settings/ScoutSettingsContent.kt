@@ -15,8 +15,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Favorite
@@ -66,7 +64,6 @@ internal fun ScoutSettingsContent(
     val context = androidx.compose.ui.platform.LocalContext.current
     val askHasKey by askAccess.hasKey.collectAsStateWithLifecycle()
     val profile by viewModel.profile.collectAsStateWithLifecycle()
-    val trackerSignedIn by viewModel.trackerSignedIn.collectAsStateWithLifecycle()
     val settings = profile.settings
     var showThumbs by rememberSaveable { mutableStateOf(false) }
     var showLeaveOut by remember { mutableStateOf(false) }
@@ -244,23 +241,6 @@ internal fun ScoutSettingsContent(
                     checked = settings.askAfterFilm,
                     onToggle = { viewModel.updateSettings { it.copy(askAfterFilm = !it.askAfterFilm) } }
                 )
-                SettingsToggleRow(
-                    title = stringResource(R.string.scout_send_ratings),
-                    leadingIcon = Icons.Default.CloudUpload,
-                    subtitle = stringResource(R.string.scout_send_ratings_sub),
-                    checked = settings.sendToTrackers,
-                    onToggle = { viewModel.updateSettings { it.copy(sendToTrackers = !it.sendToTrackers) } }
-                )
-                if (settings.sendToTrackers && !trackerSignedIn) {
-                    SettingsNote(text = stringResource(R.string.scout_send_ratings_none))
-                }
-                SettingsToggleRow(
-                    title = stringResource(R.string.scout_use_ratings),
-                    leadingIcon = Icons.Default.CloudDownload,
-                    subtitle = stringResource(R.string.scout_use_ratings_sub),
-                    checked = settings.useTrackerRatings,
-                    onToggle = { viewModel.updateSettings { it.copy(useTrackerRatings = !it.useTrackerRatings) } }
-                )
                 SettingsActionRow(
                     title = stringResource(R.string.scout_your_thumbs),
                     leadingIcon = Icons.Default.ThumbUp,
@@ -381,12 +361,4 @@ internal fun ScoutThumbsPage(
     }
 }
 
-private fun trackerName(source: String): String =
-    when (com.nuvio.tv.core.tracking.TrackingProviderId.fromStorage(source)) {
-        com.nuvio.tv.core.tracking.TrackingProviderId.TRAKT -> "Trakt"
-        com.nuvio.tv.core.tracking.TrackingProviderId.SIMKL -> "Simkl"
-        com.nuvio.tv.core.tracking.TrackingProviderId.MDBLIST -> "MDBList"
-        com.nuvio.tv.core.tracking.TrackingProviderId.WETRAKR -> "WeTrakr"
-        com.nuvio.tv.core.tracking.TrackingProviderId.FLOPPY -> "Floppy"
-        null -> source
-    }
+private fun trackerName(source: String): String = source

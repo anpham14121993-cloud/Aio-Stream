@@ -1,8 +1,6 @@
 package com.nuvio.tv.core.sync
 
-import com.nuvio.tv.core.debrid.DebridProviders
 import com.nuvio.tv.data.remote.supabase.SupabaseProviderCredential
-import com.nuvio.tv.domain.model.DebridSettings
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -14,8 +12,6 @@ private const val CLIENT_ID_FIELD = "client_id"
 internal object ProviderCredentialIds {
     const val MDBLIST = "mdblist"
     const val ANIMESKIP = "animeskip"
-
-    fun debrid(providerId: String): String = "debrid:$providerId"
 }
 
 internal data class ProviderCredentialValue(
@@ -59,25 +55,15 @@ internal fun shouldSeedProviderCredentials(
     return snapshot.values.any { credential -> credential.provider.lowercase() !in remoteProviders }
 }
 
-/** The keys account sync carries. Real-Debrid and AllDebrid are left out: the server does not take them. */
+/** The keys account sync carries. */
 internal fun localProviderCredentials(
     profileId: Int,
-    debrid: DebridSettings,
     mdbListApiKey: String,
     animeSkipClientId: String
 ) = ProviderCredentialSnapshot(
     profileId = profileId,
-    values = buildList {
-        DebridProviders.syncedWithAccount().forEach { provider ->
-            add(
-                ProviderCredentialValue(
-                    provider = ProviderCredentialIds.debrid(provider.id),
-                    field = API_KEY_FIELD,
-                    value = debrid.apiKeyFor(provider.id)
-                )
-            )
-        }
-        add(ProviderCredentialValue(ProviderCredentialIds.MDBLIST, API_KEY_FIELD, mdbListApiKey))
-        add(ProviderCredentialValue(ProviderCredentialIds.ANIMESKIP, CLIENT_ID_FIELD, animeSkipClientId))
-    }
+    values = listOf(
+        ProviderCredentialValue(ProviderCredentialIds.MDBLIST, API_KEY_FIELD, mdbListApiKey),
+        ProviderCredentialValue(ProviderCredentialIds.ANIMESKIP, CLIENT_ID_FIELD, animeSkipClientId)
+    )
 )

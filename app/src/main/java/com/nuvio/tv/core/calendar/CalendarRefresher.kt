@@ -5,17 +5,13 @@ import android.util.Log
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.core.player.ScreensaverController
 import com.nuvio.tv.core.profile.ProfileManager
-import com.nuvio.tv.core.tracking.TrackingProviderId
-import com.nuvio.tv.core.tracking.TrackingProviderRegistry
 import com.nuvio.tv.data.repository.MetaCaller
 import com.nuvio.tv.data.repository.SimklIdResolver
 import com.nuvio.tv.domain.repository.MetaRepository
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
-import java.time.ZoneOffset
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Qualifier
@@ -79,8 +75,6 @@ interface CalendarRefreshInputs {
     val settings: StateFlow<CalendarSettings?>
     suspend fun settings(profileId: Int): CalendarSettings
     suspend fun followed(profileId: Int, knownIds: Map<String, CalendarIds>): CalendarFollowedSnapshot
-    fun traktSignedIn(): Boolean
-    suspend fun traktCalendar(today: LocalDate): List<TraktCalendarItem>?
     suspend fun refreshConcurrency(): Int
     fun region(): String
     fun zone(): ZoneId = ZoneId.systemDefault()
@@ -96,8 +90,6 @@ interface CalendarRefreshInputs {
 class DefaultCalendarRefreshInputs @Inject constructor(
     private val settingsStore: CalendarSettingsDataStore,
     private val sourceReader: CalendarFollowedSourceReader,
-    private val traktCalendarClient: TraktCalendarClient,
-    private val trackingProviders: TrackingProviderRegistry,
     private val deviceTier: CalendarDeviceTier,
     private val zoneProvider: CalendarZoneProvider,
     private val metaRepository: MetaRepository,
@@ -112,10 +104,8 @@ class DefaultCalendarRefreshInputs @Inject constructor(
     override val settings = settingsStore.settings
     override suspend fun settings(profileId: Int) = settingsStore.current(profileId)
     override suspend fun followed(profileId: Int, knownIds: Map<String, CalendarIds>) = withContext(Dispatchers.Default) {
-        sourceReader.read(profileId, settingsStore.current(profileId).followOtherServices, knownIds)
+        sourceReader.read(profileId, knownIds)
     }
-    override fun traktSignedIn() = trackingProviders.isAuthenticated(TrackingProviderId.TRAKT)
-    override suspend fun traktCalendar(today: LocalDate) = traktCalendarClient.myShows(today)
     override suspend fun refreshConcurrency() = deviceTier.refreshConcurrency()
     override fun zone(): ZoneId = zoneProvider.zone()
 
@@ -175,9 +165,9 @@ class DefaultCalendarRefreshInputs @Inject constructor(
 }
 
 /**
- * Keeps the Calendar of the active profile. A refresh reads the followed titles from what the app already has, asks
- * the Trakt calendar when signed in, then refreshes only the titles that are due, 2 or 4 at a time, waiting while
- * something plays. Every finished title is kept, so a cancelled refresh carries on where it stopped next time.
+ * Keeps the Calendar of the active profile. A refresh reads the followed titles from what the app already has, then
+ * refreshes only the titles that are due, 2 or 4 at a time, waiting while something plays. Every finished title is kept,
+ * so a cancelled refresh carries on where it stopped next time.
  * A request while a refresh runs is kept and runs once after it. When a source was not ready, the titles it gave last
  * time are kept and the refresh runs again after [sourceRetries], at most that many times in a row.
  * Nothing is read before the first call.
@@ -343,22 +333,7 @@ class CalendarRefresher internal constructor(
             } ?: return true
             complete = sources.complete
 
-            val traktSignedIn = inputs.traktSignedIn()
             val snapshot = dataMutex.withLock { data }
-            val traktDue = now.toEpochMilli() - snapshot.traktCalendarFetchedAtMs >= CALENDAR_TRAKT_REFRESH.toMillis()
-            val traktItems = if (traktSignedIn && traktDue && sources.traktWatchedLoaded) {
-                awaitNoPlayback()
-                inputs.traktCalendar(now.atZone(ZoneOffset.UTC).toLocalDate())
-            } else {
-                null
-            }
-            val traktCandidates = when {
-                !traktSignedIn || !sources.traktFollowed || !sources.traktWatchedLoaded -> emptyList()
-                traktItems != null -> traktCalendarCandidates(traktItems)
-                else -> snapshot.titles.filter { CalendarOrigin.TRAKT_CALENDAR in it.origins }.map {
-                    CalendarTitleCandidate(it.ids, it.type, CalendarOrigin.TRAKT_CALENDAR, name = it.name)
-                }
-            }
             val rules = CalendarFollowRules(
                 includePersonalLists = settings.includePersonalLists,
                 hiddenTitleKeys = settings.hiddenTitleKeys,
@@ -366,34 +341,24 @@ class CalendarRefresher internal constructor(
                 removedFromContinueWatching = sources.removedFromContinueWatching,
                 upcomingAliases = sources.addonEntries.flatMapTo(mutableSetOf()) { it.first.aliases() }
             )
-            val unread = if (traktItems != null) sources.unreadOrigins - CalendarOrigin.TRAKT_CALENDAR else sources.unreadOrigins
+            val unread = sources.unreadOrigins
             val carried = carriedCalendarCandidates(snapshot.titles, unread)
-            val result = followCalendarTitles(sources.candidates + traktCandidates + carried, rules, now)
+            val result = followCalendarTitles(sources.candidates + carried, rules, now)
             val followed = result.titles.withCachedPosters(sources.cachedPosters)
 
             val due = withOwner(current) {
-                var records = applyAddonEntries(reconcileCalendarRecords(followed, data.titles), sources.addonEntries, now)
+                val records = applyAddonEntries(reconcileCalendarRecords(followed, data.titles), sources.addonEntries, now)
                     .withCachedArt(sources.cachedArt)
-                records = when {
-                    !traktSignedIn -> records.map { it.dueWithoutTraktCalendar() }
-                    traktItems != null -> applyTraktCalendar(records, traktItems, now)
-                    else -> records
-                }
                 data = data.copy(
                     titles = records,
-                    resolvedIds = mergeCalendarResolvedIds(data.resolvedIds, sources.resolvedIds, looked, now),
-                    traktCalendarFetchedAtMs = when {
-                        traktItems != null -> now.toEpochMilli()
-                        traktSignedIn -> data.traktCalendarFetchedAtMs
-                        else -> 0L
-                    }
+                    resolvedIds = mergeCalendarResolvedIds(data.resolvedIds, sources.resolvedIds, looked, now)
                 )
                 publishLocked()
                 records.filter { it.isDue(now) }
                     .sortedWith(compareByDescending<CalendarTitleRecord> { CalendarOrigin.BELL in it.origins }.thenBy { it.nextRefreshAtMs })
             } ?: return true
             save(current, force = true)
-            Log.i(TAG, "refresh reason=$reason titles=${followed.size} due=${due.size} trakt=${traktItems?.size ?: "-"}")
+            Log.i(TAG, "refresh reason=$reason titles=${followed.size} due=${due.size}")
             calendarLeftOutSummary(result.leftOut).forEach { Log.i(TAG, it) }
             calendarUnresolvedSummary(sources.unresolved, sources.unresolvedNames)?.let { Log.i(TAG, it) }
             if (!complete) {
@@ -439,15 +404,13 @@ class CalendarRefresher internal constructor(
     }
 
     private suspend fun refreshOne(current: Owner, key: String, fetcher: CalendarTitleFetcher) {
-        val (record, tvMazeIds, traktFetchedAt) = withOwner(current) {
-            Triple(data.titles.firstOrNull { it.key == key }, data.tvmazeIds, data.traktCalendarFetchedAtMs)
+        val (record, tvMazeIds) = withOwner(current) {
+            data.titles.firstOrNull { it.key == key } to data.tvmazeIds
         } ?: return
         if (record == null) return
         val now = clock.instant()
-        val signedIn = inputs.traktSignedIn()
         val outcome = try {
-            fetcher.refresh(record, tvMazeIds, signedIn && record.isCoveredByTrakt(traktFetchedAt, now), now)
-                .withoutTraktCalendarIfSignedOut(signedIn)
+            fetcher.refresh(record, tvMazeIds, now)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -587,14 +550,3 @@ class CalendarRefresher internal constructor(
         const val TAG = "CalendarRefresher"
     }
 }
-
-/**
- * Signed out of Trakt: the times its calendar gave stay on show until TVmaze, TheTVDB or Trakt's public next-episode
- * answer replaces them, so the title is asked again now instead of losing its times for hours.
- */
-internal fun CalendarTitleRecord.dueWithoutTraktCalendar(): CalendarTitleRecord =
-    if (sources[CalendarSource.TRAKT].isNullOrEmpty() || nextRefreshAtMs == 0L) this else copy(nextRefreshAtMs = 0L)
-
-/** After a good fetch while signed out, the Trakt calendar's own times give way to what was just fetched. */
-internal fun CalendarFetchOutcome.withoutTraktCalendarIfSignedOut(signedIn: Boolean): CalendarFetchOutcome =
-    if (signedIn || record.failures > 0) this else copy(record = record.withoutSources(CalendarSource.TRAKT))

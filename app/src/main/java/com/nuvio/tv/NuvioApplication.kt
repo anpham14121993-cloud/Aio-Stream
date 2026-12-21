@@ -20,8 +20,6 @@ import coil3.request.maxBitmapSize
 import coil3.bitmapFactoryMaxParallelism
 
 import okio.Path.Companion.toOkioPath
-import com.nuvio.tv.core.runtime.GuardedLifecycleCallbacks
-import com.nuvio.tv.core.runtime.PluginRuntimeHooks
 import com.nuvio.tv.core.sync.StartupSyncService
 import com.nuvio.tv.core.sync.androidtv.AndroidTvChannelSyncService
 import com.nuvio.tv.core.network.IPv4FirstDns
@@ -29,13 +27,10 @@ import com.nuvio.tv.core.network.NoDelaySocketFactory
 import com.nuvio.tv.core.network.ServerTrust
 import com.nuvio.tv.core.network.imageNetworkFetcherFactory
 import com.nuvio.tv.core.network.withServerTrust
-import com.nuvio.tv.data.simkl.SimklAnimeIdPreferenceHolder
+import com.nuvio.tv.core.util.VIETNAMESE_LOCALE
+import com.nuvio.tv.core.util.withAppLocale
 import dagger.hilt.android.HiltAndroidApp
-import okhttp3.Cookie
-import okhttp3.CookieJar
-import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import com.nuvio.tv.data.local.PlayerSettingsDataStore
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -51,7 +46,6 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
     @Inject lateinit var startupSyncService: StartupSyncService
     @Inject lateinit var androidTvChannelSyncService: AndroidTvChannelSyncService
     @Inject lateinit var playerSettingsDataStore: PlayerSettingsDataStore
-    @Inject lateinit var simklAnimeIdPreferenceHolder: SimklAnimeIdPreferenceHolder
     @Inject lateinit var reportOutbox: com.nuvio.tv.data.repository.ReportOutbox
     @Inject lateinit var reportStatusChecker: com.nuvio.tv.data.repository.ReportStatusChecker
     @Inject lateinit var screensaverController: com.nuvio.tv.core.player.ScreensaverController
@@ -65,62 +59,28 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         private const val HTTP_CACHE_VALIDATED_DIR = "http_cache_validated"
 
         private val START_PREFERENCES = listOf(
-            "server_configuration", "floppy_auth", "mdblist_auth", "wetrakr_auth",
-            "member_access_snapshot", "member_catalogs", "backup_restore", "app_locale", "image_performance"
+            "server_configuration",
+            "member_access_snapshot", "member_catalogs", "backup_restore", "image_performance"
         )
 
         /** Long enough that the walk cannot contend with cold start. */
         private const val CACHE_READOUT_DELAY_MS = 15_000L
-
-        /**
-         * Shared cookie jar for CloudStream extension HTTP requests.
-         * Accessible so the player's OkHttpClient can share cookies
-         * obtained during scraping (e.g., session tokens needed for playback).
-         */
-        val extensionCookieJar: CookieJar = object : CookieJar {
-            private val store = ConcurrentHashMap<String, MutableList<Cookie>>()
-
-            override fun loadForRequest(url: HttpUrl): List<Cookie> {
-                val hostCookies = store[url.host] ?: return emptyList()
-                synchronized(hostCookies) {
-                    return hostCookies.filter { cookie ->
-                        cookie.expiresAt > System.currentTimeMillis()
-                    }
-                }
-            }
-
-            override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
-                val hostCookies = store.getOrPut(url.host) { mutableListOf() }
-                synchronized(hostCookies) {
-                    cookies.forEach { newCookie ->
-                        hostCookies.removeAll { it.name == newCookie.name }
-                        hostCookies.add(newCookie)
-                    }
-                }
-            }
-        }
-    }
-
-    private val guardedLifecycleCallbacks =
-        ConcurrentHashMap<ActivityLifecycleCallbacks, GuardedLifecycleCallbacks>()
-
-    override fun registerActivityLifecycleCallbacks(callback: ActivityLifecycleCallbacks) {
-        if (!GuardedLifecycleCallbacks.isFromLoadedCode(callback, javaClass.classLoader)) {
-            super.registerActivityLifecycleCallbacks(callback)
-            return
-        }
-        val guarded = GuardedLifecycleCallbacks(callback)
-        guardedLifecycleCallbacks[callback] = guarded
-        super.registerActivityLifecycleCallbacks(guarded)
-    }
-
-    override fun unregisterActivityLifecycleCallbacks(callback: ActivityLifecycleCallbacks) {
-        super.unregisterActivityLifecycleCallbacks(guardedLifecycleCallbacks.remove(callback) ?: callback)
     }
 
     override fun attachBaseContext(base: Context) {
-        com.nuvio.tv.core.util.ArcDispatchers.configure(base)
-        super.attachBaseContext(base)
+        java.util.Locale.setDefault(VIETNAMESE_LOCALE)
+        val localizedBase = base.withAppLocale()
+        com.nuvio.tv.core.util.ArcDispatchers.configure(localizedBase)
+        super.attachBaseContext(localizedBase)
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        val pinned = android.content.res.Configuration(newConfig).apply {
+            setLocale(VIETNAMESE_LOCALE)
+            setLayoutDirection(VIETNAMESE_LOCALE)
+        }
+        java.util.Locale.setDefault(VIETNAMESE_LOCALE)
+        super.onConfigurationChanged(pinned)
     }
 
     // Files read on the screen thread while the app is set up: opened here first so they load in parallel.
@@ -146,7 +106,6 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         com.nuvio.tv.data.repository.ArcBuildLog.start(this)
         com.nuvio.tv.data.repository.ArcMainWatchdog.start(this)
         com.nuvio.tv.data.repository.ArcHeartbeat.start(this) { screensaverController.playbackActive.value }
-        PluginRuntimeHooks.onApplicationCreate(this)
         androidTvChannelSyncService.start()
         // Hydrate the AFR fps cache from disk (background load) so cold
         // rewatches take the preflight hit path (switch before prepare).
@@ -154,10 +113,6 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         reportOutbox.start()
         reportStatusChecker.start()
         // Pin application UI strictly to Vietnamese across all screens.
-        getSharedPreferences("app_locale", Context.MODE_PRIVATE)
-            .edit()
-            .putString("locale_tag", "vi")
-            .apply()
         LocaleCache.localeTag = "vi"
 
         // Logs how much OkHttp's 50 MB http_cache holds and Coil's COMPUTED

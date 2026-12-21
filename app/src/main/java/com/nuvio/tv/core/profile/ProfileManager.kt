@@ -105,7 +105,6 @@ class ProfileManager @Inject constructor(
         name: String,
         avatarColorHex: String,
         usesPrimaryAddons: Boolean = false,
-        usesPrimaryPlugins: Boolean = false,
         avatarId: String? = null
     ): UserProfile? = snapshotStorage.lifecycleMutex.withLock {
         val current = profileDataStore.profilesList.first()
@@ -119,7 +118,6 @@ class ProfileManager @Inject constructor(
             name = name.trim().ifEmpty { context.getString(R.string.profile_default_name, nextId) },
             avatarColorHex = avatarColorHex,
             usesPrimaryAddons = usesPrimaryAddons,
-            usesPrimaryPlugins = usesPrimaryPlugins,
             avatarId = avatarId
         )
         // Once creation starts changing stores, complete the metadata/file-owner commit.

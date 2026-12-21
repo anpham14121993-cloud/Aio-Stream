@@ -7,6 +7,8 @@ import com.nuvio.tv.ui.theme.NuvioTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Reorder
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -21,7 +23,8 @@ import com.nuvio.tv.ui.v2.appearance.LocalV2Appearance
 @Composable
 internal fun LayoutHomeLayoutSection(
     uiState: LayoutSettingsUiState,
-    onEvent: (LayoutSettingsEvent) -> Unit
+    onEvent: (LayoutSettingsEvent) -> Unit,
+    onNavigateToCatalogOrder: () -> Unit = {}
 ) {
     if (uiState.selectedLayout == HomeLayout.CLASSIC) {
         SettingsToggleRow(
@@ -65,6 +68,13 @@ internal fun LayoutHomeLayoutSection(
             }
         }
     }
+
+    SettingsActionRow(
+        title = stringResource(R.string.addon_reorder_title),
+        subtitle = stringResource(R.string.addon_reorder_subtitle),
+        leadingIcon = Icons.Default.Reorder,
+        onClick = onNavigateToCatalogOrder
+    )
 }
 
 @Composable

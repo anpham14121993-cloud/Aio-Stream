@@ -3,13 +3,7 @@ package com.nuvio.tv.ui.screens.player
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
-import com.nuvio.tv.core.debrid.CopyRoute
-import com.nuvio.tv.core.debrid.DebridProviders
-import com.nuvio.tv.core.debrid.DirectDebridPlayableResult
-import com.nuvio.tv.core.debrid.DirectDebridResolver
 import com.nuvio.tv.core.debrid.DirectDebridStreamFilter
-import com.nuvio.tv.core.debrid.ThumbnailCopyDebrid
-import com.nuvio.tv.core.debrid.streamText
 import com.nuvio.tv.core.player.thumbnail.CopyChoice
 import com.nuvio.tv.core.player.thumbnail.CopyCodec
 import com.nuvio.tv.core.player.thumbnail.CopyKind
@@ -41,7 +35,6 @@ import java.util.concurrent.ConcurrentHashMap
 internal interface CopyListHost {
     val context: Context
     val serverPlayback: ServerPlayback
-    val directDebridResolver: DirectDebridResolver
     val debridSettings: Flow<DebridSettings>
 
     suspend fun loadNow() = Unit
@@ -68,7 +61,6 @@ internal class CopyListed(
 internal class PlayerCopyList(private val controller: PlayerRuntimeController) : CopyListHost {
     override val context: Context get() = controller.context
     override val serverPlayback: ServerPlayback get() = controller.serverPlayback
-    override val directDebridResolver: DirectDebridResolver get() = controller.directDebridResolver
     override val debridSettings: Flow<DebridSettings> get() = controller.debridSettingsDataStore.settings
 
     override suspend fun loadNow() {
@@ -156,9 +148,8 @@ internal class PlayerCopyList(private val controller: PlayerRuntimeController) :
  */
 internal class ThumbnailCopySources(
     private val host: CopyListHost,
-    private val debrid: ThumbnailCopyDebrid,
 ) : CopySources {
-    constructor(controller: PlayerRuntimeController, debrid: ThumbnailCopyDebrid) : this(PlayerCopyList(controller), debrid)
+    constructor(controller: PlayerRuntimeController) : this(PlayerCopyList(controller))
 
     private companion object {
         const val TAG = "ThumbCopy"
@@ -195,54 +186,33 @@ internal class ThumbnailCopySources(
         episode = snap.episode
         title = snap.title
         playingUrl = snap.playingUrl
-        debrid.notePlaying(snap.playingHash)
-        debrid.sweepLeftovers()
         val settings = host.debridSettings.first()
         val ids = HashMap<String, Stream>()
         val leftOut = LinkedHashMap<String, Int>()
         fun leaveOut(why: String) {
             leftOut[why] = (leftOut[why] ?: 0) + 1
         }
-        var torboxListed: Set<String>? = null
-        var torboxRead = false
         val offers = snap.streams.mapIndexedNotNull { i, stream ->
             if (i == snap.playingIndex) return@mapIndexedNotNull null
             if (!SourceFailoverSelection.isAutoFailoverPlayable(stream, snap.season, snap.episode)) return@mapIndexedNotNull null
-            val route = if (stream.serverTarget == null) debrid.routeOf(stream, settings) else null
-            val kind = when {
-                stream.serverTarget != null -> {
-                    if (!snap.serverCopies) {
-                        leaveOut("server version while the server transcodes playback")
-                        return@mapIndexedNotNull null
-                    }
-                    if (MediaServerThumbs.copyLanes(host.serverPlayback.serverAddress(stream.serverTarget)) == 0) {
-                        leaveOut("server version without a server address")
-                        return@mapIndexedNotNull null
-                    }
-                    CopyKind.SERVER
-                }
-                route is CopyRoute.LeftOut -> {
-                    leaveOut(route.why)
+            val kind = if (stream.serverTarget != null) {
+                if (!snap.serverCopies) {
+                    leaveOut("server version while the server transcodes playback")
                     return@mapIndexedNotNull null
                 }
-                route == CopyRoute.Torbox -> {
-                    if (!torboxRead) {
-                        torboxRead = true
-                        torboxListed = debrid.torboxListHashes(settings)
-                    }
-                    if (debrid.inTorboxList(stream, torboxListed) == true) CopyKind.DEBRID else CopyKind.TORBOX_ADD
+                if (MediaServerThumbs.copyLanes(host.serverPlayback.serverAddress(stream.serverTarget)) == 0) {
+                    leaveOut("server version without a server address")
+                    return@mapIndexedNotNull null
                 }
-                route == CopyRoute.Premiumize -> CopyKind.PREMIUMIZE
-                route == CopyRoute.Resolve -> CopyKind.RESOLVE
-                else -> {
-                    val url = stream.getStreamUrl() ?: return@mapIndexedNotNull null
-                    val text = streamText(stream)
-                    CopyChoice.linkRejection(url, text)?.let {
-                        leaveOut(it)
-                        return@mapIndexedNotNull null
-                    }
-                    CopyChoice.linkKind(url, text)
+                CopyKind.SERVER
+            } else {
+                val url = stream.getStreamUrl() ?: return@mapIndexedNotNull null
+                val text = streamText(stream)
+                CopyChoice.linkRejection(url, text)?.let {
+                    leaveOut(it)
+                    return@mapIndexedNotNull null
                 }
+                CopyChoice.linkKind(url, text)
             }
             val id = "s$i"
             ids[id] = stream
@@ -257,14 +227,10 @@ internal class ThumbnailCopySources(
             Log.i(TAG, "left out: " + leftOut.entries.joinToString("; ") { "${it.value} x ${it.key}" })
         }
         val playing = snap.streams.getOrNull(snap.playingIndex)?.let { stream ->
-            val kind = when {
-                stream.serverTarget != null -> CopyKind.SERVER
-                else -> when (debrid.routeOf(stream, settings)) {
-                    CopyRoute.Torbox -> CopyKind.DEBRID
-                    CopyRoute.Premiumize -> CopyKind.PREMIUMIZE
-                    CopyRoute.Resolve -> CopyKind.RESOLVE
-                    else -> stream.getStreamUrl()?.let { CopyChoice.linkKind(it, streamText(stream)) } ?: CopyKind.LINK
-                }
+            val kind = if (stream.serverTarget != null) {
+                CopyKind.SERVER
+            } else {
+                stream.getStreamUrl()?.let { CopyChoice.linkKind(it, streamText(stream)) } ?: CopyKind.LINK
             }
             val remote = stream.serverTarget?.let {
                 MediaServerThumbs.copyLanes(host.serverPlayback.serverAddress(it)) != Int.MAX_VALUE
@@ -320,15 +286,7 @@ internal class ThumbnailCopySources(
         val stream = byId[offer.id] ?: return null
         return when (offer.kind) {
             CopyKind.LINK -> stream.getStreamUrl()?.let { MultiRangeSupport.app(host.context).known(it) }
-            CopyKind.RESOLVE -> if (stream.isDirectDebrid()) {
-                when (stream.clientResolve?.service?.let { DebridProviders.byId(it)?.id }) {
-                    DebridProviders.TORBOX_ID -> true
-                    DebridProviders.REAL_DEBRID_ID, DebridProviders.PREMIUMIZE_ID -> false
-                    else -> null
-                }
-            } else {
-                CopyChoice.resolveBatched(stream.getStreamUrl().orEmpty(), streamText(stream))
-            }
+            CopyKind.RESOLVE -> CopyChoice.resolveBatched(stream.getStreamUrl().orEmpty(), streamText(stream))
             else -> null
         }
     }
@@ -357,30 +315,12 @@ internal class ThumbnailCopySources(
                     CopyLink(it, stream.behaviorHints?.proxyHeaders?.request.orEmpty(), "a Usenet link")
                 }
             }
-            CopyKind.DEBRID, CopyKind.TORBOX_ADD -> debrid.openTorbox(stream, season, episode, title)?.let { c ->
-                if (c.torrentId == null) {
-                    CopyLink(c.url, emptyMap(), "your TorBox list")
-                } else {
-                    CopyLink(c.url, emptyMap(), "a TorBox copy added for thumbnails") {
-                        if (host.keepsAdded(offer, playingUrl)) debrid.keep(c) else debrid.release(c, host.playingHash())
-                    }
-                }
+            CopyKind.RESOLVE -> stream.getStreamUrl()?.let {
+                val w = warmed(it)
+                CopyLink(w?.url ?: it, stream.behaviorHints?.proxyHeaders?.request.orEmpty(), "the add-on's debrid link",
+                    prewarmed = w != null, head = w?.head, length = w?.length ?: -1L)
             }
-            CopyKind.PREMIUMIZE -> debrid.openPremiumize(stream, season, episode)?.let {
-                CopyLink(it, emptyMap(), "a Premiumize direct download")
-            }
-            CopyKind.RESOLVE -> if (stream.isDirectDebrid()) {
-                val r = host.directDebridResolver.resolveToPlayableStream(stream, season, episode, mayAddToAccount = false)
-                (r as? DirectDebridPlayableResult.Success)?.stream?.getStreamUrl()?.let {
-                    CopyLink(it, emptyMap(), "your debrid service")
-                }
-            } else {
-                stream.getStreamUrl()?.let {
-                    val w = warmed(it)
-                    CopyLink(w?.url ?: it, stream.behaviorHints?.proxyHeaders?.request.orEmpty(), "the add-on's debrid link",
-                        prewarmed = w != null, head = w?.head, length = w?.length ?: -1L)
-                }
-            }
+            else -> null
         }
     }
 
@@ -401,7 +341,6 @@ internal class ThumbnailCopySources(
     override suspend fun prewarm(offer: CopyOffer): Long? {
         if (offer.kind != CopyKind.LINK && offer.kind != CopyKind.RESOLVE) return null
         val stream = byId[offer.id] ?: return null
-        if (stream.isDirectDebrid()) return null
         val url = stream.getStreamUrl() ?: return null
         val headers = stream.behaviorHints?.proxyHeaders?.request.orEmpty()
         val done = CompletableDeferred<Unit>()
@@ -441,3 +380,11 @@ internal class ThumbnailCopySources(
  */
 internal fun copyCandidates(listed: List<Stream>, resolutionOnly: List<Stream>): List<Stream> =
     if (resolutionOnly.isEmpty()) listed else listed + resolutionOnly
+
+private fun streamText(stream: Stream): String = listOfNotNull(
+    stream.name,
+    stream.title,
+    stream.description,
+    stream.behaviorHints?.filename,
+    stream.clientResolve?.filename
+).joinToString(" ")

@@ -8,14 +8,8 @@ data class WatchedItem(
     val episode: Int? = null,
     val watchedAt: Long,
     val poster: String? = null,
-    val releaseInfo: String? = null,
-    override val trackingProviderId: String? = null,
-    override val trackingProviderItemId: String? = null,
-    override val trackingSourceUrl: String? = null
-) : TrackingAttributedItem {
-    override val trackingContentId: String
-        get() = contentId
-}
+    val releaseInfo: String? = null
+)
 
 data class WatchedMutationKey(
     val contentId: String,

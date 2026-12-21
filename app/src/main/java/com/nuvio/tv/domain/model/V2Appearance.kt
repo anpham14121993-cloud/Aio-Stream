@@ -7,7 +7,7 @@ enum class FocusStyle { GLASS_LIFT, CINEMATIC_FOCUS }
 enum class AccentMode { FIXED_THEME, ADAPTIVE_ARTWORK }
 /** Presets reset both independent controls; fine tuning keeps the chosen starting preset. */
 enum class GlassPreset(val transparencyPercent: Int, val blurStrengthPercent: Int) {
-    CLEAR(85, 0), LIGHT_FROST(75, 35), BALANCED(60, 65), FROSTED(40, 100)
+    CLEAR(85, 0), LIGHT_FROST(75, 35), BALANCED(50, 50), FROSTED(40, 100)
 }
 
 enum class GlassTintMode { NEUTRAL, ACCENT, ARTWORK }
@@ -26,7 +26,7 @@ data class V2AppearancePreferences(
     val accentMode: AccentMode = AccentMode.FIXED_THEME,
     val glassTintMode: GlassTintMode = GlassTintMode.ACCENT,
     val settingsPresentation: SettingsPresentation = SettingsPresentation.GLASS,
-    val settingsBackground: SettingsBackground = SettingsBackground.POSTERS,
+    val settingsBackground: SettingsBackground = SettingsBackground.MIDNIGHT,
     val playerChromeStyle: PlayerChromeStyle = PlayerChromeStyle.INVISIBLE,
     val introAnimationEnabled: Boolean = true,
     val introSoundEnabled: Boolean = true,

@@ -4,8 +4,8 @@ import android.util.Log
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.core.tmdb.TmdbMetadataService
 import com.nuvio.tv.core.tmdb.TmdbService
-import com.nuvio.tv.core.tracking.TrackingExternalIds
-import com.nuvio.tv.core.tracking.parseTrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
+import com.nuvio.tv.domain.model.parseMediaExternalIds
 import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.Meta
 import com.nuvio.tv.domain.repository.MetaRepository
@@ -28,7 +28,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 data class MatchRequest(
     val kind: ServerMediaKind,
     val parentId: String,
-    val ids: TrackingExternalIds,
+    val ids: MediaExternalIds,
     val season: Int? = null,
     val episode: Int? = null,
     val name: String? = null,
@@ -42,7 +42,7 @@ class LibraryIndex(entries: List<ServerIndexEntry>) {
         .groupBy({ it.first }, { it.second })
         .mapValues { it.value.toSet() }
 
-    fun lookup(ids: TrackingExternalIds): List<String> =
+    fun lookup(ids: MediaExternalIds): List<String> =
         ids.keys()
             .flatMap { itemsByKey[it].orEmpty() }
             .distinct()
@@ -111,7 +111,7 @@ class ServerMatcher internal constructor(
         val parentId = contentId.split(':').take(parentSize(contentId)).joinToString(":")
         val meta = metaRepository.getCachedMeta(type, parentId)
         val metaImdb = meta?.imdbId?.takeIf { it.startsWith("tt") }
-        val ids = parseTrackingExternalIds(parentId).mergeMissing(TrackingExternalIds(imdb = metaImdb))
+        val ids = parseMediaExternalIds(parentId).mergeMissing(MediaExternalIds(imdb = metaImdb))
         if (ids.catalogIds().isEmpty()) return null
         val nameKey = "${kind.contentType}:$parentId"
         val title = meta?.titleName()?.also { synchronized(lock) { titleNames[nameKey] = it } }
@@ -314,7 +314,7 @@ class ServerMatcher internal constructor(
         return title
     }
 
-    private suspend fun withConvertedIds(request: MatchRequest): TrackingExternalIds {
+    private suspend fun withConvertedIds(request: MatchRequest): MediaExternalIds {
         val ids = withConvertedImdb(request)
         val withTmdb = if (ids.tmdb != null) ids else {
             val imdb = ids.imdb ?: return ids
@@ -327,7 +327,7 @@ class ServerMatcher internal constructor(
     }
 
     /** A server that tags a show only by its TVDB id (Silo does) is matched on it too. */
-    private suspend fun withTvdb(kind: ServerMediaKind, ids: TrackingExternalIds): TrackingExternalIds {
+    private suspend fun withTvdb(kind: ServerMediaKind, ids: MediaExternalIds): MediaExternalIds {
         if (kind == ServerMediaKind.MOVIE || ids.tvdb != null) return ids
         val tmdb = ids.tmdb ?: return ids
         val tvdb = withTimeoutOrNull(CONVERSION_TIMEOUT_MS) {
@@ -336,7 +336,7 @@ class ServerMatcher internal constructor(
         return ids.copy(tvdb = tvdb.toString())
     }
 
-    private suspend fun withConvertedImdb(request: MatchRequest): TrackingExternalIds {
+    private suspend fun withConvertedImdb(request: MatchRequest): MediaExternalIds {
         val ids = request.ids
         val tmdb = ids.tmdb
         if (ids.imdb != null || tmdb == null) return ids
@@ -390,7 +390,7 @@ private fun MatchRequest.describe(): String = "${kind.contentType} ${ids.describ
 
 private fun ServerTitleQuery.describe(): String = "${ids.describe()} \"$name\" $year" + (originalName?.let { " (\"$it\")" } ?: "")
 
-private fun TrackingExternalIds.describe(): String = catalogIds().joinToString(",").ifEmpty { "no ids" }
+private fun MediaExternalIds.describe(): String = catalogIds().joinToString(",").ifEmpty { "no ids" }
 
 private fun MatchRequest.originIds(): List<String> = (listOf(parentId) + ids.catalogIds()).distinct()
 
@@ -408,7 +408,7 @@ private fun Meta.releaseYear(): Int? =
 private fun yearsClose(requested: Int?, server: Int?): Boolean =
     requested == null || server == null || abs(requested - server) <= MAX_YEAR_DRIFT
 
-fun TrackingExternalIds.catalogIds(): List<String> = listOfNotNull(
+fun MediaExternalIds.catalogIds(): List<String> = listOfNotNull(
     imdb,
     tmdb?.let { "tmdb:$it" },
     tvdb?.let { "tvdb:$it" },
@@ -420,9 +420,9 @@ fun TrackingExternalIds.catalogIds(): List<String> = listOfNotNull(
     simkl?.let { "simkl:$it" }
 )
 
-private fun TrackingExternalIds.keys(): List<String> = catalogIds().map { it.lowercase() }
+private fun MediaExternalIds.keys(): List<String> = catalogIds().map { it.lowercase() }
 
-private fun TrackingExternalIds.conflictsWith(other: TrackingExternalIds): Boolean {
+private fun MediaExternalIds.conflictsWith(other: MediaExternalIds): Boolean {
     val mine = catalogIds().associateBy { it.lowercase().substringBefore(':', "imdb") }
     return other.catalogIds().any { id ->
         val existing = mine[id.lowercase().substringBefore(':', "imdb")]

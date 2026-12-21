@@ -2,7 +2,7 @@ package com.nuvio.tv.data.mediaserver
 
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.core.tmdb.TmdbService
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import com.nuvio.tv.domain.repository.MetaRepository
 import io.mockk.coEvery
 import io.mockk.every
@@ -62,9 +62,9 @@ class ServerMatcherTest {
         val episode = matcher.request("series", "kitsu:123:5", 1, 5)!!
         assertEquals(1, episode.season)
         assertEquals(5, episode.episode)
-        val index = LibraryIndex(listOf(ServerIndexEntry("a", TrackingExternalIds(kitsu = 123, anilist = 9))))
-        assertEquals(listOf("a"), index.lookup(TrackingExternalIds(kitsu = 123)))
-        assertTrue(index.lookup(TrackingExternalIds(kitsu = 123, anilist = 8)).isEmpty())
+        val index = LibraryIndex(listOf(ServerIndexEntry("a", MediaExternalIds(kitsu = 123, anilist = 9))))
+        assertEquals(listOf("a"), index.lookup(MediaExternalIds(kitsu = 123)))
+        assertTrue(index.lookup(MediaExternalIds(kitsu = 123, anilist = 8)).isEmpty())
     }
 
     @Test
@@ -79,14 +79,14 @@ class ServerMatcherTest {
     fun rejectsConflictingIdentifiersButKeepsDuplicateVersions() {
         val index = LibraryIndex(
             listOf(
-                ServerIndexEntry("a", TrackingExternalIds(imdb = "tt1", tmdb = 10)),
-                ServerIndexEntry("b", TrackingExternalIds(imdb = "tt1", tmdb = 99)),
-                ServerIndexEntry("c", TrackingExternalIds(tmdb = 10)),
-                ServerIndexEntry("d", TrackingExternalIds(imdb = "tt2"))
+                ServerIndexEntry("a", MediaExternalIds(imdb = "tt1", tmdb = 10)),
+                ServerIndexEntry("b", MediaExternalIds(imdb = "tt1", tmdb = 99)),
+                ServerIndexEntry("c", MediaExternalIds(tmdb = 10)),
+                ServerIndexEntry("d", MediaExternalIds(imdb = "tt2"))
             )
         )
-        assertEquals(listOf("a", "c"), index.lookup(TrackingExternalIds(imdb = "tt1", tmdb = 10)).sorted())
-        assertTrue(index.lookup(TrackingExternalIds(imdb = "tt404")).isEmpty())
+        assertEquals(listOf("a", "c"), index.lookup(MediaExternalIds(imdb = "tt1", tmdb = 10)).sorted())
+        assertTrue(index.lookup(MediaExternalIds(imdb = "tt404")).isEmpty())
     }
 
     @Test
@@ -99,8 +99,8 @@ class ServerMatcherTest {
     @Test
     fun matchesMoviesByExactId() = runBlocking {
         val provider = FakeServerProvider().apply {
-            indexedIds["42"] = TrackingExternalIds(imdb = "tt0111161")
-            indexedIds["43"] = TrackingExternalIds(imdb = "tt0068646")
+            indexedIds["42"] = MediaExternalIds(imdb = "tt0111161")
+            indexedIds["43"] = MediaExternalIds(imdb = "tt0068646")
         }
         val (matcher, _, connection) = matcher(provider)
         val request = matcher.request("movie", "tt0111161", null, null)!!
@@ -112,8 +112,8 @@ class ServerMatcherTest {
     @Test
     fun aLibraryOfMoviesAndShowsMatchesEachKindOnItsOwn() = runBlocking {
         val provider = FakeServerProvider().apply {
-            indexedIds["42"] = TrackingExternalIds(tmdb = 100)
-            indexedIds[FakeServerProvider.SHOW_ID] = TrackingExternalIds(tmdb = 100)
+            indexedIds["42"] = MediaExternalIds(tmdb = 100)
+            indexedIds[FakeServerProvider.SHOW_ID] = MediaExternalIds(tmdb = 100)
             episodes[1 to 1] = ServerEpisode(FakeServerProvider.EPISODE_ID, "2011-04-17")
         }
         val mixed = ServerLibrary("90", "Everything", ServerMediaKind.MIXED)
@@ -133,8 +133,8 @@ class ServerMatcherTest {
     @Test
     fun untickedLibrariesStillMatchMoviesAndEpisodes() = runBlocking {
         val provider = FakeServerProvider().apply {
-            indexedIds["42"] = TrackingExternalIds(imdb = "tt0111161")
-            indexedIds[FakeServerProvider.SHOW_ID] = TrackingExternalIds(imdb = "tt0944947")
+            indexedIds["42"] = MediaExternalIds(imdb = "tt0111161")
+            indexedIds[FakeServerProvider.SHOW_ID] = MediaExternalIds(imdb = "tt0944947")
             episodes[1 to 1] = ServerEpisode(FakeServerProvider.EPISODE_ID, "2011-04-17")
         }
         val (matcher, repository, connection) = matcher(
@@ -162,7 +162,7 @@ class ServerMatcherTest {
 
     @Test
     fun aTurnedOffServerIsNotAskedEvenWithItsLibrariesTicked() = runBlocking {
-        val provider = FakeServerProvider().apply { indexedIds["42"] = TrackingExternalIds(imdb = "tt0111161") }
+        val provider = FakeServerProvider().apply { indexedIds["42"] = MediaExternalIds(imdb = "tt0111161") }
         val (matcher, repository, connection) = matcher(provider)
         repository.setEnabled(connection.id, false)
         val streams = ServerStreams(repository, matcher)
@@ -174,7 +174,7 @@ class ServerMatcherTest {
     @Test
     fun matchesEpisodesThroughTheMatchedSeries() = runBlocking {
         val provider = FakeServerProvider().apply {
-            indexedIds[FakeServerProvider.SHOW_ID] = TrackingExternalIds(imdb = "tt0944947")
+            indexedIds[FakeServerProvider.SHOW_ID] = MediaExternalIds(imdb = "tt0944947")
             episodes[1 to 1] = ServerEpisode(FakeServerProvider.EPISODE_ID, "2011-04-17")
         }
         val (matcher, _, connection) = matcher(provider)
@@ -192,7 +192,7 @@ class ServerMatcherTest {
     @Test
     fun aShowTheServerKnowsOnlyByItsTvdbIdIsMatched() = runBlocking {
         val provider = FakeServerProvider().apply {
-            indexedIds[FakeServerProvider.SHOW_ID] = TrackingExternalIds(tvdb = "360261")
+            indexedIds[FakeServerProvider.SHOW_ID] = MediaExternalIds(tvdb = "360261")
             episodes[1 to 2] = ServerEpisode(FakeServerProvider.EPISODE_ID, "2019-06-23")
         }
         coEvery { tmdbService.ensureTmdbId("tt8772296", "series", any()) } returns "85552"
@@ -209,7 +209,7 @@ class ServerMatcherTest {
 
     @Test
     fun convertsTmdbIdsBeforeMatching() = runBlocking {
-        val provider = FakeServerProvider().apply { indexedIds["42"] = TrackingExternalIds(imdb = "tt0111161") }
+        val provider = FakeServerProvider().apply { indexedIds["42"] = MediaExternalIds(imdb = "tt0111161") }
         coEvery { tmdbService.tmdbToImdb(278, "movie") } returns "tt0111161"
         val (matcher, _, connection) = matcher(provider)
 
@@ -220,7 +220,7 @@ class ServerMatcherTest {
 
     @Test
     fun sharedLookupAddsServerSourcesForCatalogItems() = runBlocking {
-        val provider = FakeServerProvider().apply { indexedIds["42"] = TrackingExternalIds(imdb = "tt0111161") }
+        val provider = FakeServerProvider().apply { indexedIds["42"] = MediaExternalIds(imdb = "tt0111161") }
         val (matcher, repository, connection) = matcher(provider)
         val streams = ServerStreams(repository, matcher)
 
@@ -233,10 +233,10 @@ class ServerMatcherTest {
     @Test
     fun findsATitleWithOneIdLookupInsteadOfTheIndex() = runBlocking {
         val provider = FakeServerProvider().apply {
-            indexedIds["42"] = TrackingExternalIds(imdb = "tt0078788")
+            indexedIds["42"] = MediaExternalIds(imdb = "tt0078788")
             titleLookup = { library, query ->
                 if (library.kind == ServerMediaKind.MOVIE && query.ids.imdb == "tt0078788") {
-                    listOf(ServerIndexEntry("42", TrackingExternalIds(imdb = "tt0078788", tmdb = 28), year = 1979))
+                    listOf(ServerIndexEntry("42", MediaExternalIds(imdb = "tt0078788", tmdb = 28), year = 1979))
                 } else {
                     emptyList()
                 }
@@ -276,9 +276,9 @@ class ServerMatcherTest {
             titleLookup = { _, query ->
                 query.name?.let {
                     listOf(
-                        ServerIndexEntry("41", TrackingExternalIds(imdb = "tt9999999"), year = 1979),
-                        ServerIndexEntry("42", TrackingExternalIds(imdb = "tt0078788"), year = 1979),
-                        ServerIndexEntry("43", TrackingExternalIds(), year = 1979)
+                        ServerIndexEntry("41", MediaExternalIds(imdb = "tt9999999"), year = 1979),
+                        ServerIndexEntry("42", MediaExternalIds(imdb = "tt0078788"), year = 1979),
+                        ServerIndexEntry("43", MediaExternalIds(), year = 1979)
                     )
                 }
             }
@@ -315,7 +315,7 @@ class ServerMatcherTest {
         every { metaRepository.getCachedMeta("movie", "tt1160419") } returns
             meta("tt1160419", ServerMediaKind.MOVIE, "Dune").copy(releaseInfo = "2021")
         val provider = FakeServerProvider().apply {
-            titleLookup = { _, _ -> listOf(ServerIndexEntry("84", TrackingExternalIds(imdb = "tt0087182", tmdb = 841), year = 1984)) }
+            titleLookup = { _, _ -> listOf(ServerIndexEntry("84", MediaExternalIds(imdb = "tt0087182", tmdb = 841), year = 1984)) }
         }
         val (matcher, _, connection) = matcher(provider)
         val request = matcher.request("movie", "tt1160419", null, null)!!
@@ -327,13 +327,13 @@ class ServerMatcherTest {
     @Test
     fun theYearOnlyGuardsMatchesWithoutTheImdbId() {
         val entries = listOf(
-            ServerIndexEntry("a", TrackingExternalIds(tmdb = 28), year = 1979),
-            ServerIndexEntry("b", TrackingExternalIds(tmdb = 28), year = 1985),
-            ServerIndexEntry("c", TrackingExternalIds(imdb = "tt0078788", tmdb = 28), year = 2001),
-            ServerIndexEntry("d", TrackingExternalIds(tmdb = 28), year = null),
-            ServerIndexEntry("e", TrackingExternalIds(tmdb = 28), year = 1980)
+            ServerIndexEntry("a", MediaExternalIds(tmdb = 28), year = 1979),
+            ServerIndexEntry("b", MediaExternalIds(tmdb = 28), year = 1985),
+            ServerIndexEntry("c", MediaExternalIds(imdb = "tt0078788", tmdb = 28), year = 2001),
+            ServerIndexEntry("d", MediaExternalIds(tmdb = 28), year = null),
+            ServerIndexEntry("e", MediaExternalIds(tmdb = 28), year = 1980)
         )
-        val query = ServerTitleQuery(TrackingExternalIds(imdb = "tt0078788", tmdb = 28), "Apocalypse Now", 1979)
+        val query = ServerTitleQuery(MediaExternalIds(imdb = "tt0078788", tmdb = 28), "Apocalypse Now", 1979)
 
         assertEquals(listOf("a", "c", "d", "e"), verifiedTitleMatches(entries, query).sorted())
         assertEquals(listOf("a", "b", "c", "d", "e"), verifiedTitleMatches(entries, query.copy(year = null)).sorted())
@@ -407,7 +407,7 @@ class ServerMatcherTest {
     @Test
     fun fallsBackToTheIndexWhenTheServerCannotLookUpTheTitle() = runBlocking {
         val provider = FakeServerProvider().apply {
-            indexedIds["42"] = TrackingExternalIds(imdb = "tt0078788")
+            indexedIds["42"] = MediaExternalIds(imdb = "tt0078788")
             titleLookup = { _, query -> query.name?.let { emptyList() } }
         }
         val (matcher, _, connection) = matcher(provider)
@@ -418,7 +418,7 @@ class ServerMatcherTest {
         assertEquals(1, provider.titleQueries.size)
         assertTrue(provider.indexRequests > 0)
 
-        val plain = FakeServerProvider().apply { indexedIds["7"] = TrackingExternalIds(imdb = "tt0068646") }
+        val plain = FakeServerProvider().apply { indexedIds["7"] = MediaExternalIds(imdb = "tt0068646") }
         val (plainMatcher, _, plainConnection) = matcher(plain)
         val plainRequest = plainMatcher.request("movie", "tt0068646", null, null)!!
         assertEquals(listOf(ServerItemRef(plainConnection.id, "7")), plainMatcher.match(plainConnection, plainRequest, forceRefresh = false))
@@ -428,7 +428,7 @@ class ServerMatcherTest {
     @Test
     fun noIndexIsBuiltBeforeATitleNeedsOne() = runBlocking {
         val provider = FakeServerProvider().apply {
-            indexedIds["42"] = TrackingExternalIds(imdb = "tt0078788")
+            indexedIds["42"] = MediaExternalIds(imdb = "tt0078788")
             titleLookup = { _, query -> listOf(ServerIndexEntry("42", query.ids)) }
         }
         val (matcher, repository, connection) = matcher(provider)
@@ -444,12 +444,12 @@ class ServerMatcherTest {
     }
 
     private fun nameSearchProvider() = FakeServerProvider().apply {
-        indexedIds[FakeServerProvider.SHOW_ID] = TrackingExternalIds(imdb = "tt35934755")
+        indexedIds[FakeServerProvider.SHOW_ID] = MediaExternalIds(imdb = "tt35934755")
         episodes[1 to 4] = ServerEpisode(FakeServerProvider.EPISODE_ID, null)
         titleLookup = { library, query ->
             query.name?.let {
                 if (library.kind == ServerMediaKind.SERIES && it == "Below") {
-                    listOf(ServerIndexEntry(FakeServerProvider.SHOW_ID, TrackingExternalIds(imdb = "tt35934755"), year = 2025))
+                    listOf(ServerIndexEntry(FakeServerProvider.SHOW_ID, MediaExternalIds(imdb = "tt35934755"), year = 2025))
                 } else {
                     emptyList()
                 }
@@ -533,8 +533,8 @@ class ServerMatcherTest {
     @Test
     fun aRememberedRowItemDoesNotHideOtherCopies() = runBlocking {
         val provider = FakeServerProvider().apply {
-            indexedIds["42"] = TrackingExternalIds(imdb = "tt0000009")
-            indexedIds["43"] = TrackingExternalIds(imdb = "tt0000009")
+            indexedIds["42"] = MediaExternalIds(imdb = "tt0000009")
+            indexedIds["43"] = MediaExternalIds(imdb = "tt0000009")
         }
         val (repository, connection) = fakeServerRepository(provider, libraries = listOf(FakeServerProvider.MOVIE_LIBRARY))
         val origins = ServerOrigins.inMemory()
@@ -551,7 +551,7 @@ class ServerMatcherTest {
     @Test
     fun anotherSeasonItemStillMatchesAfterOneSeasonWasShownInARow() = runBlocking {
         val provider = FakeServerProvider().apply {
-            indexedIds[FakeServerProvider.SHOW_ID] = TrackingExternalIds(kitsu = 77)
+            indexedIds[FakeServerProvider.SHOW_ID] = MediaExternalIds(kitsu = 77)
             seriesEpisodes["season-1"] = mapOf((1 to 1) to ServerEpisode("s1e1", null))
             seriesEpisodes[FakeServerProvider.SHOW_ID] = mapOf((2 to 1) to ServerEpisode("s2e1", null))
         }
@@ -569,7 +569,7 @@ class ServerMatcherTest {
     @Test
     fun aRememberedSeriesThatIsGoneIsForgottenAndTheNewOneUsed() = runBlocking {
         val provider = FakeServerProvider().apply {
-            indexedIds[FakeServerProvider.SHOW_ID] = TrackingExternalIds(tmdb = 100)
+            indexedIds[FakeServerProvider.SHOW_ID] = MediaExternalIds(tmdb = 100)
             episodes[1 to 1] = ServerEpisode(FakeServerProvider.EPISODE_ID, null)
             goneItems += "old-show"
         }

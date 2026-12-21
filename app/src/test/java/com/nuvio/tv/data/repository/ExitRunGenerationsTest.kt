@@ -77,7 +77,7 @@ class ExitRunGenerationsTest {
         val line = NativeMemoryItems.format(
             NativeMemoryItems.Items(
                 rangeHeldBytes = 48L shl 20, rangePieces = 12, rangeIdleBytes = 8L shl 20, bufferBytes = 3L shl 20,
-                pictureBytes = null, libassPlayers = 1, pluginRuntime = false,
+                pictureBytes = null, libassPlayers = 1,
                 loaderThreads = NativeMemoryItems.count(names, "ExoPlayer:Loader"),
                 dispatcherWorkers = NativeMemoryItems.count(names, "DefaultDispatcher-worker"),
                 playbackThreads = 1, rangeWorkers = 0, openFiles = null
@@ -85,7 +85,7 @@ class ExitRunGenerationsTest {
         )
         assertEquals(
             "Native memory items: range pieces 48 MB (12), range pool 8 MB, player buffer 3 MB, pictures ? MB, libass 1, " +
-                "plugin runtime off, loader threads 2, dispatcher workers 1, playback threads 1, range workers 0, open files ?",
+                "loader threads 2, dispatcher workers 1, playback threads 1, range workers 0, open files ?",
             line
         )
     }

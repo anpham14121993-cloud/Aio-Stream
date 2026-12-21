@@ -29,7 +29,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -323,9 +322,5 @@ class AskService @Inject constructor(
         return engine.writeSummary(config, taste, answerLanguage())
     }
 
-    private fun answerLanguage(): String {
-        val tag = context.getSharedPreferences("app_locale", Context.MODE_PRIVATE).getString("locale_tag", null)
-        val locale = if (tag.isNullOrEmpty()) Locale.getDefault() else Locale.forLanguageTag(tag)
-        return locale.getDisplayLanguage(Locale.ENGLISH).ifBlank { "English" }
-    }
+    private fun answerLanguage(): String = "Vietnamese"
 }

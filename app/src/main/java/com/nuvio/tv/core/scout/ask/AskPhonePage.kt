@@ -1,12 +1,11 @@
 package com.nuvio.tv.core.scout.ask
 
 import android.content.Context
-import android.content.res.Configuration
 import com.nuvio.tv.R
+import com.nuvio.tv.core.util.withAppLocale
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import java.util.Locale
 
 private const val CHATGPT_HUNDRED_QUESTIONS = "US$0.05"
 private const val CLAUDE_HUNDRED_QUESTIONS = "US$1"
@@ -14,13 +13,7 @@ private const val CLAUDE_HUNDRED_QUESTIONS = "US$1"
 internal object AskPhonePage {
 
     fun html(rawContext: Context, token: String, startOnKey: Boolean): String {
-        val tag = rawContext.getSharedPreferences("app_locale", Context.MODE_PRIVATE).getString("locale_tag", null)
-        val context = if (!tag.isNullOrEmpty()) {
-            val config = Configuration(rawContext.resources.configuration)
-            config.setLocale(Locale.forLanguageTag(tag))
-            rawContext.createConfigurationContext(config)
-        } else rawContext
-        val rtl = context.resources.configuration.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL
+        val context = rawContext.withAppLocale()
 
         val texts = buildJsonObject {
             put("sent", context.getString(R.string.scout_web_question_sent))
@@ -48,7 +41,7 @@ internal object AskPhonePage {
 
         return """
 <!DOCTYPE html>
-<html lang="${escapeHtml(context.resources.configuration.locales[0].language)}" dir="${if (rtl) "rtl" else "ltr"}">
+<html lang="vi" dir="ltr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">

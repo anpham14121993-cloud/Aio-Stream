@@ -1,12 +1,9 @@
 package com.nuvio.tv.data.local
 
-import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.google.gson.Gson
-import com.nuvio.tv.core.debrid.DebridProviders
-import com.nuvio.tv.core.debrid.DebridStreamFormatterDefaults
 import com.nuvio.tv.core.debrid.TrashReleaseGroups
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.domain.model.DebridSettings
@@ -21,7 +18,6 @@ import com.nuvio.tv.domain.model.DebridStreamSortDirection
 import com.nuvio.tv.domain.model.DebridStreamSortKey
 import com.nuvio.tv.domain.model.DebridStreamSortMode
 import com.nuvio.tv.domain.model.DebridStreamVisualTag
-import com.nuvio.tv.domain.model.normalizeDebridInstantPlaybackPreparationLimit
 import com.nuvio.tv.domain.model.normalizeDebridStreamMaxResults
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
@@ -43,14 +39,6 @@ class DebridSettingsDataStore @Inject constructor(
     private fun store(profileId: Int = profileManager.activeProfileId.value) =
         factory.get(profileId, FEATURE)
 
-    private val enabledKey = booleanPreferencesKey("debrid_enabled")
-    private val cloudLibraryEnabledKey = booleanPreferencesKey("cloud_library_enabled")
-    private val torboxApiKeyKey = stringPreferencesKey("torbox_api_key")
-    private val premiumizeApiKeyKey = stringPreferencesKey("premiumize_api_key")
-    private val realDebridApiKeyKey = stringPreferencesKey("real_debrid_api_key")
-    private val allDebridApiKeyKey = stringPreferencesKey("all_debrid_api_key")
-    private val preferredResolverProviderIdKey = stringPreferencesKey("preferred_resolver_provider_id")
-    private val instantPlaybackPreparationLimitKey = intPreferencesKey("instant_playback_preparation_limit")
     private val streamMaxResultsKey = intPreferencesKey("stream_max_results")
     private val streamSortModeKey = stringPreferencesKey("stream_sort_mode")
     private val streamMinimumQualityKey = stringPreferencesKey("stream_minimum_quality")
@@ -58,8 +46,6 @@ class DebridSettingsDataStore @Inject constructor(
     private val streamHdrFilterKey = stringPreferencesKey("stream_hdr_filter")
     private val streamCodecFilterKey = stringPreferencesKey("stream_codec_filter")
     private val streamPreferencesKey = stringPreferencesKey("stream_preferences")
-    private val streamNameTemplateKey = stringPreferencesKey("debrid_stream_name_template")
-    private val streamDescriptionTemplateKey = stringPreferencesKey("debrid_stream_description_template")
 
     val settings: Flow<DebridSettings> = profileManager.activeProfileId.flatMapLatest { pid ->
         factory.get(pid, FEATURE).data.map { prefs ->
@@ -78,19 +64,6 @@ class DebridSettingsDataStore @Inject constructor(
                 )
             val streamSortMode = legacyModeForSortCriteria(streamPreferences.sortCriteria)
             DebridSettings(
-                enabled = prefs[enabledKey] ?: false,
-                cloudLibraryEnabled = prefs[cloudLibraryEnabledKey] ?: true,
-                torboxApiKey = prefs[torboxApiKeyKey] ?: "",
-                premiumizeApiKey = prefs[premiumizeApiKeyKey] ?: "",
-                realDebridApiKey = prefs[realDebridApiKeyKey] ?: "",
-                allDebridApiKey = prefs[allDebridApiKeyKey] ?: "",
-                preferredResolverProviderId = preferredResolverProviderId(
-                    stored = prefs[preferredResolverProviderIdKey],
-                    prefs = prefs
-                ),
-                instantPlaybackPreparationLimit = normalizeDebridInstantPlaybackPreparationLimit(
-                    prefs[instantPlaybackPreparationLimitKey] ?: 0
-                ),
                 streamMaxResults = normalizeDebridStreamMaxResults(prefs[streamMaxResultsKey] ?: 0),
                 streamSortMode = streamSortMode,
                 streamMinimumQuality = enumValueOrDefault(
@@ -109,59 +82,8 @@ class DebridSettingsDataStore @Inject constructor(
                     prefs[streamCodecFilterKey],
                     DebridStreamCodecFilter.ANY
                 ),
-                streamPreferences = streamPreferences,
-                streamNameTemplate = prefs[streamNameTemplateKey]
-                    ?: DebridStreamFormatterDefaults.NAME_TEMPLATE,
-                streamDescriptionTemplate = prefs[streamDescriptionTemplateKey]
-                    ?: DebridStreamFormatterDefaults.DESCRIPTION_TEMPLATE
+                streamPreferences = streamPreferences
             )
-        }
-    }
-
-    suspend fun setEnabled(enabled: Boolean) {
-        store().edit { it[enabledKey] = enabled }
-    }
-
-    suspend fun setCloudLibraryEnabled(enabled: Boolean) {
-        store().edit { it[cloudLibraryEnabledKey] = enabled }
-    }
-
-    suspend fun setPreferredResolverProviderId(providerId: String) {
-        val normalized = DebridProviders.byId(providerId)?.id.orEmpty()
-        store().edit { it[preferredResolverProviderIdKey] = normalized }
-    }
-
-    suspend fun setProviderApiKey(providerId: String, apiKey: String) {
-        val provider = DebridProviders.byId(providerId) ?: return
-        val normalized = apiKey.trim()
-        store().edit { prefs ->
-            providerKey(provider.id)?.let { key -> prefs[key] = normalized }
-            if (normalized.isBlank() && !hasAnyVisibleApiKeyAfter(prefs, provider.id)) {
-                prefs[enabledKey] = false
-            }
-            val preferred = preferredResolverProviderId(
-                stored = prefs[preferredResolverProviderIdKey],
-                prefs = prefs
-            )
-            prefs[preferredResolverProviderIdKey] = preferred
-        }
-    }
-
-    suspend fun setTorboxApiKey(apiKey: String) {
-        setProviderApiKey(DebridProviders.TORBOX_ID, apiKey)
-    }
-
-    suspend fun setPremiumizeApiKey(apiKey: String) {
-        setProviderApiKey(DebridProviders.PREMIUMIZE_ID, apiKey)
-    }
-
-    suspend fun setRealDebridApiKey(apiKey: String) {
-        setProviderApiKey(DebridProviders.REAL_DEBRID_ID, apiKey)
-    }
-
-    suspend fun setInstantPlaybackPreparationLimit(limit: Int) {
-        store().edit {
-            it[instantPlaybackPreparationLimitKey] = normalizeDebridInstantPlaybackPreparationLimit(limit)
         }
     }
 
@@ -264,52 +186,8 @@ class DebridSettingsDataStore @Inject constructor(
         }
     }
 
-    suspend fun setStreamTemplates(nameTemplate: String, descriptionTemplate: String) {
-        store().edit {
-            it[streamNameTemplateKey] = nameTemplate
-            it[streamDescriptionTemplateKey] = descriptionTemplate
-        }
-    }
-
-    suspend fun resetStreamTemplates() {
-        setStreamTemplates(
-            nameTemplate = DebridStreamFormatterDefaults.NAME_TEMPLATE,
-            descriptionTemplate = DebridStreamFormatterDefaults.DESCRIPTION_TEMPLATE
-        )
-    }
-
     private inline fun <reified T : Enum<T>> enumValueOrDefault(value: String?, default: T): T {
         return runCatching { enumValueOf<T>(value.orEmpty()) }.getOrDefault(default)
-    }
-
-    private fun providerKey(providerId: String) = when (providerId) {
-        DebridProviders.TORBOX_ID -> torboxApiKeyKey
-        DebridProviders.PREMIUMIZE_ID -> premiumizeApiKeyKey
-        DebridProviders.REAL_DEBRID_ID -> realDebridApiKeyKey
-        DebridProviders.ALL_DEBRID_ID -> allDebridApiKeyKey
-        else -> null
-    }
-
-    private fun hasAnyVisibleApiKeyAfter(
-        prefs: androidx.datastore.preferences.core.MutablePreferences,
-        updatedProviderId: String
-    ): Boolean {
-        return DebridProviders.visible().any { provider ->
-            val key = providerKey(provider.id) ?: return@any false
-            provider.id != updatedProviderId && !prefs[key].isNullOrBlank()
-        }
-    }
-
-    private fun preferredResolverProviderId(
-        stored: String?,
-        prefs: androidx.datastore.preferences.core.Preferences
-    ): String {
-        val connected = DebridProviders.visible().mapNotNull { provider ->
-            val key = providerKey(provider.id) ?: return@mapNotNull null
-            provider.id.takeIf { !prefs[key].isNullOrBlank() }
-        }
-        val normalizedStored = DebridProviders.byId(stored)?.id
-        return connected.firstOrNull { it == normalizedStored } ?: connected.firstOrNull().orEmpty()
     }
 
     private fun parseStreamPreferences(value: String?): DebridStreamPreferences? {

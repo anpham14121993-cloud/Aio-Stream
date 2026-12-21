@@ -1,6 +1,6 @@
 package com.nuvio.tv.data.mediaserver.plex
 
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import com.nuvio.tv.data.mediaserver.ServerAddresses
 import com.nuvio.tv.data.mediaserver.ServerBytes
 import com.nuvio.tv.data.mediaserver.ServerCandidate
@@ -233,7 +233,7 @@ class PlexProvider internal constructor(
         return ServerItemDetails(meta = mapper.details(item, episodes), externalIds = item.externalIds(), userStates = states)
     }
 
-    override suspend fun externalIds(session: ServerSession, itemId: String): TrackingExternalIds = item(session, itemId).externalIds()
+    override suspend fun externalIds(session: ServerSession, itemId: String): MediaExternalIds = item(session, itemId).externalIds()
 
     override suspend fun setPlayed(session: ServerSession, itemId: String, played: Boolean) {
         val justPlayed = recentlyPlayed[itemId]?.let { now() - it < RECENT_PLAY_MS } == true
@@ -762,7 +762,7 @@ class PlexProvider internal constructor(
     }
 }
 
-private fun TrackingExternalIds.sharesAnyWith(other: TrackingExternalIds): Boolean =
+private fun MediaExternalIds.sharesAnyWith(other: MediaExternalIds): Boolean =
     (imdb != null && imdb == other.imdb) || (tmdb != null && tmdb == other.tmdb) || (tvdb != null && tvdb == other.tvdb)
 
 private fun MediaWire.label(): String = when {

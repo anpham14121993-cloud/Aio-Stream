@@ -2,13 +2,6 @@ package com.nuvio.tv.ui.screens.detail
 
 import com.nuvio.tv.domain.model.*
 
-internal data class DetailCommentState(
-    val comments: List<TraktCommentReview>, val currentPage: Int, val pageCount: Int,
-    val loading: Boolean, val loadingMore: Boolean, val error: String?
-) { val canLoadMore: Boolean get() = currentPage in 1 until pageCount }
-internal fun MetaDetailsUiState.commentState() = DetailCommentState(
-    comments, commentsCurrentPage, commentsPageCount, isCommentsLoading, isCommentsLoadingMore, commentsError)
-
 internal data class DetailRatingState(val ratings: MDBListRatings?, val active: Boolean, val tmdb: Float?)
 internal fun MetaDetailsUiState.ratingState() = DetailRatingState(mdbListRatings, isMdbListRatingsActive, tmdbRating)
 internal data class DetailPeopleState(
@@ -20,6 +13,4 @@ internal fun MetaDetailsUiState.peopleState() = DetailPeopleState(
 /** Optional payloads are collected where displayed, without invalidating the navigation root. */
 internal fun MetaDetailsUiState.entryState() = copy(
     meta = meta?.copy(cast = emptyList(), castMembers = emptyList(), productionCompanies = emptyList(), networks = emptyList()),
-    comments = emptyList(), commentsCurrentPage = 0, commentsPageCount = 0,
-    isCommentsLoading = false, isCommentsLoadingMore = false, commentsError = null,
     mdbListRatings = null, isMdbListRatingsActive = false, tmdbRating = null)

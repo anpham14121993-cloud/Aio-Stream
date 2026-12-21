@@ -28,17 +28,10 @@ import com.nuvio.tv.core.server.TmdbSourceMetadataInfo
 import com.nuvio.tv.core.server.TmdbSourceMetadataRequest
 import com.nuvio.tv.core.server.TmdbSourceSearchRequest
 import com.nuvio.tv.core.server.TmdbSourceSearchResultInfo
-import com.nuvio.tv.core.server.TraktSourceMetadataInfo
-import com.nuvio.tv.core.server.TraktSourceMetadataRequest
-import com.nuvio.tv.core.server.TraktSourceSearchRequest
-import com.nuvio.tv.core.server.TraktSourceSearchResultInfo
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.core.tmdb.TmdbCollectionSourceResolver
-import com.nuvio.tv.core.trakt.TraktPublicListSourceResolver
 import com.nuvio.tv.core.util.readAppLogoBytes
 import com.nuvio.tv.data.local.CollectionsDataStore
-import com.nuvio.tv.data.repository.TrackingAddonConsentController
-import com.nuvio.tv.data.repository.isTrackingAddon
 import com.nuvio.tv.data.local.ExperienceModeDataStore
 import com.nuvio.tv.data.local.LayoutPreferenceDataStore
 import com.nuvio.tv.domain.model.Addon
@@ -47,7 +40,6 @@ import com.nuvio.tv.domain.model.AddonCatalogCollectionSource
 import com.nuvio.tv.domain.model.ExperienceMode
 import com.nuvio.tv.domain.model.TmdbCollectionSource
 import com.nuvio.tv.domain.model.TmdbCollectionSourceType
-import com.nuvio.tv.domain.model.TraktCollectionSource
 import com.nuvio.tv.domain.model.enabledAddons
 import com.nuvio.tv.domain.repository.AddonRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -79,15 +71,12 @@ class AddonManagerViewModel @Inject constructor(
     private val startupSyncService: StartupSyncService,
     private val profileManager: ProfileManager,
     private val tmdbCollectionSourceResolver: TmdbCollectionSourceResolver,
-    private val traktPublicListSourceResolver: TraktPublicListSourceResolver,
-    private val trackingAddonConsentController: TrackingAddonConsentController,
     @ApplicationContext private val context: Context,
     private val healthStore: AddonHealthStore,
     private val localJsAddonHandler: com.nuvio.tv.core.proxy.LocalJsAddonHandler
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AddonManagerUiState())
-    private var addedAddonsFetch: Pair<String, Deferred<Map<String, Addon?>>>? = null
     val uiState: StateFlow<AddonManagerUiState> = _uiState.asStateFlow()
     val experienceMode = experienceModeDataStore.mode
 
@@ -371,14 +360,6 @@ class AddonManagerViewModel @Inject constructor(
 
             when (val result = addonRepository.fetchAddon(normalizedUrl)) {
                 is NetworkResult.Success -> {
-                    if (result.data.isTrackingAddon) {
-                        val decision = trackingAddonConsentController.request(normalizedUrl, result.data)
-                        _uiState.update { it.copy(isInstalling = false) }
-                        if (decision.await() && clearInputOnSuccess) {
-                            _uiState.update { it.copy(installUrl = "") }
-                        }
-                        return@launch
-                    }
                     addonRepository.addAddon(normalizedUrl)
                     val addonName = result.data.displayName.ifBlank { result.data.baseUrl }
                     _uiState.update {
@@ -577,8 +558,6 @@ class AddonManagerViewModel @Inject constructor(
             onChangeProposed = { change -> handleChangeProposed(change) },
             tmdbMetadataProvider = { request -> fetchTmdbSourceMetadata(request) },
             tmdbSearchProvider = { request -> searchTmdbSources(request) },
-            traktMetadataProvider = { request -> fetchTraktSourceMetadata(request) },
-            traktSearchProvider = { request -> searchTraktSources(request) },
             logoProvider = { logoBytes }
         )
 
@@ -668,34 +647,6 @@ class AddonManagerViewModel @Inject constructor(
         }
     }
 
-    private fun fetchTraktSourceMetadata(request: TraktSourceMetadataRequest): TraktSourceMetadataInfo? {
-        return runBlocking {
-            runCatching {
-                val metadata = traktPublicListSourceResolver.listImportMetadata(request.input)
-                TraktSourceMetadataInfo(
-                    title = metadata.title,
-                    coverImageUrl = metadata.coverImageUrl,
-                    traktListId = metadata.traktListId
-                )
-            }.getOrNull()
-        }
-    }
-
-    private fun searchTraktSources(request: TraktSourceSearchRequest): List<TraktSourceSearchResultInfo> {
-        return runBlocking {
-            runCatching {
-                traktPublicListSourceResolver.searchPublicLists(request.query).map {
-                    TraktSourceSearchResultInfo(
-                        id = it.traktListId,
-                        title = it.title,
-                        subtitle = it.subtitle,
-                        coverImageUrl = it.coverImageUrl
-                    )
-                }
-            }.getOrElse { emptyList() }
-        }
-    }
-
     private fun handleChangeProposed(change: PendingAddonChange) {
         val currentUrls = _uiState.value.installedAddons.map { normalizeUrlForComparison(it.baseUrl) }.toSet()
         val proposedNormalized = change.proposedUrls.map { normalizeUrlForComparison(it) }.toSet()
@@ -774,18 +725,14 @@ class AddonManagerViewModel @Inject constructor(
                     proposedCollectionsJson = proposedCollectionsJson,
                     proposedCollectionCount = proposedCollectionCount,
                     proposedDisabledCollectionKeys = proposedDisabledCollectionKeys,
-                    proposedFollowAddonsOrder = change.proposedFollowAddonsOrder,
-                    trackingConsentUrls = change.trackingConsentUrls
+                    proposedFollowAddonsOrder = change.proposedFollowAddonsOrder
                 )
             )
         }
 
-        addedAddonsFetch = null
         if (added.isNotEmpty()) {
-            val fetch = viewModelScope.async { fetchAddedAddons(added) }
-            addedAddonsFetch = change.id to fetch
             viewModelScope.launch {
-                val addedAddons = fetch.await()
+                val addedAddons = fetchAddedAddons(added)
                 val addedNames = addedAddons.mapValues { (url, addon) ->
                     addon?.name?.ifBlank { url } ?: url
                 }
@@ -813,61 +760,15 @@ class AddonManagerViewModel @Inject constructor(
             }.awaitAll().toMap()
         }
 
-    private suspend fun resolveTrackingConsentNames(changeId: String, urls: List<String>): List<String> {
-        val initial = addedAddonsFetch
-            ?.takeIf { (fetchChangeId, _) -> fetchChangeId == changeId }
-            ?.second
-            ?.await()
-            ?: fetchAddedAddons(urls)
-        val failedUrls = urls.filter { initial[it] == null }
-        val retried = if (failedUrls.isEmpty()) emptyMap() else fetchAddedAddons(failedUrls)
-        return urls.mapNotNull { url ->
-            val addon = initial[url] ?: retried[url]
-            when {
-                addon == null -> url
-                addon.isTrackingAddon -> addon.name.ifBlank { url }
-                else -> null
-            }
-        }
-    }
-
     private fun isCurrentPendingChange(changeId: String): Boolean =
         _uiState.value.pendingChange?.changeId == changeId
 
-    fun dismissPendingTrackingConsent() {
-        _uiState.update { state ->
-            state.copy(pendingChange = state.pendingChange?.copy(awaitingTrackingConsent = false))
-        }
-    }
-
-    fun confirmPendingChange(trackingConsentGiven: Boolean = false) {
+    fun confirmPendingChange() {
         val pending = _uiState.value.pendingChange ?: return
 
-        _uiState.update { it.copy(pendingChange = pending.copy(isApplying = true, awaitingTrackingConsent = false)) }
+        _uiState.update { it.copy(pendingChange = pending.copy(isApplying = true)) }
 
         viewModelScope.launch {
-            if (!trackingConsentGiven && pending.addedUrls.isNotEmpty()) {
-                val consentedUrls = pending.trackingConsentUrls.map { normalizeUrlForComparison(it) }.toSet()
-                val urlsNeedingConsent = pending.addedUrls.filter { normalizeUrlForComparison(it) !in consentedUrls }
-                val trackingNames = if (urlsNeedingConsent.isEmpty()) {
-                    emptyList()
-                } else {
-                    resolveTrackingConsentNames(pending.changeId, urlsNeedingConsent)
-                }
-                if (!isCurrentPendingChange(pending.changeId)) return@launch
-                if (trackingNames.isNotEmpty()) {
-                    _uiState.update { state ->
-                        state.copy(
-                            pendingChange = state.pendingChange?.copy(
-                                isApplying = false,
-                                trackingAddonNames = trackingNames,
-                                awaitingTrackingConsent = true
-                            )
-                        )
-                    }
-                    return@launch
-                }
-            }
             if (!isCurrentPendingChange(pending.changeId)) return@launch
             addonRepository.setAddonOrder(pending.proposedUrls)
             applyCatalogPreferencesFromPending(pending, pending.proposedUrls)
@@ -1036,14 +937,6 @@ class AddonManagerViewModel @Inject constructor(
                                         watchRegion = source.filters.watchRegion,
                                         withWatchProviders = source.filters.withWatchProviders
                                     )
-                                )
-                                is TraktCollectionSource -> CollectionSourceInfo(
-                                    provider = "trakt",
-                                    title = source.title,
-                                    traktListId = source.traktListId,
-                                    mediaType = source.mediaType.name,
-                                    sortBy = source.sortBy,
-                                    sortHow = source.sortHow
                                 )
                             }
                         }

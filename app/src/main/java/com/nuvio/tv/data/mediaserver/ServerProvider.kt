@@ -1,6 +1,6 @@
 package com.nuvio.tv.data.mediaserver
 
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -80,7 +80,7 @@ interface ServerProvider {
 
     suspend fun resumeItems(session: ServerSession, limit: Int): List<ServerResumeEntry> = unsupported()
 
-    suspend fun externalIds(session: ServerSession, itemId: String): TrackingExternalIds = unsupported()
+    suspend fun externalIds(session: ServerSession, itemId: String): MediaExternalIds = unsupported()
 
     suspend fun setPlayed(session: ServerSession, itemId: String, played: Boolean): Unit = unsupported()
 
@@ -140,9 +140,6 @@ interface ServerProvider {
         maxBytes: Long
     ): ServerBytes = unsupported()
 
-    /** Tracking services (storage ids such as "trakt") the server itself sends this profile's plays to. */
-    suspend fun scrobbledServices(session: ServerSession): Set<String> = emptySet()
-
     /** The rows of the server's own home page; null when it has none to offer. */
     suspend fun homeRows(session: ServerSession): List<ServerHomeRow>? = null
 
@@ -195,12 +192,12 @@ data class GenreSummary(val count: Int?, val picture: String?)
 
 data class ServerIndexEntry(
     val itemId: String,
-    val ids: TrackingExternalIds,
+    val ids: MediaExternalIds,
     val year: Int? = null
 )
 
 data class ServerTitleQuery(
-    val ids: TrackingExternalIds,
+    val ids: MediaExternalIds,
     val name: String?,
     val year: Int?,
     val originalName: String? = null

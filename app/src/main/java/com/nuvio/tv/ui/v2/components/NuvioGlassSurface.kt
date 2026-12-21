@@ -126,7 +126,7 @@ fun Modifier.nuvioGlass(
     val tintMode = if (neutralBackdrop || neutralGlass || playbackGlass) GlassTintMode.NEUTRAL
         else appearance?.glassTintMode ?: GlassTintMode.NEUTRAL
     val accentColors = com.nuvio.tv.ui.v2.appearance.v2AccentColors()
-    val transparency = appearance?.glassTransparencyPercent ?: 60
+    val transparency = appearance?.glassTransparencyPercent ?: com.nuvio.tv.domain.model.GlassPreset.BALANCED.transparencyPercent
     val bodyAlpha = remember(dark, role, frosted, playback, transparency, cinematic, clearGlass, neutralBackdrop) {
         val legacyAlpha = when (role) {
             GlassRole.HUD -> if (playbackGlass) .38f else if (playback) .82f else .91f

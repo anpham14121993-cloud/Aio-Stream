@@ -1,6 +1,6 @@
 package com.nuvio.tv.data.mediaserver
 
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import com.nuvio.tv.domain.model.Addon
 import com.nuvio.tv.domain.model.AddonResource
 import com.nuvio.tv.domain.model.ContentType
@@ -399,8 +399,8 @@ class ServerCatalogTest {
     @Test
     fun catalogMetadataUsesCompatibleIdsOnly() = runTest {
         val provider = FakeServerProvider().apply {
-            indexedIds["0"] = TrackingExternalIds(imdb = "tt0111161", tmdb = 278)
-            indexedIds["1"] = TrackingExternalIds(tmdb = 550)
+            indexedIds["0"] = MediaExternalIds(imdb = "tt0111161", tmdb = 278)
+            indexedIds["1"] = MediaExternalIds(tmdb = 550)
         }
         val (catalog, repository, connection) = catalog(provider)
 
@@ -417,8 +417,8 @@ class ServerCatalogTest {
     @Test
     fun addonMetadataBringsAddonArtworkToServerRows() = runTest {
         val provider = FakeServerProvider().apply {
-            indexedIds["0"] = TrackingExternalIds(imdb = "tt0111161", tmdb = 278)
-            indexedIds["1"] = TrackingExternalIds(tmdb = 550)
+            indexedIds["0"] = MediaExternalIds(imdb = "tt0111161", tmdb = 278)
+            indexedIds["1"] = MediaExternalIds(tmdb = 550)
         }
         val metaRepository = FakeMetaRepository(mapOf("tmdb:278" to addonMeta("tmdb:278", "The Shawshank Redemption")))
         val (catalog, repository, connection) = catalog(provider, metaRepository = metaRepository)
@@ -451,8 +451,8 @@ class ServerCatalogTest {
     @Test
     fun homeRowsOnDemandOnlyLookUpTheTitlesAskedFor() = runTest {
         val provider = FakeServerProvider().apply {
-            indexedIds["0"] = TrackingExternalIds(tmdb = 278)
-            indexedIds["1"] = TrackingExternalIds(tmdb = 550)
+            indexedIds["0"] = MediaExternalIds(tmdb = 278)
+            indexedIds["1"] = MediaExternalIds(tmdb = 550)
         }
         val metaRepository = FakeMetaRepository(mapOf("tmdb:278" to addonMeta("tmdb:278"), "tmdb:550" to addonMeta("tmdb:550")))
         val (catalog, repository, connection) = catalog(provider, metaRepository = metaRepository)
@@ -471,7 +471,7 @@ class ServerCatalogTest {
 
     @Test
     fun onDemandRequestsSkipServersWithoutCatalogMetadata() = runTest {
-        val provider = FakeServerProvider().apply { indexedIds["0"] = TrackingExternalIds(tmdb = 278) }
+        val provider = FakeServerProvider().apply { indexedIds["0"] = MediaExternalIds(tmdb = 278) }
         val metaRepository = FakeMetaRepository(mapOf("tmdb:278" to addonMeta("tmdb:278")))
         val (catalog, repository, connection) = catalog(provider, metaRepository = metaRepository)
         repository.setCatalogMetadata(connection.id, true)
@@ -485,7 +485,7 @@ class ServerCatalogTest {
 
     @Test
     fun settledArtworkOnlyAnswersWhenARowChanges() = runTest {
-        val provider = FakeServerProvider().apply { indexedIds["0"] = TrackingExternalIds(tmdb = 278) }
+        val provider = FakeServerProvider().apply { indexedIds["0"] = MediaExternalIds(tmdb = 278) }
         val metaRepository = FakeMetaRepository(cachedMetas = mapOf("tmdb:278" to addonMeta("tmdb:278")))
         val (catalog, repository, connection) = catalog(provider, metaRepository = metaRepository)
 
@@ -505,21 +505,21 @@ class ServerCatalogTest {
     fun catalogIdFollowsInstalledMetaAddonsInOrder() {
         val title = ServerTitle(
             preview(ServerItemRef("c1", "7").encode(), ContentType.SERIES),
-            TrackingExternalIds(imdb = "tt1", tmdb = 2, kitsu = 3)
+            MediaExternalIds(imdb = "tt1", tmdb = 2, kitsu = 3)
         )
         val kitsu = metaAddon("kitsu", listOf("kitsu:"))
         val cinemeta = metaAddon("cinemeta", listOf("tt"))
         assertEquals("kitsu:3", title.catalogPreview(listOf(kitsu, cinemeta)).id)
         assertEquals("tt1", title.catalogPreview(listOf(cinemeta, kitsu)).id)
         assertEquals("tmdb:2", title.catalogPreview(listOf(metaAddon("mal", listOf("mal:")))).id)
-        assertEquals(title.preview.id, title.copy(externalIds = TrackingExternalIds(kitsu = 3)).catalogPreview(emptyList()).id)
+        assertEquals(title.preview.id, title.copy(externalIds = MediaExternalIds(kitsu = 3)).catalogPreview(emptyList()).id)
     }
 
     @Test
     fun collectionsKeepServerIdentity() {
         val collection = ServerTitle(
             preview(ServerItemRef("c1", "b1").encode(), ContentType.UNKNOWN, rawType = "collection"),
-            TrackingExternalIds(imdb = "tt1")
+            MediaExternalIds(imdb = "tt1")
         )
         assertEquals(collection.preview, collection.catalogPreview(listOf(metaAddon("any", emptyList()))))
     }
@@ -587,7 +587,7 @@ class ServerCatalogTest {
     @Test
     fun aServerRowRemembersWhichItemEachCatalogIdCameFrom() = runTest {
         val provider = FakeServerProvider().apply {
-            indexedIds["0"] = TrackingExternalIds(imdb = "tt0111161", tmdb = 278)
+            indexedIds["0"] = MediaExternalIds(imdb = "tt0111161", tmdb = 278)
         }
         val (repository, connection) = fakeServerRepository(provider, libraries = listOf(FakeServerProvider.MOVIE_LIBRARY))
         val origins = ServerOrigins.inMemory()

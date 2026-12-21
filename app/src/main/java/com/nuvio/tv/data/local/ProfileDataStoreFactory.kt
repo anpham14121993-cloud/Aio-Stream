@@ -110,8 +110,7 @@ class ProfileDataStoreFactory @Inject constructor(
     private val generationOwnedFeatures = setOf("watched_items_preferences", WATCH_PROGRESS_METADATA_FEATURE, WATCH_PROGRESS_RECENT_FEATURE, WATCH_PROGRESS_ARCHIVE_FEATURE)
     private var resetting = false
 
-    /** Whole tracker histories: a damaged file is fetched again from the tracker, so no backup copy is kept. */
-    private val noShadowFeatures = setOf("mdblist_sync", "simkl_sync", "wetrakr_sync")
+    private val noShadowFeatures = emptySet<String>()
     private val retiringProfiles = mutableSetOf<Int>()
 
     /** Set of DataStore file names that were reset due to corruption during this session. */

@@ -41,7 +41,6 @@ class NextEpisodeSourceTest {
             source = StreamAutoPlaySource.ALL_SOURCES,
             installedAddonNames = setOf("AIOStreams", "Tortoise"),
             selectedAddons = emptySet(),
-            selectedPlugins = emptySet(),
             preferredBingeGroup = "aio|group",
             preferBingeGroupInSelection = true,
             bingeGroupOnly = true

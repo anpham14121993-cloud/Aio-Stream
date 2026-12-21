@@ -9,17 +9,11 @@ import com.nuvio.tv.core.tmdb.TmdbService
 import com.nuvio.tv.core.util.isUnreleased
 import com.nuvio.tv.data.local.LayoutPreferenceDataStore
 import com.nuvio.tv.data.local.MDBListSettingsDataStore
-import com.nuvio.tv.data.local.MoreLikeThisSourcePreference
 import com.nuvio.tv.data.local.PlayerSettingsDataStore
 import com.nuvio.tv.data.local.TmdbSettingsDataStore
 import com.nuvio.tv.data.local.TrailerSettingsDataStore
-import com.nuvio.tv.data.local.TraktAuthDataStore
-import com.nuvio.tv.data.local.TraktSettingsDataStore
 import com.nuvio.tv.data.local.WatchedSeriesStateHolder
 import com.nuvio.tv.data.repository.MDBListRepository
-import com.nuvio.tv.data.repository.TraktRelatedService
-import com.nuvio.tv.data.simkl.SimklAuthRepository
-import com.nuvio.tv.data.simkl.SimklRelatedService
 import com.nuvio.tv.data.trailer.TrailerService
 import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.Meta
@@ -67,11 +61,6 @@ internal class PostPlayRecommendationController(
     private val tmdbSettingsDataStore: TmdbSettingsDataStore,
     private val mdbListRepository: MDBListRepository,
     private val mdbListSettingsDataStore: MDBListSettingsDataStore,
-    private val traktRelatedService: TraktRelatedService,
-    private val traktAuthDataStore: TraktAuthDataStore,
-    private val traktSettingsDataStore: TraktSettingsDataStore,
-    private val simklRelatedService: SimklRelatedService,
-    private val simklAuthRepository: SimklAuthRepository,
     private val layoutPreferenceDataStore: LayoutPreferenceDataStore,
     private val watchProgressRepository: WatchProgressRepository,
     private val watchedSeriesStateHolder: WatchedSeriesStateHolder,
@@ -84,8 +73,6 @@ internal class PostPlayRecommendationController(
         val tmdb: TmdbSettings,
         val mdbList: MDBListSettings,
         val trailers: TrailerSettings,
-        val relatedSource: MoreLikeThisSourcePreference,
-        val traktAuthenticated: Boolean,
         val hideUnreleased: Boolean = false,
         val ratingVisibility: HomeImdbRatingsVisibility = HomeImdbRatingsVisibility.SHOW_ALL
     )
@@ -186,11 +173,9 @@ internal class PostPlayRecommendationController(
             val preferences = combine(
                 tmdbSettingsDataStore.settings,
                 mdbListSettingsDataStore.settings,
-                trailerSettingsDataStore.settings,
-                traktSettingsDataStore.moreLikeThisSource,
-                traktAuthDataStore.isAuthenticated
-            ) { tmdb, ratings, trailers, relatedSource, authenticated ->
-                RecommendationPreferences(tmdb, ratings, trailers, relatedSource, authenticated)
+                trailerSettingsDataStore.settings
+            ) { tmdb, ratings, trailers ->
+                RecommendationPreferences(tmdb, ratings, trailers)
             }
             val displayPreferences = combine(
                 preferences,
@@ -796,56 +781,28 @@ internal class PostPlayRecommendationController(
             fallback = meta.type
         ) ?: return emptyList()
         val candidates = withTimeoutOrNull(10_000L) {
-            val sourcePreference = preferences.relatedSource
-            val traktAuthenticated = preferences.traktAuthenticated
-            if (sourcePreference == MoreLikeThisSourcePreference.SIMKL && simklAuthRepository.state.value.isAuthenticated) {
-                try {
-                    simklRelatedService.getRelated(
-                        meta = meta,
-                        fallbackItemId = owner.contentId,
-                        fallbackItemType = owner.contentType
-                    )
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    emptyList()
+            val settings = preferences.tmdb
+            if (!settings.enabled || !settings.useMoreLikeThis) return@withTimeoutOrNull emptyList()
+            val lookupType = tmdbContentType.toApiString(owner.contentType)
+            var tmdbId = tmdbService.ensureTmdbId(meta.id, lookupType, fallbackImdbId = meta.imdbId)
+            ensureCurrent(token)
+            if (tmdbId == null) {
+                tmdbId = owner.contentId?.let {
+                    tmdbService.ensureTmdbId(it, lookupType, fallbackImdbId = meta.imdbId)
                 }
-            } else if (sourcePreference == MoreLikeThisSourcePreference.TRAKT && traktAuthenticated) {
-                try {
-                    traktRelatedService.getRelated(
-                        meta = meta,
-                        fallbackItemId = owner.contentId,
-                        fallbackItemType = owner.contentType
-                    )
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    emptyList()
-                }
-            } else {
-                val settings = preferences.tmdb
-                if (!settings.enabled || !settings.useMoreLikeThis) return@withTimeoutOrNull emptyList()
-                val lookupType = tmdbContentType.toApiString(owner.contentType)
-                var tmdbId = tmdbService.ensureTmdbId(meta.id, lookupType, fallbackImdbId = meta.imdbId)
                 ensureCurrent(token)
-                if (tmdbId == null) {
-                    tmdbId = owner.contentId?.let {
-                        tmdbService.ensureTmdbId(it, lookupType, fallbackImdbId = meta.imdbId)
-                    }
-                    ensureCurrent(token)
-                }
-                if (tmdbId == null) return@withTimeoutOrNull emptyList()
-                try {
-                    tmdbMetadataService.fetchMoreLikeThis(
-                        tmdbId = tmdbId,
-                        contentType = tmdbContentType,
-                        language = settings.language
-                    )
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    emptyList()
-                }
+            }
+            if (tmdbId == null) return@withTimeoutOrNull emptyList()
+            try {
+                tmdbMetadataService.fetchMoreLikeThis(
+                    tmdbId = tmdbId,
+                    contentType = tmdbContentType,
+                    language = settings.language
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
             }
         }.orEmpty()
 

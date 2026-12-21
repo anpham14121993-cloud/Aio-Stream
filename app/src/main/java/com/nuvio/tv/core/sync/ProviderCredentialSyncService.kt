@@ -6,7 +6,6 @@ import com.nuvio.tv.core.auth.AuthManager
 import com.nuvio.tv.core.logging.forLog
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.data.local.AnimeSkipSettingsDataStore
-import com.nuvio.tv.data.local.DebridSettingsDataStore
 import com.nuvio.tv.data.local.MDBListSettingsDataStore
 import com.nuvio.tv.data.remote.supabase.SupabaseProviderCredential
 import com.nuvio.tv.domain.model.AuthState
@@ -50,7 +49,6 @@ class ProviderCredentialSyncService @Inject constructor(
     private val postgrest: Postgrest,
     private val authManager: AuthManager,
     private val profileManager: ProfileManager,
-    private val debridSettingsDataStore: DebridSettingsDataStore,
     private val mdbListSettingsDataStore: MDBListSettingsDataStore,
     private val animeSkipSettingsDataStore: AnimeSkipSettingsDataStore,
     private val syncClientIdentity: SyncClientIdentity
@@ -188,21 +186,16 @@ class ProviderCredentialSyncService @Inject constructor(
 
     private suspend fun currentSnapshot(profileId: Int): ProviderCredentialSnapshot {
         check(profileManager.activeProfileId.value == profileId)
-        val debrid = debridSettingsDataStore.settings.first()
         val mdbList = mdbListSettingsDataStore.settings.first()
         val animeSkipClientId = animeSkipSettingsDataStore.clientId.first()
         check(profileManager.activeProfileId.value == profileId)
-        return localProviderCredentials(profileId, debrid, mdbList.apiKey, animeSkipClientId)
+        return localProviderCredentials(profileId, mdbList.apiKey, animeSkipClientId)
     }
 
     private suspend fun applySnapshot(snapshot: ProviderCredentialSnapshot) {
         snapshot.values.forEach { credential ->
             check(profileManager.activeProfileId.value == snapshot.profileId)
             when {
-                credential.provider.startsWith("debrid:") -> {
-                    val providerId = credential.provider.substringAfter("debrid:")
-                    debridSettingsDataStore.setProviderApiKey(providerId, credential.value)
-                }
                 credential.provider == ProviderCredentialIds.MDBLIST -> {
                     mdbListSettingsDataStore.setApiKey(credential.value)
                 }
@@ -231,11 +224,10 @@ class ProviderCredentialSyncService @Inject constructor(
             profileManager.activeProfileId
                 .flatMapLatest { profileId ->
                     combine(
-                        debridSettingsDataStore.settings,
                         mdbListSettingsDataStore.settings,
                         animeSkipSettingsDataStore.clientId
-                    ) { debrid, mdbList, animeSkipClientId ->
-                        localProviderCredentials(profileId, debrid, mdbList.apiKey, animeSkipClientId)
+                    ) { mdbList, animeSkipClientId ->
+                        localProviderCredentials(profileId, mdbList.apiKey, animeSkipClientId)
                     }
                 }
                 .distinctUntilChanged()

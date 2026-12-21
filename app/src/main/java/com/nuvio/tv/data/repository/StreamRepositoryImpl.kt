@@ -6,15 +6,8 @@ import com.nuvio.tv.R
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.core.network.safeAddonApiCall
 import com.nuvio.tv.core.logging.redactLinksForLog
-import com.nuvio.tv.core.debrid.DebridStreamPresentation
-import com.nuvio.tv.core.debrid.LocalDebridAvailabilityService
-import com.nuvio.tv.core.plugin.PluginManager
-import com.nuvio.tv.core.plugin.pluginSearchKey
-import com.nuvio.tv.domain.model.pluginBingeGroup
-import com.nuvio.tv.core.plugin.resolvePluginSeasonEpisode
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.core.tmdb.TmdbService
-import com.nuvio.tv.data.local.DebridSettingsDataStore
 import com.nuvio.tv.data.local.PlayerSettings
 import com.nuvio.tv.data.local.PlayerSettingsDataStore
 import com.nuvio.tv.data.mapper.toDomain
@@ -33,13 +26,7 @@ import com.nuvio.tv.core.formatcheck.FormatCheckStreamRules
 import com.nuvio.tv.core.formatcheck.FormatFamily
 import com.nuvio.tv.core.formatcheck.StreamAction
 import com.nuvio.tv.domain.model.AddonStreams
-import com.nuvio.tv.domain.model.DebridSettings
-import com.nuvio.tv.domain.model.LocalScraperResult
-import com.nuvio.tv.domain.model.PluginRepository
-import com.nuvio.tv.domain.model.ProxyHeaders
-import com.nuvio.tv.domain.model.ScraperInfo
 import com.nuvio.tv.domain.model.Stream
-import com.nuvio.tv.domain.model.StreamBehaviorHints
 import com.nuvio.tv.core.streams.supportsStreamResource
 import com.nuvio.tv.domain.model.enabledAddons
 import com.nuvio.tv.domain.repository.AddonRepository
@@ -49,18 +36,15 @@ import com.nuvio.tv.core.health.HealthOutcome
 import com.nuvio.tv.core.util.canonicalizeAddonUrl
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -75,22 +59,13 @@ private const val TAG = "StreamRepositoryImpl"
 
 /** Deadline for loading one media server's streams. */
 private const val SERVER_SOURCE_FETCH_TIMEOUT_MS = 15_000L
-private const val PLUGIN_LINK_DELIVERY_MARGIN_MS = 1_500L
-private const val PLUGIN_ICON_SIZE = "128"
-
-/** Queued once the add-on and server jobs are all done; compared by identity, never shown. */
-private val OTHER_SOURCES_DONE = AddonStreams(addonName = "", addonLogo = null, streams = emptyList())
 
 class StreamRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val api: AddonApi,
     private val addonRepository: AddonRepository,
-    private val pluginManager: PluginManager,
     private val profileManager: ProfileManager,
-    private val debridSettingsDataStore: DebridSettingsDataStore,
     private val tmdbService: TmdbService,
-    private val debridStreamPresentation: DebridStreamPresentation,
-    private val localDebridAvailabilityService: LocalDebridAvailabilityService,
     private val healthStore: AddonHealthStore,
     private val serverStreams: ServerStreams,
     private val playerSettingsDataStore: PlayerSettingsDataStore
@@ -105,17 +80,6 @@ class StreamRepositoryImpl @Inject constructor(
      * one upstream service is slow or down. Results stream out as each addon lands,
      * so a slow addon never holds back the others.
      */
-    private suspend fun pluginSearchTimeoutMs(): Long {
-        val seconds = try {
-            playerSettingsDataStore.playerSettings.first().pluginSearchTimeoutSeconds
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            PlayerSettings.DEFAULT_PLUGIN_SEARCH_TIMEOUT_SECONDS
-        }
-        return seconds * 1_000L
-    }
-
     private suspend fun addonStreamTimeoutMs(): Long {
         val seconds = try {
             playerSettingsDataStore.playerSettings.first().addonStreamTimeoutSeconds
@@ -154,22 +118,6 @@ class StreamRepositoryImpl @Inject constructor(
     }
 
     private val streamSearchSessions = StreamSearchSessionCache()
-    private val localPluginSearchPaused = MutableStateFlow(false)
-
-    override fun setLocalPluginSearchPaused(paused: Boolean) {
-        localPluginSearchPaused.value = paused
-    }
-
-    private val searchControlScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-
-    override fun stopNextEpisodePluginSearches() {
-        searchControlScope.launch { streamSearchSessions.cancelSearchMode(CONTINUE_PLUGIN_SEARCH_MODE) }
-    }
-
-    private val sourcesAnsweredExceptPlugins: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
-
-    override fun sourcesAnsweredExceptPlugins(type: String, videoId: String, season: Int?, episode: Int?): Boolean =
-        pluginSearchKey(type, videoId, season, episode) in sourcesAnsweredExceptPlugins
 
     private enum class StreamFailureKind {
         MISSING,
@@ -184,12 +132,7 @@ class StreamRepositoryImpl @Inject constructor(
 
     private data class StreamSourceConfigurationSnapshot(
         val profileId: Int,
-        val addons: List<Addon>,
-        val pluginsEnabled: Boolean,
-        val enabledScrapers: List<ScraperInfo>,
-        val groupPluginsByRepository: Boolean,
-        val pluginRepositories: List<PluginRepository>,
-        val debridSettings: DebridSettings
+        val addons: List<Addon>
     )
 
     override fun getStreamsFromAllAddons(
@@ -197,10 +140,7 @@ class StreamRepositoryImpl @Inject constructor(
         videoId: String,
         season: Int?,
         episode: Int?,
-        forceRefresh: Boolean,
-        priorityBingeGroup: String?,
-        preferredPluginOnly: Boolean,
-        continuePluginOnly: Boolean
+        forceRefresh: Boolean
     ): Flow<NetworkResult<List<AddonStreams>>> = flow {
         val sourceConfiguration = captureSourceConfiguration()
         val isNativeServerRequest = serverStreams.isNativeRequest(videoId)
@@ -209,10 +149,7 @@ class StreamRepositoryImpl @Inject constructor(
             type,
             videoId,
             season,
-            episode,
-            preferredPluginOnly,
-            continuePluginOnly,
-            priorityBingeGroup
+            episode
         )
 
         emitAll(
@@ -226,18 +163,7 @@ class StreamRepositoryImpl @Inject constructor(
                     season = season,
                     episode = episode,
                     addons = if (isNativeServerRequest) emptyList() else sourceConfiguration.addons,
-                    debridSettings = sourceConfiguration.debridSettings,
-                    hasCompatiblePlugins = !isNativeServerRequest &&
-                        sourceConfiguration.pluginsEnabled &&
-                        sourceConfiguration.enabledScrapers.any { scraper -> scraper.supportsType(type) },
-                    serverSources = if (continuePluginOnly) {
-                        emptyList()
-                    } else {
-                        serverStreams.sources(type, videoId, season, episode, forceRefresh)
-                    },
-                    priorityBingeGroup = priorityBingeGroup,
-                    preferredPluginOnly = preferredPluginOnly,
-                    continuePluginOnly = continuePluginOnly
+                    serverSources = serverStreams.sources(type, videoId, season, episode, forceRefresh)
                 )
             }
         )
@@ -273,12 +199,7 @@ class StreamRepositoryImpl @Inject constructor(
         emitAll(fetchStreamsFromAllSources(
             type, videoId, season, episode,
             if (isNativeServerRequest) emptyList() else config.addons,
-            config.debridSettings,
-            !isNativeServerRequest && config.pluginsEnabled && config.enabledScrapers.any { it.supportsType(type) },
-            serverStreams.sources(type, videoId, season, episode),
-            priorityBingeGroup = null,
-            preferredPluginOnly = false,
-            continuePluginOnly = false
+            serverStreams.sources(type, videoId, season, episode)
         ))
     }.withoutHiddenFormats()
 
@@ -296,10 +217,7 @@ class StreamRepositoryImpl @Inject constructor(
         type: String,
         videoId: String,
         season: Int?,
-        episode: Int?,
-        preferredPluginOnly: Boolean = false,
-        continuePluginOnly: Boolean = false,
-        priorityBingeGroup: String? = null
+        episode: Int?
     ): StreamSearchRequestKey = StreamSearchRequestKey(
         profileId = sourceConfiguration.profileId,
         type = type.lowercase(),
@@ -308,67 +226,31 @@ class StreamRepositoryImpl @Inject constructor(
         episode = episode,
         sourceConfiguration = buildSourceConfigurationKey(
             addons = sourceConfiguration.addons,
-            pluginsEnabled = sourceConfiguration.pluginsEnabled,
-            enabledScrapers = sourceConfiguration.enabledScrapers,
-            groupPluginsByRepository = sourceConfiguration.groupPluginsByRepository,
-            pluginRepositories = sourceConfiguration.pluginRepositories,
-            debridPresentationConfiguration = sourceConfiguration.debridSettings
-                .withoutRawCredentials()
-                .toString(),
             serverRevision = serverStreams.revision
-        ),
-        searchMode = when {
-            continuePluginOnly -> CONTINUE_PLUGIN_SEARCH_MODE
-            preferredPluginOnly -> "preferredPluginOnly"
-            else -> ""
-        },
-        // A full search returns every source; the priority only changes which scraper
-        // starts first. Keying on it would make the player's source list search again
-        // instead of reusing the stream screen's results.
-        priorityBingeGroup = if (continuePluginOnly || preferredPluginOnly) {
-            priorityBingeGroup?.trim().orEmpty()
-        } else {
-            ""
-        }
+        )
     )
 
     private suspend fun captureSourceConfiguration(): StreamSourceConfigurationSnapshot {
         while (true) {
             val profileId = profileManager.activeProfileId.value
             val addons = addonRepository.getInstalledAddons().first().enabledAddons()
-            val pluginsEnabled = pluginManager.pluginsEnabled.first()
-            val enabledScrapers = if (pluginsEnabled) pluginManager.enabledScrapers.first() else emptyList()
-            val groupPluginsByRepository = pluginsEnabled && pluginManager.groupStreamsByRepository.first()
-            val pluginRepositories = if (groupPluginsByRepository) pluginManager.repositories.first() else emptyList()
-            val debridSettings = debridSettingsDataStore.settings.first()
 
             if (profileManager.activeProfileId.value != profileId) continue
 
             return StreamSourceConfigurationSnapshot(
                 profileId = profileId,
-                addons = addons,
-                pluginsEnabled = pluginsEnabled,
-                enabledScrapers = enabledScrapers,
-                groupPluginsByRepository = groupPluginsByRepository,
-                pluginRepositories = pluginRepositories,
-                debridSettings = debridSettings
+                addons = addons
             )
         }
     }
 
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun fetchStreamsFromAllSources(
         type: String,
         videoId: String,
         season: Int?,
         episode: Int?,
         addons: List<Addon>,
-        debridSettings: DebridSettings,
-        hasCompatiblePlugins: Boolean,
-        serverSources: List<ServerStreamSource>,
-        priorityBingeGroup: String?,
-        preferredPluginOnly: Boolean,
-        continuePluginOnly: Boolean
+        serverSources: List<ServerStreamSource>
     ): Flow<NetworkResult<List<AddonStreams>>> = flow {
         emit(NetworkResult.Loading)
         // Timing: whole-scrape wall time. Grep anchor: SCRAPE_TOTAL.
@@ -376,18 +258,10 @@ class StreamRepositoryImpl @Inject constructor(
         serverStreams.logSkippedSources(type, videoId, season, episode)
 
         val addonTimeoutMs = addonStreamTimeoutMs()
-        val searchKey = pluginSearchKey(type, videoId, season, episode)
-        sourcesAnsweredExceptPlugins -= searchKey
 
         try {
-            // A series started from a plugin keeps the next episode on that plugin.
-            // Addon and server results are what the prefetch was selecting instead.
-            val streamAddons = if (continuePluginOnly) {
-                emptyList()
-            } else {
-                addons.filter { addon ->
-                    addon.supportsStreamResource(type, videoId)
-                }
+            val streamAddons = addons.filter { addon ->
+                addon.supportsStreamResource(type, videoId)
             }
 
             val attemptedAddonNames = streamAddons.map { it.displayName } + serverSources.map { it.name }
@@ -403,21 +277,16 @@ class StreamRepositoryImpl @Inject constructor(
                 val resultChannel = Channel<AddonStreams>(Channel.UNLIMITED)
                 
                 // Track number of pending jobs
-                val totalJobs = streamAddons.size + 1 + serverSources.size
+                val totalJobs = streamAddons.size + serverSources.size
                 val completedJobs = java.util.concurrent.atomic.AtomicInteger(0)
-                val otherJobs = streamAddons.size + serverSources.size
-                val otherJobsDone = java.util.concurrent.atomic.AtomicInteger(0)
-                val marksOthersDone = hasCompatiblePlugins && !continuePluginOnly
-                // The marker goes in before the count, so the channel is still open and it queues behind the last result.
-                fun finishJob(otherSource: Boolean) {
-                    if (otherSource && otherJobsDone.incrementAndGet() == otherJobs && marksOthersDone) {
-                        resultChannel.trySend(OTHER_SOURCES_DONE)
-                    }
+                if (totalJobs == 0) {
+                    resultChannel.close()
+                }
+                fun finishJob() {
                     if (completedJobs.incrementAndGet() >= totalJobs) {
                         resultChannel.close()
                     }
                 }
-                if (otherJobs == 0 && marksOthersDone) resultChannel.trySend(OTHER_SOURCES_DONE)
 
                 // Launch addon jobs
                 streamAddons.forEach { addon ->
@@ -519,7 +388,7 @@ class StreamRepositoryImpl @Inject constructor(
                                     "streams=$addonStreamCount outcome=$addonOutcome"
                             )
                             recordAddonHealth(addon.baseUrl, addonOutcome, addonMs)
-                            finishJob(otherSource = true)
+                            finishJob()
                         }
                     }
                 }
@@ -573,118 +442,23 @@ class StreamRepositoryImpl @Inject constructor(
                                     failure
                                 )
                             )
-                            finishJob(otherSource = true)
+                            finishJob()
                         }
                     }
                 }
 
-                launch {
-                    // Timing: the plugin job shares the ADDON_MS anchor so
-                    // one grep captures every fan-out participant. streams is not
-                    // tracked at this layer (scrapers send individually); -1 marks
-                    // it as unmeasured rather than zero.
-                    val pluginT0 = android.os.SystemClock.elapsedRealtime()
-                    var pluginOutcome = "done"
-                    try {
-                        if (!hasCompatiblePlugins) return@launch
-
-                        val tmdbId = tmdbService.ensureTmdbId(videoId, type)
-                        Log.d(TAG, "Video ID: $videoId -> TMDB ID: $tmdbId (type: $type)")
-                        val pluginRequest = buildPluginRequest(tmdbId, type, videoId)
-                            ?: return@launch
-                        val (pluginSeason, pluginEpisode) = resolvePluginSeasonEpisode(
-                            videoId = videoId,
-                            season = season,
-                            episode = episode
-                        )
-                        pluginManager.aliasSearch(
-                            contentKey = pluginSearchKey(type, videoId, season, episode),
-                            tmdbId = pluginRequest.id,
-                            mediaType = pluginRequest.mediaType,
-                            season = pluginSeason,
-                            episode = pluginEpisode
-                        )
-                        val runPlugins: suspend () -> Unit = {
-                            streamLocalPlugins(
-                                pluginId = pluginRequest.id,
-                                mediaType = pluginRequest.mediaType,
-                                pluginSource = pluginRequest.source,
-                                season = pluginSeason,
-                                episode = pluginEpisode,
-                                priorityBingeGroup = priorityBingeGroup,
-                                preferredPluginOnly = preferredPluginOnly,
-                                resultChannel = resultChannel
-                            )
-                        }
-                        if (continuePluginOnly) {
-                            // Playback pause and closing the episode list suspend ordinary
-                            // plugin work. The next-episode scraper has to keep running.
-                            runPlugins()
-                        } else {
-                            localPluginSearchPaused
-                                .transformLatest { paused ->
-                                    if (!paused) {
-                                        runPlugins()
-                                        emit(Unit)
-                                    }
-                                }
-                                .first()
-                        }
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                        pluginOutcome = "error"
-                        Log.e(TAG, "Plugin execution failed: ${e.message}")
-                    } finally {
-                        Log.i(
-                            TAG,
-                            "ADDON_MS name=plugins " +
-                                "ms=${android.os.SystemClock.elapsedRealtime() - pluginT0} " +
-                                "streams=-1 outcome=$pluginOutcome"
-                        )
-                        finishJob(otherSource = false)
-                    }
-                }
-
-                // Emit results as they arrive. Greedily drain
-                // whatever has already queued before annotating, so all groups
-                // that arrived while the previous batch's cache check was in
-                // flight share ONE checkCached call rather than one API call
-                // per addon group. tryReceive never blocks, so a lone
-                // arrival is annotated immediately, with no added latency.
+                // Emit results as they arrive. Greedily drain whatever has already queued.
                 for (result in resultChannel) {
                     val batch = mutableListOf(result)
                     while (true) {
                         val more = resultChannel.tryReceive().getOrNull() ?: break
                         batch += more
                     }
-                    val othersDone = batch.removeAll { it === OTHER_SOURCES_DONE }
-                    if (othersDone) sourcesAnsweredExceptPlugins += searchKey
-                    if (batch.isEmpty()) {
-                        if (othersDone && accumulatedResults.isNotEmpty()) {
-                            emit(NetworkResult.Success(accumulatedResults.toList()))
-                        }
-                        continue
-                    }
-                    // Timing: the debrid cache check sits between an
-                    // addon's arrival and its visibility to every consumer, so
-                    // its cost is inside every scrape figure. Grep anchor:
-                    // CACHECHECK_MS. Memoised hashes make repeat batches cheap;
-                    // this line shows the real cost per batch either way.
-                    val checkT0 = android.os.SystemClock.elapsedRealtime()
-                    val checkingBatch = localDebridAvailabilityService.markChecking(batch)
-                    val checkedBatch = localDebridAvailabilityService.annotateCachedAvailability(checkingBatch)
-                    Log.i(
-                        TAG,
-                        "CACHECHECK_MS ms=${android.os.SystemClock.elapsedRealtime() - checkT0} " +
-                            "batch_groups=${batch.size} " +
-                            "batch_streams=${batch.sumOf { it.streams.size }}"
-                    )
-                    val finalBatch = if (checkedBatch.size == batch.size) checkedBatch else batch
-                    finalBatch.forEach { checkedResult ->
-                        mergePresentedResult(accumulatedResults, checkedResult, debridSettings)
+                    batch.forEach { arrivedResult ->
+                        mergePresentedResult(accumulatedResults, arrivedResult)
                     }
                     emit(NetworkResult.Success(accumulatedResults.toList()))
-                    Log.d(TAG, "Emitted ${accumulatedResults.size} addon(s), latest batch of ${finalBatch.size}: ${finalBatch.joinToString { "${it.addonName}(${it.streams.size})" }}")
+                    Log.d(TAG, "Emitted ${accumulatedResults.size} addon(s), latest batch of ${batch.size}: ${batch.joinToString { "${it.addonName}(${it.streams.size})" }}")
                 }
             }
 
@@ -713,97 +487,28 @@ class StreamRepositoryImpl @Inject constructor(
             if (e is CancellationException) throw e
             Log.e(TAG, "Failed to fetch streams: ${e.message}", e)
             emit(NetworkResult.Error(e.message ?: context.getString(com.nuvio.tv.R.string.stream_error_fetch_failed)))
-        } finally {
-            sourcesAnsweredExceptPlugins -= searchKey
         }
     }
 
     private fun buildSourceConfigurationKey(
         addons: List<Addon>,
-        pluginsEnabled: Boolean,
-        enabledScrapers: List<ScraperInfo>,
-        groupPluginsByRepository: Boolean,
-        pluginRepositories: List<PluginRepository>,
-        debridPresentationConfiguration: String,
         serverRevision: Int
     ): String = buildString {
         append("addons:")
         addons.forEach { addon ->
             append("|addon:").append(addon)
         }
-        append("plugins:").append(pluginsEnabled)
-        append("|grouped:").append(groupPluginsByRepository)
-        enabledScrapers.forEach { scraper ->
-            append("|scraper:").append(scraper)
-        }
-        if (groupPluginsByRepository) {
-            pluginRepositories.forEach { repository ->
-                append("|repo:").append(repository)
-            }
-        }
-        append("|debrid:").append(debridPresentationConfiguration)
         append("|servers:").append(serverRevision)
     }.sha256()
-
-    private fun DebridSettings.withoutRawCredentials(): DebridSettings = copy(
-        torboxApiKey = torboxApiKey.sha256(),
-        premiumizeApiKey = premiumizeApiKey.sha256(),
-        realDebridApiKey = realDebridApiKey.sha256()
-    )
 
     private fun String.sha256(): String =
         MessageDigest.getInstance("SHA-256")
             .digest(toByteArray(Charsets.UTF_8))
             .joinToString(separator = "") { byte -> "%02x".format(byte.toInt() and 0xff) }
 
-    private data class PluginRequest(
-        val id: String,
-        val mediaType: String,
-        val source: String
-    )
-
-    private fun buildPluginRequest(tmdbId: String?, type: String, videoId: String): PluginRequest? {
-        if (tmdbId != null) {
-            return PluginRequest(
-                id = tmdbId,
-                mediaType = normalizeTmdbPluginType(type),
-                source = "TMDB"
-            )
-        }
-
-        if (!videoId.canRunLocalPlugins()) return null
-
-        return PluginRequest(
-            id = if (videoId.startsWith("kitsu:", ignoreCase = true)) {
-                cleanKitsuPluginId(videoId)
-            } else {
-                videoId
-            },
-            mediaType = type.lowercase(),
-            source = videoId.substringBefore(":").uppercase()
-        )
-    }
-
-    private fun normalizeTmdbPluginType(type: String): String {
-        return when (type.lowercase()) {
-            "series", "tv", "show" -> "tv"
-            else -> type.lowercase()
-        }
-    }
-
-    private fun cleanKitsuPluginId(videoId: String): String {
-        val parts = videoId.split(":")
-        return if (parts.size > 2 && parts.last().toIntOrNull() != null) {
-            parts.dropLast(1).joinToString(":")
-        } else {
-            videoId
-        }
-    }
-
-    private suspend fun mergePresentedResult(
+    private fun mergePresentedResult(
         accumulatedResults: MutableList<AddonStreams>,
-        result: AddonStreams,
-        debridSettings: DebridSettings
+        result: AddonStreams
     ) {
         val existingIndex = accumulatedResults.indexOfFirst { it.addonName == result.addonName }
         if (existingIndex >= 0) {
@@ -811,9 +516,9 @@ class StreamRepositoryImpl @Inject constructor(
             val merged = existing.copy(
                 streams = mergeStreams(existing.streams + existing.thumbnailCopyStreams, result.streams)
             )
-            accumulatedResults[existingIndex] = keptPerSource(presentStreams(merged, debridSettings))
+            accumulatedResults[existingIndex] = keptPerSource(merged)
         } else {
-            accumulatedResults.add(keptPerSource(presentStreams(result, debridSettings)))
+            accumulatedResults.add(keptPerSource(result))
         }
     }
 
@@ -821,14 +526,6 @@ class StreamRepositoryImpl @Inject constructor(
         if (group.streams.size <= MAX_STREAMS_PER_SOURCE) return group
         Log.i(TAG, "STREAM_CAP source=${group.addonName} streams=${group.streams.size} kept=$MAX_STREAMS_PER_SOURCE")
         return group.copy(streams = capStreamsPerSource(group.streams))
-    }
-
-    private fun presentStreams(result: AddonStreams, debridSettings: DebridSettings): AddonStreams {
-        return debridStreamPresentation.apply(
-            groups = listOf(result),
-            settings = debridSettings,
-            includeBadgeMatches = false
-        ).firstOrNull() ?: result
     }
 
     private fun mergeStreams(existing: List<Stream>, incoming: List<Stream>): List<Stream> {
@@ -863,14 +560,6 @@ class StreamRepositoryImpl @Inject constructor(
                 filename = incoming.behaviorHints.filename ?: prior.behaviorHints.filename
             )
         }
-        // A resolved cache state beats an unresolved one regardless of arrival order.
-        val priorCacheResolved = prior.debridCacheStatus?.state in FINAL_DEBRID_STATES
-        val incomingCacheResolved = incoming.debridCacheStatus?.state in FINAL_DEBRID_STATES
-        val mergedCacheStatus = when {
-            incomingCacheResolved -> incoming.debridCacheStatus
-            priorCacheResolved -> prior.debridCacheStatus
-            else -> incoming.debridCacheStatus ?: prior.debridCacheStatus
-        }
         return incoming.copy(
             title = incoming.title ?: prior.title,
             description = incoming.description ?: prior.description,
@@ -880,126 +569,7 @@ class StreamRepositoryImpl @Inject constructor(
             quality = incoming.quality ?: prior.quality,
             qualityValue = if (incoming.qualityValue >= 0) incoming.qualityValue else prior.qualityValue,
             clientResolve = incoming.clientResolve ?: prior.clientResolve,
-            debridCacheStatus = mergedCacheStatus,
             badges = incoming.badges.ifEmpty { prior.badges }
-        )
-    }
-
-    /**
-     * Stream local plugin results - each scraper sends results individually
-     */
-    private fun String.canRunLocalPlugins(): Boolean {
-        return startsWith("kitsu:", ignoreCase = true) ||
-            startsWith("anilist:", ignoreCase = true) ||
-            startsWith("mal:", ignoreCase = true)
-    }
-
-    private suspend fun streamLocalPlugins(
-        pluginId: String,
-        mediaType: String,
-        pluginSource: String,
-        season: Int?,
-        episode: Int?,
-        priorityBingeGroup: String?,
-        preferredPluginOnly: Boolean,
-        resultChannel: Channel<AddonStreams>
-    ) {
-        // Check if plugins are enabled
-        if (!pluginManager.pluginsEnabled.first()) {
-            Log.d(TAG, "Plugins are disabled")
-            return
-        }
-
-        Log.d(TAG, "Streaming plugins for $pluginSource: $pluginId, type: $mediaType")
-
-        try {
-            val groupByRepository = pluginManager.groupStreamsByRepository.first()
-            val repositoriesById = if (groupByRepository) {
-                pluginManager.repositories.first().associateBy { it.id }
-            } else {
-                emptyMap()
-            }
-
-            val deadlineMs = pluginSearchTimeoutMs()
-            val finished = withTimeoutOrNull(deadlineMs) {
-                pluginManager.executeScrapersStreaming(
-                    tmdbId = pluginId,
-                    mediaType = mediaType,
-                    season = season,
-                    episode = episode,
-                    priorityBingeGroup = priorityBingeGroup,
-                    preferredPluginOnly = preferredPluginOnly,
-                    linkTimeLimitMs = (deadlineMs - PLUGIN_LINK_DELIVERY_MARGIN_MS).coerceAtLeast(0L)
-                ).collect { (scraper, results) ->
-                    if (results.isNotEmpty()) {
-                        val addonName = scraper.pluginAddonName(groupByRepository, repositoriesById)
-                        val addonStreams = AddonStreams(
-                            addonName = addonName,
-                            addonLogo = if (groupByRepository) null else scraper.rowLogo(),
-                            streams = results.map { result -> result.toPluginStream(scraper, addonName) }
-                        )
-                        resultChannel.send(addonStreams)
-                        Log.d(TAG, "Streamed ${results.size} results from ${scraper.name}")
-                    }
-                }
-            }
-            if (finished == null) {
-                Log.w(TAG, "Plugin search stopped at its ${deadlineMs}ms time limit; results so far are kept")
-            }
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            Log.e(TAG, "Failed to stream plugins: ${e.message}", e)
-        }
-    }
-
-    private fun ScraperInfo.rowLogo(): String? = logo?.takeIf { it.isNotBlank() }
-        ?.replace("%exact_size%", PLUGIN_ICON_SIZE)
-        ?.replace("%size%", PLUGIN_ICON_SIZE)
-
-    private fun ScraperInfo.pluginAddonName(
-        groupByRepository: Boolean,
-        repositoriesById: Map<String, PluginRepository>
-    ): String {
-        if (!groupByRepository) return name
-        return repositoriesById[repositoryId]?.name?.takeIf { it.isNotBlank() } ?: name
-    }
-
-    private fun LocalScraperResult.toPluginStream(scraper: ScraperInfo, addonName: String): Stream {
-        val baseTitle = title.takeIf { it.isNotBlank() }
-        val baseName = name?.takeIf { it.isNotBlank() }
-        val quality = quality?.takeIf { it.isNotBlank() }
-        val qualityLabel = quality ?: context.getString(com.nuvio.tv.R.string.stream_quality_unknown)
-        val displayName = buildString {
-            append(baseName ?: baseTitle ?: scraper.name)
-            if (!toString().contains(qualityLabel)) {
-                append(" - ").append(qualityLabel)
-            }
-        }.takeIf { it.isNotBlank() }
-        val displayTitle = (baseTitle ?: baseName ?: scraper.name).takeIf { it.isNotBlank() }
-
-        return Stream(
-            name = displayName,
-            title = displayTitle,
-            url = url,
-            addonName = addonName,
-            pluginSourceName = scraper.name,
-            addonLogo = scraper.rowLogo(),
-            description = buildDescription(this),
-            behaviorHints = StreamBehaviorHints(
-                notWebReady = null,
-                bingeGroup = pluginBingeGroup(scraperId = scraper.id, url = url, name = name, title = title, language = language, quality = quality),
-                countryWhitelist = null,
-                proxyHeaders = headers?.let { ProxyHeaders(request = it, response = null) },
-                audioDelayMs = audioDelayMs,
-                audioDelayLanguage = audioDelayLanguage
-            ),
-            infoHash = infoHash,
-            fileIdx = null,
-            ytId = null,
-            externalUrl = null,
-            quality = quality,
-            qualityValue = parseQualityValue(quality),
-            subtitles = subtitles
         )
     }
 
@@ -1016,31 +586,6 @@ class StreamRepositoryImpl @Inject constructor(
             if (discriminator != null) "|$discriminator" else ""
         } else ""
         return "$base$nameSuffix"
-    }
-
-    /**
-     * Build a description string from scraper result
-     */
-    private fun buildDescription(result: com.nuvio.tv.domain.model.LocalScraperResult): String? {
-        // Quality is shown in the stream name — only show size/language in description
-        val parts = mutableListOf<String>()
-        result.size?.let { parts.add(it) }
-        result.language?.let { parts.add(it) }
-        return if (parts.isNotEmpty()) parts.joinToString(" • ") else null
-    }
-
-    private fun parseQualityValue(quality: String?): Int {
-        if (quality == null) return -1
-        val lower = quality.lowercase()
-        return when {
-            lower.contains("4k") || lower.contains("2160") -> 2160
-            lower.contains("1080") -> 1080
-            lower.contains("800") -> 800
-            lower.contains("720") -> 720
-            lower.contains("480") -> 480
-            lower.contains("360") -> 360
-            else -> -1
-        }
     }
 
     override suspend fun getStreamsFromAddon(
@@ -1223,11 +768,6 @@ class StreamRepositoryImpl @Inject constructor(
     }
 }
 
-private val FINAL_DEBRID_STATES = setOf(
-    com.nuvio.tv.domain.model.StreamDebridCacheState.CACHED,
-    com.nuvio.tv.domain.model.StreamDebridCacheState.NOT_CACHED
-)
-
 /**
  * One source answering with thousands of streams for a title costs every later step (matching, sorting, drawing) and
  * the memory to hold them twice, for entries nobody scrolls to. Sources list their best first, so the head is kept.
@@ -1236,5 +776,3 @@ internal const val MAX_STREAMS_PER_SOURCE = 300
 
 internal fun <T> capStreamsPerSource(streams: List<T>, limit: Int = MAX_STREAMS_PER_SOURCE): List<T> =
     if (streams.size > limit) streams.subList(0, limit).toList() else streams
-
-private const val CONTINUE_PLUGIN_SEARCH_MODE = "continuePluginOnly"

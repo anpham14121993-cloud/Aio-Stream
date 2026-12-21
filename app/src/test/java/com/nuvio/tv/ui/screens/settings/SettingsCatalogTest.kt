@@ -32,7 +32,6 @@ class SettingsCatalogTest {
         assertFalse(SettingsCategory.PROFILES in categories)
         assertFalse(SettingsCategory.LAYOUT in categories)
         assertFalse(SettingsCategory.CONTENT_DISCOVERY in categories)
-        assertFalse(SettingsCategory.TRACKING in categories)
         assertFalse(SettingsCategory.SCOUT in categories)
     }
 

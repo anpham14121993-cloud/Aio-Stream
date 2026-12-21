@@ -3,7 +3,7 @@ package com.nuvio.tv.data.repository
 import android.content.Context
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.core.poster.CustomPosterScreen
-import com.nuvio.tv.core.tracking.TrackingExternalIds
+import com.nuvio.tv.domain.model.MediaExternalIds
 import com.nuvio.tv.data.local.LayoutPreferenceDataStore
 import com.nuvio.tv.data.mediaserver.FakeMetaRepository
 import com.nuvio.tv.data.mediaserver.FakeServerProvider
@@ -27,7 +27,7 @@ import org.junit.Test
 
 class CatalogRepositoryServerPosterPatternTest {
     private val provider = FakeServerProvider().apply {
-        indexedIds["0"] = TrackingExternalIds(imdb = "tt0111161", tmdb = 278)
+        indexedIds["0"] = MediaExternalIds(imdb = "tt0111161", tmdb = 278)
     }
 
     private fun setup(

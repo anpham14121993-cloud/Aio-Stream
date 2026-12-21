@@ -61,9 +61,6 @@ import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.nuvio.tv.R
-import com.nuvio.tv.core.cloud.PremiumizeCloudLibraryPosterUrl
-import com.nuvio.tv.core.cloud.TorboxCloudLibraryPosterUrl
-import com.nuvio.tv.core.cloud.cloudLibraryDisplayArtworkUrl
 import com.nuvio.tv.ui.components.TVDB_NAME
 import com.nuvio.tv.ui.components.TVDB_URL
 import com.nuvio.tv.ui.components.tvdbCreditShown
@@ -71,13 +68,8 @@ import com.nuvio.tv.ui.util.rememberRawSvgPainter
 
 private const val NuvioRepositoryUrl = "https://github.com/ysosrs123/NuvioTV-Fork"
 private const val TmdbUrl = "https://www.themoviedb.org"
-private const val TraktUrl = "https://trakt.tv"
 private const val TvMazeUrl = "https://www.tvmaze.com"
-private const val SimklUrl = "https://simkl.com"
-private const val PremiumizeUrl = "https://www.premiumize.me"
-private const val TorboxUrl = "https://torbox.app"
 private const val MdbListUrl = "https://mdblist.com"
-private const val WeTrakrUrl = "https://wetrakr.com"
 private const val IntroDbUrl = "https://introdb.app/"
 private const val ImdbDatasetsUrl = "https://developer.imdb.com/non-commercial-datasets/"
 private const val TrashGuidesUrl = "https://github.com/TRaSH-Guides/Guides"
@@ -402,12 +394,6 @@ private fun dataAttributionItems() = listOfNotNull(
         logo = LicenseLogo.Drawable(R.drawable.rating_tmdb)
     ),
     LicenseAttributionItem(
-        title = stringResource(R.string.licenses_attributions_trakt_title),
-        body = stringResource(R.string.licenses_attributions_trakt_body),
-        url = TraktUrl,
-        logo = LicenseLogo.Raw(R.raw.trakt_tv_favicon)
-    ),
-    LicenseAttributionItem(
         title = stringResource(R.string.licenses_attributions_tvmaze_title),
         body = stringResource(R.string.calendar_credit),
         url = TvMazeUrl
@@ -423,34 +409,10 @@ private fun dataAttributionItems() = listOfNotNull(
         null
     },
     LicenseAttributionItem(
-        title = stringResource(R.string.licenses_attributions_simkl_title),
-        body = stringResource(R.string.licenses_attributions_simkl_body),
-        url = SimklUrl,
-        logo = LicenseLogo.Raw(R.raw.simkl_tv_glyph)
-    ),
-    LicenseAttributionItem(
-        title = stringResource(R.string.licenses_attributions_premiumize_title),
-        body = stringResource(R.string.licenses_attributions_premiumize_body),
-        url = PremiumizeUrl,
-        logo = LicenseLogo.Url(PremiumizeCloudLibraryPosterUrl)
-    ),
-    LicenseAttributionItem(
-        title = stringResource(R.string.licenses_attributions_torbox_title),
-        body = stringResource(R.string.licenses_attributions_torbox_body),
-        url = TorboxUrl,
-        logo = cloudLibraryDisplayArtworkUrl(TorboxCloudLibraryPosterUrl)?.let(LicenseLogo::Url)
-    ),
-    LicenseAttributionItem(
         title = stringResource(R.string.licenses_attributions_mdblist_title),
         body = stringResource(R.string.licenses_attributions_mdblist_body),
         url = MdbListUrl,
         logo = LicenseLogo.Raw(R.raw.mdblist_logo)
-    ),
-    LicenseAttributionItem(
-        title = stringResource(R.string.wetrakr_name),
-        body = stringResource(R.string.licenses_attributions_wetrakr_body),
-        url = WeTrakrUrl,
-        logo = LicenseLogo.Raw(R.raw.wetrakr_icon)
     ),
     LicenseAttributionItem(
         title = stringResource(R.string.licenses_attributions_introdb_title),

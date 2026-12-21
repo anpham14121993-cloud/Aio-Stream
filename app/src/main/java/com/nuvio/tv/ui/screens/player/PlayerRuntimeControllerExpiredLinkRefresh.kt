@@ -1,7 +1,6 @@
 package com.nuvio.tv.ui.screens.player
 
 import android.util.Log
-import com.nuvio.tv.core.debrid.DirectDebridPlayableResult
 import com.nuvio.tv.domain.model.Stream
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
@@ -20,7 +19,7 @@ internal data class CachedSourceIdentity(
 )
 
 /**
- * Fetches the playing source again from its add-on (re-resolving debrid) and continues from the
+ * Fetches the playing source again from its add-on and continues from the
  * saved position when its link has likely expired:
  * - a link reopened from the reuse-last-link cache, which may have expired since it was saved;
  * - a link with expiring credentials in its URL, which may already be stale when picked from
@@ -65,21 +64,7 @@ internal fun PlayerRuntimeController.tryRefreshExpiredLinkAfterError(errorMessag
             polls++
         }
 
-        val refreshed = candidate?.let { found ->
-            // Debrid links are always requested anew; a prepared or in-memory one may be the expired link.
-            val unresolved = if (found.debridResolved) {
-                found.copy(url = null, externalUrl = null, debridResolved = false)
-            } else {
-                found
-            }
-            val result = directDebridResolver.resolveToPlayableStream(
-                stream = unresolved,
-                season = season,
-                episode = episode,
-                forceRefresh = true
-            )
-            (result as? DirectDebridPlayableResult.Success)?.stream
-        }?.takeIf { stream ->
+        val refreshed = candidate?.takeIf { stream ->
             val url = stream.getStreamUrl()
             !url.isNullOrBlank() && url != failedUrl
         }
@@ -126,9 +111,7 @@ internal fun findCachedSourceRefreshCandidate(
         .mapNotNull { stream ->
             val url = stream.getStreamUrl()
             val hasFreshUrl = !url.isNullOrBlank() && url != failedUrl
-            val canResolve = stream.debridResolved ||
-                (url.isNullOrBlank() && (stream.isDirectDebrid() || stream.needsLocalDebridResolve()))
-            if (!hasFreshUrl && !canResolve) return@mapNotNull null
+            if (!hasFreshUrl) return@mapNotNull null
 
             var score = 100
             if (!expected.infoHash.isNullOrBlank() &&
