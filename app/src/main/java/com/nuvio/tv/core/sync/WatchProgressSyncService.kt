@@ -86,7 +86,7 @@ class WatchProgressSyncService @Inject constructor(
             SupabaseWatchProgressEvent(
                 eventId = event.eventId,
                 operation = event.op,
-                contentId = p?.get("content_id")?.jsonPrimitive?.contentOrNull,
+                contentId = p?.get("content_id")?.jsonPrimitive?.contentOrNull.orEmpty(),
                 contentType = p?.get("content_type")?.jsonPrimitive?.contentOrNull ?: "movie",
                 videoId = p?.get("video_id")?.jsonPrimitive?.contentOrNull.orEmpty(),
                 season = p?.get("season")?.jsonPrimitive?.intOrNull,
@@ -137,7 +137,7 @@ class WatchProgressSyncService @Inject constructor(
             apiClient.postWatchProgress(
                 upserts = emptyList(),
                 deletes = distinctKeys,
-                originClientId = syncClientIdentity.clientId
+                originClientId = syncClientIdentity.currentClientId()
             )
             mutationStore.acknowledgeProgressDeletes(distinctKeys, profileId)
             Log.d(TAG, "Deleted ${distinctKeys.size} watch progress entries from remote for profile $profileId")
@@ -177,7 +177,7 @@ class WatchProgressSyncService @Inject constructor(
                 apiClient.postWatchProgress(
                     upserts = entries.map { (key, progress) -> key to progressPayload(key, progress) },
                     deletes = emptyList(),
-                    originClientId = syncClientIdentity.clientId
+                    originClientId = syncClientIdentity.currentClientId()
                 )
             }
 
@@ -221,7 +221,7 @@ class WatchProgressSyncService @Inject constructor(
             apiClient.postWatchProgress(
                 upserts = listOf(key to progressPayload(key, progress)),
                 deletes = emptyList(),
-                originClientId = syncClientIdentity.clientId
+                originClientId = syncClientIdentity.currentClientId()
             )
 
             mutationStore.acknowledgeProgressUpserts(mapOf(key to progress), profileId)

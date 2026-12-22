@@ -162,7 +162,7 @@ class WatchedItemsSyncService @Inject constructor(
                     key to payload
                 },
                 deletes = emptyList(),
-                originClientId = syncClientIdentity.clientId
+                originClientId = syncClientIdentity.currentClientId()
             )
 
             mutationStore.acknowledgeWatchedUpserts(items, profileId)
@@ -430,7 +430,7 @@ class WatchedItemsSyncService @Inject constructor(
             apiClient.postWatched(
                 upserts = emptyList(),
                 deletes = distinctKeys.map { watchedItemKey(it.contentId, it.season, it.episode) },
-                originClientId = syncClientIdentity.clientId
+                originClientId = syncClientIdentity.currentClientId()
             )
 
             mutationStore.acknowledgeWatchedDeletes(distinctKeys, profileId)

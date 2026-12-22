@@ -61,7 +61,16 @@ class SupabaseLibrarySyncRemoteDataSource @Inject constructor(
                 SavedLibraryItem(
                     id = contentId,
                     type = contentType,
-                    name = ""
+                    name = "",
+                    poster = null,
+                    posterShape = PosterShape.POSTER,
+                    background = null,
+                    description = null,
+                    releaseInfo = null,
+                    imdbRating = null,
+                    genres = emptyList(),
+                    addonBaseUrl = null,
+                    addedAt = 0L
                 )
             } ?: return@mapNotNull null
 
@@ -86,7 +95,7 @@ class SupabaseLibrarySyncRemoteDataSource @Inject constructor(
             apiClient.postLibrary(
                 upserts = upserts,
                 deletes = emptyList(),
-                originClientId = syncClientIdentity.clientId
+                originClientId = syncClientIdentity.currentClientId()
             )
         }
     }
@@ -99,7 +108,7 @@ class SupabaseLibrarySyncRemoteDataSource @Inject constructor(
             apiClient.postLibrary(
                 upserts = emptyList(),
                 deletes = batch.map { "${it.contentType}:${it.contentId}" },
-                originClientId = syncClientIdentity.clientId
+                originClientId = syncClientIdentity.currentClientId()
             )
         }
     }
