@@ -14,9 +14,7 @@ import com.nuvio.tv.core.sync.ProfileSyncService
 import com.nuvio.tv.core.sync.SetProfilePinResult
 import com.nuvio.tv.data.local.ProfileLockStateDataStore
 import com.nuvio.tv.data.remote.supabase.AvatarCatalogItem
-import com.nuvio.tv.data.remote.supabase.AvatarRepository
 import com.nuvio.tv.data.remote.supabase.ProfileBackgroundCatalogItem
-import com.nuvio.tv.data.remote.supabase.ProfileBackgroundRepository
 import com.nuvio.tv.data.remote.supabase.SupabaseProfilePinVerifyResult
 import com.nuvio.tv.data.repository.MemberAccessRepository
 import com.nuvio.tv.domain.model.CosmeticEntitlement
@@ -50,8 +48,6 @@ class ProfileSelectionViewModel @Inject constructor(
     private val profileManager: ProfileManager,
     private val profileSyncService: ProfileSyncService,
     private val profileSettingsSyncService: ProfileSettingsSyncService,
-    private val avatarRepository: AvatarRepository,
-    private val profileBackgroundRepository: ProfileBackgroundRepository,
     memberAccessRepository: MemberAccessRepository,
     private val profileLockStateDataStore: ProfileLockStateDataStore,
     private val localAvatars: LocalProfileAvatars,
@@ -93,11 +89,8 @@ class ProfileSelectionViewModel @Inject constructor(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    val profileBackgroundCatalog: StateFlow<List<ProfileBackgroundCatalogItem>> = combine(
-        profileBackgroundRepository.catalog,
-        hasProfileBackgroundAccess
-    ) { catalog, hasAccess -> if (hasAccess) catalog else emptyList() }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val profileBackgroundCatalog: StateFlow<List<ProfileBackgroundCatalogItem>> =
+        MutableStateFlow<List<ProfileBackgroundCatalogItem>>(emptyList()).asStateFlow()
 
     private val _isCreating = MutableStateFlow(false)
     val isCreating: StateFlow<Boolean> = _isCreating.asStateFlow()
@@ -121,51 +114,26 @@ class ProfileSelectionViewModel @Inject constructor(
 
     init {
         refreshProfilePinStates()
-        viewModelScope.launch {
-            hasProfileAvatarAccess.collectLatest { hasAccess ->
-                loadAvatarCatalog(hasAccess)
-            }
-        }
-        viewModelScope.launch {
-            hasProfileBackgroundAccess.collectLatest { hasAccess ->
-                if (hasAccess) {
-                    profileBackgroundRepository.ensureLoaded()
-                } else {
-                    profileBackgroundRepository.invalidateCache()
-                }
-            }
-        }
+        _avatarCatalog.value = localAvatars.catalog
     }
 
     fun loadAvatarCatalog() {
-        viewModelScope.launch {
-            loadAvatarCatalog(hasProfileAvatarAccess.value)
-        }
+        _avatarCatalog.value = localAvatars.catalog
     }
 
-    private suspend fun loadAvatarCatalog(hasMemberAccess: Boolean) {
-        try {
-            _avatarCatalog.value = avatarRepository.getAvatarCatalog(hasMemberAccess) + localAvatars.catalog
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            Log.e("ProfileSelectionVM", "Failed to load avatar catalog", error.forLog())
-        }
+    private suspend fun loadAvatarCatalog(@Suppress("UNUSED_PARAMETER") hasMemberAccess: Boolean) {
+        _avatarCatalog.value = localAvatars.catalog
     }
 
     fun getAvatarImageUrl(avatarId: String?): String? {
         if (avatarId == null) return null
         if (LocalProfileAvatars.isLocal(avatarId)) return BundledAvatars.imageUri(avatarId)
-        return avatarRepository.getAvatarImageUrl(avatarId, _avatarCatalog.value)
+        return _avatarCatalog.value.firstOrNull { it.id == avatarId }?.imageUrl
     }
 
-    fun loadProfileBackground(id: String) {
-        if (hasProfileBackgroundAccess.value) profileBackgroundRepository.loadSelectedAndPreload(id)
-    }
+    fun loadProfileBackground(@Suppress("UNUSED_PARAMETER") id: String) = Unit
 
-    fun preloadProfileBackgrounds() {
-        if (hasProfileBackgroundAccess.value) profileBackgroundRepository.preloadImages()
-    }
+    fun preloadProfileBackgrounds() = Unit
 
     var isSelectingProfile = false
         private set

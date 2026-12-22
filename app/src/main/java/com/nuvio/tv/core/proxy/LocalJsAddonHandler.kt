@@ -57,6 +57,10 @@ class LocalJsAddonHandler(
         return store.remove(id)
     }
 
+    fun clearAllInstalledAddons() {
+        store.clear()
+    }
+
     suspend fun fetchRepoCatalog(repoInput: String): Result<GitHubAddonCatalogResult> = withContext(Dispatchers.IO) {
         val candidates = GitHubAddonRepositoryParser.candidateRepoUrls(repoInput)
         if (candidates.isEmpty()) {

@@ -1,17 +1,19 @@
 package com.nuvio.tv.core.sync
 
 import android.util.Log
+import com.nuvio.tv.core.account.AioAccountApiClient
+import com.nuvio.tv.core.account.AioAccountSessionStore
+import com.nuvio.tv.core.account.AioJsonSection
+import com.nuvio.tv.core.account.AioPutResult
 import com.nuvio.tv.core.auth.AuthManager
 import com.nuvio.tv.core.logging.forLog
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.data.local.CollectionsDataStore
 import com.nuvio.tv.data.local.LayoutPreferenceDataStore
-import com.nuvio.tv.data.remote.supabase.SupabaseHomeCatalogSettingsBlob
 import com.nuvio.tv.domain.model.AuthState
 import com.nuvio.tv.domain.model.WatchedTitlesMode
 import com.nuvio.tv.domain.model.enabledAddons
 import com.nuvio.tv.domain.repository.AddonRepository
-import io.github.jan.supabase.postgrest.Postgrest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -109,13 +111,13 @@ internal fun decodeHomeCatalogPayloadPreservingLocal(
 
 @Singleton
 class HomeCatalogSettingsSyncService @Inject constructor(
-    private val postgrest: Postgrest,
+    private val apiClient: AioAccountApiClient,
+    private val sessionStore: AioAccountSessionStore,
     private val authManager: AuthManager,
     private val layoutPreferenceDataStore: LayoutPreferenceDataStore,
     private val profileManager: ProfileManager,
     private val addonRepository: AddonRepository,
-    private val collectionsDataStore: CollectionsDataStore,
-    private val syncClientIdentity: SyncClientIdentity
+    private val collectionsDataStore: CollectionsDataStore
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json {
@@ -130,14 +132,31 @@ class HomeCatalogSettingsSyncService @Inject constructor(
     @Volatile
     private var cachedSharedSettings: CachedSharedSettings? = null
 
-    private suspend fun <T> withJwtRefreshRetry(block: suspend () -> T): T {
-        return try {
-            block()
+    suspend fun applyPrefetched(section: AioJsonSection): Result<Boolean> = withContext(Dispatchers.IO) {
+        try {
+            val profileId = profileManager.activeProfileId.value
+            val syncScope = HomeCatalogSyncScope(userId = sessionStore.accountId ?: "", profileId = profileId)
+            sessionStore.updateHomeCatalogMeta(section)
+            cachedSharedSettings = CachedSharedSettings(scope = syncScope, settingsJson = section.data)
+            if (section.data.isEmpty()) return@withContext Result.success(false)
+            val localPayload = loadLocalPayload()
+            val remotePayload = decodePayloadPreservingLocalDefaults(section.data, localPayload)
+                ?: return@withContext Result.success(false)
+            if (remotePayload.items.isEmpty()) return@withContext Result.success(false)
+            isSyncingFromRemote = true
+            try {
+                layoutPreferenceDataStore.applyCatalogSettingsFromRemote(remotePayload)
+            } finally {
+                isSyncingFromRemote = false
+            }
+            Result.success(true)
         } catch (e: Exception) {
-            if (!authManager.refreshSessionIfJwtExpired(e)) throw e
-            block()
+            Log.e(TAG, "Failed to apply prefetched home catalog settings", e.forLog())
+            Result.failure(e)
         }
     }
+
+    private suspend fun <T> withJwtRefreshRetry(block: suspend () -> T): T = block()
 
     suspend fun pushToRemote(reason: String = "unspecified"): Result<Unit> = withContext(Dispatchers.IO) {
         try {
@@ -179,20 +198,21 @@ class HomeCatalogSettingsSyncService @Inject constructor(
             }
 
             val localPayload = loadLocalPayload()
-            val remoteBlob = fetchRemoteBlob(profileId)
+            val remoteSection = apiClient.getHomeCatalog()
             if (currentScope(profileId) != syncScope) {
                 return@withContext Result.success(false)
             }
+            sessionStore.updateHomeCatalogMeta(remoteSection)
             cachedSharedSettings = CachedSharedSettings(
                 scope = syncScope,
-                settingsJson = remoteBlob?.settingsJson ?: buildJsonObject { }
+                settingsJson = remoteSection.data
             )
-            if (remoteBlob == null) {
+            if (remoteSection.data.isEmpty()) {
                 Log.d(TAG, "No remote row profile=$profileId; preserving local (startup is pull-only)")
                 return@withContext Result.success(false)
             }
 
-            val remotePayload = decodePayloadPreservingLocalDefaults(remoteBlob.settingsJson, localPayload)
+            val remotePayload = decodePayloadPreservingLocalDefaults(remoteSection.data, localPayload)
             if (remotePayload == null) {
                 Log.w(TAG, "Pull parse failure profile=$profileId")
                 return@withContext Result.success(false)
@@ -237,29 +257,28 @@ class HomeCatalogSettingsSyncService @Inject constructor(
 
     private suspend fun pushPayload(syncScope: HomeCatalogSyncScope, payload: SyncHomeCatalogPayload) {
         val jsonElement = mergedSharedPayloadJson(syncScope, payload)
-
-        val params = buildJsonObject {
-            put("p_profile_id", syncScope.profileId)
-            put("p_settings_json", jsonElement)
-            put("p_platform", HOME_CATALOG_SHARED_SYNC_PLATFORM)
-            putSyncOriginClientId(syncClientIdentity)
+        when (val res = apiClient.putHomeCatalog(jsonElement, sessionStore.homeCatalogAdminOverrideAt)) {
+            is AioPutResult.Success -> {
+                sessionStore.updateHomeCatalogMeta(res.section)
+                cachedSharedSettings = CachedSharedSettings(scope = syncScope, settingsJson = res.section.data)
+            }
+            is AioPutResult.AdminOverride -> {
+                sessionStore.updateHomeCatalogMeta(res.section)
+                cachedSharedSettings = CachedSharedSettings(scope = syncScope, settingsJson = res.section.data)
+                if (res.section.data.isNotEmpty()) {
+                    val localPayload = loadLocalPayload()
+                    val remotePayload = decodePayloadPreservingLocalDefaults(res.section.data, localPayload)
+                    if (remotePayload != null && remotePayload.items.isNotEmpty()) {
+                        isSyncingFromRemote = true
+                        try {
+                            layoutPreferenceDataStore.applyCatalogSettingsFromRemote(remotePayload)
+                        } finally {
+                            isSyncingFromRemote = false
+                        }
+                    }
+                }
+            }
         }
-
-        withJwtRefreshRetry {
-            postgrest.rpc("sync_push_home_catalog_settings", params)
-        }
-        cachedSharedSettings = CachedSharedSettings(scope = syncScope, settingsJson = jsonElement)
-    }
-
-    private suspend fun fetchRemoteBlob(profileId: Int): SupabaseHomeCatalogSettingsBlob? {
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-            put("p_platform", HOME_CATALOG_SHARED_SYNC_PLATFORM)
-        }
-        val response = withJwtRefreshRetry {
-            postgrest.rpc("sync_pull_home_catalog_settings", params)
-        }
-        return response.decodeList<SupabaseHomeCatalogSettingsBlob>().firstOrNull()
     }
 
     private fun decodePayloadPreservingLocalDefaults(

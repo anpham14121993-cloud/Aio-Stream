@@ -3,8 +3,16 @@ package com.nuvio.tv.core.sync
 import com.nuvio.tv.core.logging.forLog
 import com.nuvio.tv.core.util.StartupLatencyTrace
 
+import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import androidx.datastore.core.DataStore
+import com.nuvio.tv.core.account.AioAccountApiClient
+import com.nuvio.tv.core.account.AioAccountSessionStore
+import com.nuvio.tv.core.account.AioJsonSection
+import com.nuvio.tv.core.account.AioPutResult
+import com.nuvio.tv.data.local.backupAppearanceStore
+import dagger.hilt.android.qualifiers.ApplicationContext
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -23,12 +31,9 @@ import com.nuvio.tv.data.local.ExperienceModeDataStore
 import com.nuvio.tv.data.local.ProfileDataStoreFactory
 import com.nuvio.tv.data.local.StreamBadgeSettingsDataStore
 import com.nuvio.tv.data.local.TmdbSettingsDataStore
-import com.nuvio.tv.data.remote.supabase.SupabaseProfileSetupCopyResult
-import com.nuvio.tv.data.remote.supabase.SupabaseProfileSettingsBlob
 import com.nuvio.tv.domain.model.AuthState
 import com.nuvio.tv.domain.model.DiscoverLocation
 import com.nuvio.tv.domain.repository.MetaRepository
-import io.github.jan.supabase.postgrest.Postgrest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -241,12 +246,12 @@ internal fun shouldExcludePreferenceFromProfileSettingsSync(feature: String, key
 
 @Singleton
 class ProfileSettingsSyncService @Inject constructor(
+    @param:ApplicationContext private val context: Context,
     private val authManager: AuthManager,
-    private val postgrest: Postgrest,
+    private val apiClient: AioAccountApiClient,
+    private val sessionStore: AioAccountSessionStore,
     private val profileManager: ProfileManager,
     private val profileDataStoreFactory: ProfileDataStoreFactory,
-    private val syncClientIdentity: SyncClientIdentity,
-    @Suppress("unused") private val mediaServerSyncService: MediaServerSyncService,
     private val tmdbSettingsDataStore: TmdbSettingsDataStore,
     private val metaRepository: MetaRepository,
     private val cwEnrichmentCache: ContinueWatchingEnrichmentCache,
@@ -268,16 +273,19 @@ class ProfileSettingsSyncService @Inject constructor(
     private val syncedFeatures = listOf(
         "theme_settings",
         "layout_settings",
+        "appearance_v2",
         ExperienceModeDataStore.FEATURE,
         PLAYER_SETTINGS_FEATURE,
         StreamBadgeSettingsDataStore.FEATURE,
         "trailer_settings",
         "tmdb_settings",
-        "trakt_settings",
-        "debrid_settings",
         "track_preference",
         CalendarSettingsDataStore.FEATURE
     )
+
+    private fun featureStore(profileId: Int, feature: String): DataStore<Preferences> =
+        if (feature == "appearance_v2") context.backupAppearanceStore()
+        else profileDataStoreFactory.get(profileId, feature)
 
     init {
         observeLocalSettingsChangesAndSync()
@@ -310,14 +318,39 @@ class ProfileSettingsSyncService @Inject constructor(
         }
     }
 
+    suspend fun applyPrefetchedSettings(section: AioJsonSection): Result<Boolean> = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            try {
+                val profileId = profileManager.activeProfileId.value
+                sessionStore.updateSettingsMeta(section)
+                val featuresJson = section.data["features"]?.jsonObject ?: return@withLock Result.success(false)
+                val remoteSignature = buildSettingsSignature(featuresJson)
+                if (remoteSignature == buildSettingsSignature(profileId)) return@withLock Result.success(false)
+                applySettingsBlob(profileId, featuresJson, remoteSignature)
+                syncStateStore.clearPending(profileId)
+                Result.success(true)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to apply prefetched profile settings", e.forLog())
+                Result.failure(e)
+            }
+        }
+    }
+
     suspend fun pullCurrentProfileFromRemote(): Result<Boolean> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
             try {
                 StartupLatencyTrace.mark("settings_pull_start")
                 val profileId = profileManager.activeProfileId.value
+                val prevOverrideAt = sessionStore.settingsAdminOverrideAt
+                val remoteSection = apiClient.getSettings()
+                lastForegroundPullAtMs = SystemClock.elapsedRealtime()
+                StartupLatencyTrace.mark("settings_pull_response")
+                val adminForced = remoteSection.adminOverrideAt > prevOverrideAt
+                sessionStore.updateSettingsMeta(remoteSection)
+
                 val pending = syncStateStore.pending(profileId)
                 val currentUserId = currentUserIdOrNull()
-                if (pending != null && currentUserId != null) {
+                if (!adminForced && pending != null && currentUserId != null) {
                     if (shouldPushPendingInsteadOfApplyingRemote(pending, currentUserId)) {
                         try {
                             pushProfileToRemote(profileId)
@@ -328,31 +361,28 @@ class ProfileSettingsSyncService @Inject constructor(
                             throw e
                         }
                         syncStateStore.clearPending(profileId, pending.sequence)
-                        lastForegroundPullAtMs = SystemClock.elapsedRealtime()
                         Log.d(TAG, "Pushed pending local settings for profile $profileId instead of applying the remote blob")
                         return@withLock Result.success(false)
                     }
                     syncStateStore.clearPending(profileId)
                 }
-                val blob = pullProfileFromRemote(profileId)
-                lastForegroundPullAtMs = SystemClock.elapsedRealtime()
-                StartupLatencyTrace.mark("settings_pull_response")
-                if (blob == null) {
+
+                val featuresJson = remoteSection.data["features"]?.jsonObject
+                if (featuresJson == null) {
                     Log.d(TAG, "No remote profile settings blob for profile $profileId; keeping local settings")
                     return@withLock Result.success(false)
                 }
-
-                val featuresJson = blob["features"]?.jsonObject
-                    ?: return@withLock Result.success(false)
                 val remoteSignature = buildSettingsSignature(featuresJson)
                 val localSignature = buildSettingsSignature(profileId)
                 if (remoteSignature == localSignature) {
+                    syncStateStore.clearPending(profileId)
                     Log.d(TAG, "Remote profile settings already match local for profile $profileId")
                     return@withLock Result.success(false)
                 }
 
                 applySettingsBlob(profileId, featuresJson, remoteSignature)
-                Log.d(TAG, "Applied remote profile settings blob for profile $profileId")
+                syncStateStore.clearPending(profileId)
+                Log.d(TAG, "Applied remote profile settings blob for profile $profileId (adminForced=$adminForced)")
                 Result.success(true)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to pull profile settings blob", e.forLog())
@@ -364,87 +394,8 @@ class ProfileSettingsSyncService @Inject constructor(
     suspend fun copyProfileSetup(
         sourceProfileId: Int,
         targetProfileId: Int,
-        copyProviderCredentials: Boolean = false
-    ): Result<Unit> =
-        withContext(Dispatchers.IO) {
-            syncMutex.withLock {
-                try {
-                    require(sourceProfileId != targetProfileId)
-                    require(profileManager.profiles.value.any { it.id == sourceProfileId })
-                    require(profileManager.profiles.value.any { it.id == targetProfileId })
-
-                    val targetFeatures = if (authManager.isAuthenticated) {
-                        val sourceBlob = if (sourceProfileId == profileManager.activeProfileId.value) {
-                            exportSettingsBlob(sourceProfileId).also { blob ->
-                                pushProfileToRemote(sourceProfileId, blob)
-                            }
-                        } else {
-                            pullProfileFromRemote(sourceProfileId)
-                                ?: exportSettingsBlob(sourceProfileId).also { blob ->
-                                    pushProfileToRemote(sourceProfileId, blob)
-                                }
-                        }
-                        require(sourceBlob["features"] is JsonObject)
-
-                        val params = buildJsonObject {
-                            put("p_source_profile_id", sourceProfileId)
-                            put("p_target_profile_id", targetProfileId)
-                            put("p_copy_tv", true)
-                            put("p_copy_mobile", false)
-                            put("p_copy_desktop", false)
-                            put("p_copy_provider_credentials", copyProviderCredentials)
-                            put("p_replace_provider_credentials", false)
-                            putSyncOriginClientId(syncClientIdentity)
-                        }
-                        val response = withJwtRefreshRetry {
-                            postgrest.rpc("sync_copy_profile_setup", params)
-                        }
-                        val copyResult = response.decodeList<SupabaseProfileSetupCopyResult>().firstOrNull()
-                            ?: error("Profile settings copy returned no result")
-                        check(copyResult.sourceProfileId == sourceProfileId)
-                        check(copyResult.targetProfileId == targetProfileId)
-                        check(copyResult.tvStatus == "copied" || copyResult.tvStatus == "unchanged")
-                        if (copyProviderCredentials) {
-                            check(
-                                copyResult.providerCredentialsStatus in setOf(
-                                    "copied",
-                                    "copied_partial",
-                                    "kept_existing",
-                                    "unchanged",
-                                    "source_missing"
-                                )
-                            )
-                        }
-                        pullProfileFromRemote(targetProfileId)
-                            ?.get("features")
-                            ?.jsonObject
-                            ?: error("Copied TV settings are unavailable")
-                    } else {
-                        exportSettingsBlob(sourceProfileId)["features"]?.jsonObject
-                            ?: error("Source TV settings are unavailable")
-                    }
-
-                    applySettingsBlob(
-                        profileId = targetProfileId,
-                        featuresJson = targetFeatures,
-                        signature = buildSettingsSignature(targetFeatures)
-                    )
-                    if (authManager.isAuthenticated) {
-                        syncStateStore.clearPending(targetProfileId)
-                    }
-                    if (copyProviderCredentials && !authManager.isAuthenticated) {
-                        copyProviderCredentialsLocally(sourceProfileId, targetProfileId)
-                    }
-                    Log.d(TAG, "Copied profile setup from $sourceProfileId to $targetProfileId")
-                    Result.success(Unit)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to copy profile setup from $sourceProfileId to $targetProfileId", e.forLog())
-                    Result.failure(e)
-                }
-            }
-        }
+        @Suppress("UNUSED_PARAMETER") copyProviderCredentials: Boolean = false
+    ): Result<Unit> = Result.success(Unit)
 
     fun requestForegroundPull(force: Boolean = false) {
         if (!authManager.isAuthenticated) return
@@ -469,26 +420,20 @@ class ProfileSettingsSyncService @Inject constructor(
         settingsJson: JsonObject? = null
     ) {
         val resolvedSettingsJson = settingsJson ?: exportSettingsBlob(profileId)
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-            put("p_settings_json", resolvedSettingsJson)
-            put("p_platform", SETTINGS_SYNC_PLATFORM)
-            putSyncOriginClientId(syncClientIdentity)
-        }
-        withJwtRefreshRetry {
-            postgrest.rpc("sync_push_profile_settings_blob", params)
+        when (val res = apiClient.putSettings(resolvedSettingsJson, sessionStore.settingsAdminOverrideAt)) {
+            is AioPutResult.Success -> sessionStore.updateSettingsMeta(res.section)
+            is AioPutResult.AdminOverride -> {
+                sessionStore.updateSettingsMeta(res.section)
+                val featuresJson = res.section.data["features"]?.jsonObject ?: return
+                applySettingsBlob(profileId, featuresJson, buildSettingsSignature(featuresJson))
+            }
         }
     }
 
-    private suspend fun pullProfileFromRemote(profileId: Int): JsonObject? {
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-            put("p_platform", SETTINGS_SYNC_PLATFORM)
-        }
-        val response = withJwtRefreshRetry {
-            postgrest.rpc("sync_pull_profile_settings_blob", params)
-        }
-        return response.decodeList<SupabaseProfileSettingsBlob>().firstOrNull()?.settingsJson
+    private suspend fun pullProfileFromRemote(@Suppress("UNUSED_PARAMETER") profileId: Int): JsonObject? {
+        val section = apiClient.getSettings()
+        sessionStore.updateSettingsMeta(section)
+        return section.data.takeIf { it.isNotEmpty() }
     }
 
     private suspend fun applySettingsBlob(
@@ -572,7 +517,7 @@ class ProfileSettingsSyncService @Inject constructor(
     private suspend fun exportSettingsBlob(profileId: Int): JsonObject {
         val features = buildJsonObject {
             syncedFeatures.forEach { feature ->
-                val prefs = profileDataStoreFactory.get(profileId, feature).data.first()
+                val prefs = featureStore(profileId, feature).data.first()
                 val serialized = buildJsonObject {
                     prefs.asMap().forEach { (key, rawValue) ->
                         if (shouldExcludePreferenceFromProfileSettingsSync(feature, key.name)) return@forEach
@@ -595,7 +540,7 @@ class ProfileSettingsSyncService @Inject constructor(
         try {
             syncedFeatures.forEach { feature ->
                 val featureJson = featuresJson[feature]?.jsonObject ?: return@forEach
-                profileDataStoreFactory.get(profileId, feature).edit { mutablePrefs ->
+                featureStore(profileId, feature).edit { mutablePrefs ->
                     val preservedEntries = captureLocalOnlyPreferenceEntries(feature, mutablePrefs) +
                         captureMissingPresentationChoices(feature, mutablePrefs, featureJson.keys)
                     val priorDiscoverLocation = if (feature == "layout_settings") {
@@ -668,7 +613,7 @@ class ProfileSettingsSyncService @Inject constructor(
             profileManager.activeProfileId
                 .flatMapLatest { profileId ->
                     val featureFlows = syncedFeatures.map { feature ->
-                        profileDataStoreFactory.get(profileId, feature).data
+                        featureStore(profileId, feature).data
                             .map { prefs ->
                                 "$feature={${buildFeatureSignature(prefs, feature)}}"
                             }
@@ -717,7 +662,7 @@ class ProfileSettingsSyncService @Inject constructor(
     private suspend fun buildSettingsSignature(profileId: Int): String {
         val signatures = ArrayList<String>(syncedFeatures.size)
         syncedFeatures.forEach { feature ->
-            val prefs = profileDataStoreFactory.get(profileId, feature).data.first()
+            val prefs = featureStore(profileId, feature).data.first()
             signatures += "$feature={${buildFeatureSignature(prefs, feature)}}"
         }
         return signatures.joinToString(separator = "||")

@@ -153,7 +153,6 @@ import androidx.tv.material3.contentColorFor
 import androidx.tv.material3.rememberDrawerState
 import com.nuvio.tv.R
 import com.nuvio.tv.core.auth.AuthManager
-import com.nuvio.tv.core.auth.DeviceSessionRegistration
 import com.nuvio.tv.core.deeplink.DeepLinkHandler
 import com.nuvio.tv.core.deeplink.DeepLinkParser
 import com.nuvio.tv.core.player.PlayerWindowBackdrop
@@ -167,7 +166,6 @@ import com.nuvio.tv.data.local.LayoutPreferenceDataStore
 import com.nuvio.tv.data.local.StartupAuthNotice
 import com.nuvio.tv.data.local.ThemeDataStore
 import com.nuvio.tv.data.repository.MemberAccessRepository
-import com.nuvio.tv.data.remote.supabase.AvatarRepository
 import com.nuvio.tv.domain.model.AppFont
 import com.nuvio.tv.domain.model.CustomThemeColors
 import com.nuvio.tv.domain.model.resolveCustomThemeColors
@@ -197,6 +195,7 @@ import com.nuvio.tv.ui.navigation.Screen
 import com.nuvio.tv.ui.navigation.rememberNavSessionViewModelStoreOwner
 import com.nuvio.tv.ui.screens.calendar.openCalendarWatchTarget
 import com.nuvio.tv.ui.membership.LocalMemberAccess
+import com.nuvio.tv.ui.screens.account.AccountCodeGateScreen
 import com.nuvio.tv.ui.screens.account.AuthQrSignInScreen
 import com.nuvio.tv.ui.screens.addon.EssentialAddonSetupScreen
 import com.nuvio.tv.ui.screens.profile.ProfileSelectionScreen
@@ -325,16 +324,10 @@ open class MainActivity : ComponentActivity() {
     lateinit var backupPartialNotice: com.nuvio.tv.core.backup.BackupPartialNotice
 
     @Inject
-    lateinit var deviceSessionRegistration: DeviceSessionRegistration
-
-    @Inject
     lateinit var authSessionNoticeDataStore: AuthSessionNoticeDataStore
 
     @Inject
     lateinit var appOnboardingDataStore: AppOnboardingDataStore
-
-    @Inject
-    lateinit var avatarRepository: AvatarRepository
 
     @Inject
     lateinit var trailerPlayerPool: com.nuvio.tv.core.player.TrailerPlayerPool
@@ -569,23 +562,10 @@ open class MainActivity : ComponentActivity() {
                 }
             }
 
-            var avatarCatalog by remember { mutableStateOf(emptyList<com.nuvio.tv.data.remote.supabase.AvatarCatalogItem>()) }
-            val avatarMemberAccess by memberAccessRepository.access.collectAsState()
-            val hasProfileAvatarAccess = avatarMemberAccess.entitlements
-                .includes(CosmeticEntitlement.PROFILE_AVATARS)
-
-            LaunchedEffect(hasProfileAvatarAccess) {
-                avatarCatalog = runCatching {
-                    avatarRepository.getAvatarCatalog(hasProfileAvatarAccess)
-                }
-                    .getOrDefault(emptyList())
-            }
-
             val localAvatars by localProfileAvatars.avatars.collectAsState()
-            val activeProfileAvatarImageUrl = remember(activeProfile, avatarCatalog, localAvatars) {
+            val activeProfileAvatarImageUrl = remember(activeProfile, localAvatars) {
                 activeProfile?.let { localAvatars[it.id] }?.let(com.nuvio.tv.core.profile.BundledAvatars::imageUri)
                     ?: activeProfile?.avatarUrl?.takeIf { it.isNotBlank() }
-                    ?: activeProfile?.avatarId?.let { avatarRepository.getAvatarImageUrl(it, avatarCatalog) }
             }
 
             val mainUiPrefsFlow = remember(
@@ -903,70 +883,13 @@ open class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    if (
-                        hasSeenAuthQrOnFirstLaunch == false &&
-                        hasConfiguredAuthServer &&
-                        authState !is AuthState.FullAccount &&
-                        !onboardingCompletedThisSession
-                    ) {
+                    if (authState !is AuthState.FullAccount) {
                         SideEffect { startPicture.end() }
-                        AuthQrSignInScreen(
-                            onBackPress = { finish() },
-                            onContinue = {
-                                lifecycleScope.launch {
-                                    val shouldRunRemoteOnboardingSync =
-                                        authManager.authState.value is AuthState.FullAccount
-
-                                    if (shouldRunRemoteOnboardingSync) {
-                                        if (onboardingProfileSyncInProgress) return@launch
-                                        onboardingProfileSyncInProgress = true
-                                        val maxAttempts = 3
-                                        var synced = false
-                                        for (attempt in 0 until maxAttempts) {
-                                            val result = profileSyncService.pullFromRemote()
-                                            if (result.isSuccess) {
-                                                synced = true
-                                                break
-                                            }
-                                            if (attempt < maxAttempts - 1) {
-                                                delay(1_000)
-                                            }
-                                        }
-                                        if (!synced) {
-                                            android.util.Log.w(
-                                                "MainActivity",
-                                                "Onboarding profile sync failed after retries; continuing"
-                                            )
-                                        }
-                                    }
-                                    appOnboardingDataStore.setHasSeenAuthQrOnFirstLaunch(true)
-                                    onboardingCompletedThisSession = true
-                                    onboardingProfileSyncInProgress = false
-                                }
-                                if (authManager.authState.value is AuthState.FullAccount) {
-                                    startupSyncService.requestSyncNow()
-                                }
-                            }
-                        )
-                        return@Surface
-                    }
-
-                    val shouldShowProfileSelection = com.nuvio.tv.core.profile.ProfileStartGate.showPicker(
-                        hasSelectedProfileThisSession, profiles.size, activeProfileHasPin, v2ProfilePickerRequested
-                    )
-
-                    if (shouldShowProfileSelection) {
-                        SideEffect { startPicture.end() }
-                        ProfileSelectionScreen(
-                            onProfileSelected = {
-                                v2ProfilePickerRequested = false
-                                if (device.interfaceExperience == com.nuvio.tv.domain.model.InterfaceExperience.NUVIO_V2) {
-                                    profileEntry.start(appearance.introAnimationEnabled)
-                                }
+                        AccountCodeGateScreen(
+                            onExitApp = { finish() },
+                            onAuthenticated = {
                                 hasSelectedProfileThisSession = true
-                                if (authManager.authState.value is AuthState.FullAccount) {
-                                    startupSyncService.requestSyncNow()
-                                }
+                                onboardingCompletedThisSession = true
                             }
                         )
                         return@Surface
@@ -1431,17 +1354,12 @@ open class MainActivity : ComponentActivity() {
                                     navigationContent = navigationContent,
                                     currentRoute = currentRoute, rootRoutes = rootRoutes, items = drawerItems,
                                     selectedRoute = selectedDrawerRoute,
-                                    profile = activeProfile?.let {
-                                        com.nuvio.tv.ui.v2.components.AvatarModel(it.id.toString(), it.name, it.avatarColorHex, activeProfileAvatarImageUrl)
-                                    },
+                                    profile = null,
                                     onNavigate = { route ->
                                         optimisticRoute = route
                                         navigateToDrawerRoute(navController, currentRoute, route)
                                     },
-                                    onSwitchProfile = {
-                                        v2ProfilePickerRequested = device.interfaceExperience == com.nuvio.tv.domain.model.InterfaceExperience.NUVIO_V2
-                                        hasSelectedProfileThisSession = false
-                                    },
+                                    onSwitchProfile = {},
                                     onExit = handleExitApp
                                 )
                             } else if (modernSidebarEnabled) {
@@ -1463,11 +1381,8 @@ open class MainActivity : ComponentActivity() {
                                     activeProfileName = activeProfile?.name ?: "",
                                     activeProfileColorHex = activeProfile?.avatarColorHex ?: "#1E88E5",
                                     activeProfileAvatarImageUrl = activeProfileAvatarImageUrl,
-                                    showProfileSelector = activeProfile != null,
-                                    onSwitchProfile = {
-                                        v2ProfilePickerRequested = device.interfaceExperience == com.nuvio.tv.domain.model.InterfaceExperience.NUVIO_V2
-                                        hasSelectedProfileThisSession = false
-                                    },
+                                    showProfileSelector = false,
+                                    onSwitchProfile = {},
                                     onNavigate = { optimisticRoute = it },
                                     onExitApp = handleExitApp
                                 )
@@ -1485,11 +1400,8 @@ open class MainActivity : ComponentActivity() {
                                     activeProfileName = activeProfile?.name ?: "",
                                     activeProfileColorHex = activeProfile?.avatarColorHex ?: "#1E88E5",
                                     activeProfileAvatarImageUrl = activeProfileAvatarImageUrl,
-                                    showProfileSelector = activeProfile != null,
-                                    onSwitchProfile = {
-                                        v2ProfilePickerRequested = device.interfaceExperience == com.nuvio.tv.domain.model.InterfaceExperience.NUVIO_V2
-                                        hasSelectedProfileThisSession = false
-                                    },
+                                    showProfileSelector = false,
+                                    onSwitchProfile = {},
                                     onNavigate = { optimisticRoute = it },
                                     onExitApp = handleExitApp
                                 )
@@ -1637,7 +1549,6 @@ open class MainActivity : ComponentActivity() {
         if (::jankStats.isInitialized) jankStats.isTrackingEnabled = true
         memberAccessRepository.refreshIfStale()
         lifecycleScope.launch {
-            deviceSessionRegistration.requestForegroundRegistration()
             startupSyncService.requestForegroundSync()
         }
     }

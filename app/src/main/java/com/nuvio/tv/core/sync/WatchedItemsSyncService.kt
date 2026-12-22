@@ -1,25 +1,26 @@
 package com.nuvio.tv.core.sync
 
 import android.util.Log
+import com.nuvio.tv.core.account.AioAccountApiClient
 import com.nuvio.tv.core.auth.AuthManager
 import com.nuvio.tv.core.logging.forLog
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.data.local.WatchedItemsGeneration
 import com.nuvio.tv.data.local.WatchedItemsPreferences
 import com.nuvio.tv.data.mediaserver.ServerItemRef
-import com.nuvio.tv.data.remote.supabase.SupabaseWatchedItem
 import com.nuvio.tv.data.remote.supabase.SupabaseWatchedItemEvent
 import com.nuvio.tv.domain.model.WatchedItem
 import com.nuvio.tv.domain.model.WatchedMutationKey
-import io.github.jan.supabase.postgrest.Postgrest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.addJsonObject
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -41,7 +42,7 @@ data class WatchedItemsRemoteSyncResult(
 @Singleton
 class WatchedItemsSyncService @Inject constructor(
     private val authManager: AuthManager,
-    private val postgrest: Postgrest,
+    private val apiClient: AioAccountApiClient,
     private val watchedItemsPreferences: WatchedItemsPreferences,
     private val profileManager: ProfileManager,
     private val syncClientIdentity: SyncClientIdentity,
@@ -71,33 +72,34 @@ class WatchedItemsSyncService @Inject constructor(
 
     private fun shouldUseSupabaseWatchProgressSync(profileId: Int): Boolean = true
 
+    private fun watchedItemKey(contentId: String, season: Int?, episode: Int?): String =
+        "$contentId|${season ?: ""}|${episode ?: ""}"
+
     private suspend fun fetchDeltaCursor(profileId: Int): Long {
-        Log.d(TAG, "fetchDeltaCursor: requesting cursor for profile $profileId")
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-        }
-        return withJwtRefreshRetry {
-            postgrest.rpc("sync_get_watched_items_delta_cursor", params).decodeAs<Long>()
-        }.also { cursor ->
+        if (!authManager.hasLiveSession()) throw IllegalStateException("No signed-in session for watched items sync")
+        return apiClient.me().cursors.watched.also { cursor ->
             Log.d(TAG, "fetchDeltaCursor: cursor=$cursor for profile $profileId")
         }
     }
 
     private suspend fun pullDeltaPage(profileId: Int, cursor: Long): List<SupabaseWatchedItemEvent> {
-        Log.d(TAG, "pullDeltaPage: requesting events after cursor $cursor for profile $profileId limit=$WATCHED_ITEMS_DELTA_PAGE_SIZE")
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-            put("p_since_event_id", cursor)
-            put("p_limit", WATCHED_ITEMS_DELTA_PAGE_SIZE)
-        }
-        return withJwtRefreshRetry {
-            postgrest.rpc("sync_pull_watched_items_delta", params).decodeList<SupabaseWatchedItemEvent>()
-        }.also { events ->
-            val firstEvent = events.firstOrNull()?.eventId
-            val lastEvent = events.lastOrNull()?.eventId
-            val upserts = events.count { it.operation.equals(WATCHED_ITEM_EVENT_UPSERT, ignoreCase = true) }
-            val deletes = events.count { it.operation.equals(WATCHED_ITEM_EVENT_DELETE, ignoreCase = true) }
-            Log.d(TAG, "pullDeltaPage: received ${events.size} events for profile $profileId first=$firstEvent last=$lastEvent upserts=$upserts deletes=$deletes")
+        if (!authManager.hasLiveSession()) throw IllegalStateException("No signed-in session for watched items sync")
+        val resp = apiClient.getWatched(since = cursor, limit = WATCHED_ITEMS_DELTA_PAGE_SIZE)
+        return resp.events.mapNotNull { event ->
+            val keyParts = event.itemKey.orEmpty().split("|")
+            val p = event.payload
+            val contentId = p?.get("content_id")?.jsonPrimitive?.contentOrNull ?: keyParts.getOrNull(0).orEmpty()
+            if (contentId.isBlank()) return@mapNotNull null
+            SupabaseWatchedItemEvent(
+                eventId = event.eventId,
+                operation = event.op,
+                contentId = contentId,
+                contentType = p?.get("content_type")?.jsonPrimitive?.contentOrNull ?: "movie",
+                title = p?.get("title")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                season = p?.get("season")?.jsonPrimitive?.intOrNull ?: keyParts.getOrNull(1)?.toIntOrNull(),
+                episode = p?.get("episode")?.jsonPrimitive?.intOrNull ?: keyParts.getOrNull(2)?.toIntOrNull(),
+                watchedAt = p?.get("watched_at")?.jsonPrimitive?.longOrNull ?: event.createdAt
+            )
         }
     }
 
@@ -143,27 +145,25 @@ class WatchedItemsSyncService @Inject constructor(
             if (items.isEmpty()) return Result.success(Unit)
             val generation = watchedItemsPreferences.captureGeneration(profileId)
             Log.d(TAG, "pushItemsToRemote: ${items.size} watched items to push")
-            val params = buildJsonObject {
-                put("p_items", buildJsonArray {
-                    items.forEach { item ->
-                        addJsonObject {
-                            put("content_id", item.contentId)
-                            put("content_type", item.contentType)
-                            put("title", item.title)
-                            if (item.season != null) put("season", item.season)
-                            else put("season", JsonPrimitive(null as Int?))
-                            if (item.episode != null) put("episode", item.episode)
-                            else put("episode", JsonPrimitive(null as Int?))
-                            put("watched_at", item.watchedAt)
-                        }
+            if (!authManager.hasLiveSession()) throw IllegalStateException("No signed-in session for watched items sync")
+            apiClient.postWatched(
+                upserts = items.map { item ->
+                    val key = watchedItemKey(item.contentId, item.season, item.episode)
+                    val payload = buildJsonObject {
+                        put("content_id", item.contentId)
+                        put("content_type", item.contentType)
+                        put("title", item.title)
+                        if (item.season != null) put("season", item.season)
+                        else put("season", JsonPrimitive(null as Int?))
+                        if (item.episode != null) put("episode", item.episode)
+                        else put("episode", JsonPrimitive(null as Int?))
+                        put("watched_at", item.watchedAt)
                     }
-                })
-                put("p_profile_id", profileId)
-                putSyncOriginClientId(syncClientIdentity)
-            }
-            withJwtRefreshRetry {
-                postgrest.rpc("sync_push_watched_items", params)
-            }
+                    key to payload
+                },
+                deletes = emptyList(),
+                originClientId = syncClientIdentity.clientId
+            )
 
             mutationStore.acknowledgeWatchedUpserts(items, profileId)
             Log.d(TAG, "Pushed ${items.size} watched items to remote for profile $profileId")
@@ -186,35 +186,21 @@ class WatchedItemsSyncService @Inject constructor(
                 Log.d(TAG, "Using tracking provider watch progress, skipping watched items pull")
                 return@withContext Result.success(emptyList())
             }
-            val allItems = mutableListOf<WatchedItem>()
-            var page = 1
-
-            while (true) {
-                val params = buildJsonObject {
-                    put("p_profile_id", profileId)
-                    put("p_page", page)
-                    put("p_page_size", WATCHED_ITEMS_PAGE_SIZE)
-                }
-                val response = withJwtRefreshRetry {
-                    postgrest.rpc("sync_pull_watched_items", params)
-                }
-                val remote = response.decodeList<SupabaseWatchedItem>()
-
-                Log.d(TAG, "pullFromRemote: page $page fetched ${remote.size} watched items for profile $profileId")
-
-                allItems.addAll(remote.map { entry ->
-                    WatchedItem(
-                        contentId = entry.contentId,
-                        contentType = entry.contentType,
-                        title = entry.title,
-                        season = entry.season,
-                        episode = entry.episode,
-                        watchedAt = entry.watchedAt
-                    )
-                })
-
-                if (remote.size < WATCHED_ITEMS_PAGE_SIZE) break
-                page++
+            if (!authManager.hasLiveSession()) throw IllegalStateException("No signed-in session for watched items sync")
+            val response = apiClient.getWatched(since = null)
+            val allItems = response.items.mapNotNull { entry ->
+                val p = entry.payload
+                val keyParts = entry.itemKey.orEmpty().split("|")
+                val contentId = p["content_id"]?.jsonPrimitive?.contentOrNull ?: keyParts.getOrNull(0).orEmpty()
+                if (contentId.isBlank()) return@mapNotNull null
+                WatchedItem(
+                    contentId = contentId,
+                    contentType = p["content_type"]?.jsonPrimitive?.contentOrNull ?: "movie",
+                    title = p["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    season = p["season"]?.jsonPrimitive?.intOrNull ?: keyParts.getOrNull(1)?.toIntOrNull(),
+                    episode = p["episode"]?.jsonPrimitive?.intOrNull ?: keyParts.getOrNull(2)?.toIntOrNull(),
+                    watchedAt = p["watched_at"]?.jsonPrimitive?.longOrNull ?: entry.updatedAt
+                )
             }
 
             Log.d(TAG, "pullFromRemote: fetched ${allItems.size} total watched items from Supabase for profile $profileId")
@@ -440,22 +426,12 @@ class WatchedItemsSyncService @Inject constructor(
             val distinctKeys = keys.filterNot { ServerItemRef.isServerId(it.contentId) }.toSet()
             if (distinctKeys.isEmpty()) return Result.success(Unit)
 
-            val params = buildJsonObject {
-                put("p_profile_id", profileId)
-                put("p_keys", buildJsonArray {
-                    distinctKeys.forEach { key ->
-                        addJsonObject {
-                            put("content_id", key.contentId)
-                            key.season?.let { put("season", it) }
-                            key.episode?.let { put("episode", it) }
-                        }
-                    }
-                })
-                putSyncOriginClientId(syncClientIdentity)
-            }
-            withJwtRefreshRetry {
-                postgrest.rpc("sync_delete_watched_items", params)
-            }
+            if (!authManager.hasLiveSession()) throw IllegalStateException("No signed-in session for watched items sync")
+            apiClient.postWatched(
+                upserts = emptyList(),
+                deletes = distinctKeys.map { watchedItemKey(it.contentId, it.season, it.episode) },
+                originClientId = syncClientIdentity.clientId
+            )
 
             mutationStore.acknowledgeWatchedDeletes(distinctKeys, profileId)
             Log.d(TAG, "Deleted ${distinctKeys.size} watched items from remote for profile $profileId")

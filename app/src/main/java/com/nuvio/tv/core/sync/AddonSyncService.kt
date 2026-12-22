@@ -1,20 +1,21 @@
 package com.nuvio.tv.core.sync
 
 import android.util.Log
+import com.nuvio.tv.core.account.AioAccountApiClient
+import com.nuvio.tv.core.account.AioAccountSessionStore
+import com.nuvio.tv.core.account.AioAddonItem
+import com.nuvio.tv.core.account.AioAddonsSection
+import com.nuvio.tv.core.account.AioPutResult
 import com.nuvio.tv.core.auth.AuthManager
 import com.nuvio.tv.core.logging.forLog
-import com.nuvio.tv.core.profile.ProfileManager
+import com.nuvio.tv.core.proxy.GitHubAddonRepoEntry
+import com.nuvio.tv.core.proxy.LocalJsAddonHandler
+import com.nuvio.tv.core.proxy.LocalStreamProxy
 import com.nuvio.tv.core.util.canonicalizeAddonUrl
 import com.nuvio.tv.data.local.AddonPreferences
-import com.nuvio.tv.data.remote.supabase.SupabaseAddon
-import io.github.jan.supabase.postgrest.Postgrest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.addJsonObject
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -22,65 +23,72 @@ private const val TAG = "AddonSyncService"
 
 @Singleton
 class AddonSyncService @Inject constructor(
-    private val postgrest: Postgrest,
+    private val apiClient: AioAccountApiClient,
+    private val sessionStore: AioAccountSessionStore,
     private val authManager: AuthManager,
     private val addonPreferences: AddonPreferences,
-    private val profileManager: ProfileManager,
-    private val syncClientIdentity: SyncClientIdentity
+    private val localJsAddonHandler: LocalJsAddonHandler
 ) {
-    private suspend fun <T> withJwtRefreshRetry(block: suspend () -> T): T {
-        return try {
-            block()
-        } catch (e: Exception) {
-            if (!authManager.refreshSessionIfJwtExpired(e)) throw e
-            block()
-        }
+    private fun canonicalizeUrl(url: String): String = canonicalizeAddonUrl(url)
+
+    private fun isLocalLoopbackUrl(url: String): Boolean {
+        val lower = url.trim().lowercase()
+        return lower.startsWith("http://127.0.0.1") || lower.startsWith("http://localhost")
     }
 
     /**
-     * Push local addon URLs to Supabase via RPC.
-     * Uses a SECURITY DEFINER function to handle RLS for linked devices.
+     * Push local addon list (both remote Stremio URLs and GitHub Local JS addons)
+     * to aiostream-admin backend using Type A 2-way sync + Admin Override check.
      */
     suspend fun pushToRemote(): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!authManager.hasLiveSession()) return@withContext Result.success(Unit)
         try {
-            val activeProfile = profileManager.activeProfile
-            val profileId = profileManager.activeProfileId.value
-            Log.d(TAG, "pushToRemote: activeProfile=${activeProfile?.id} isPrimary=${activeProfile?.isPrimary} usesPrimaryAddons=${activeProfile?.usesPrimaryAddons} profileId=$profileId")
-
-            if (activeProfile != null && !activeProfile.isPrimary && activeProfile.usesPrimaryAddons) {
-                Log.d(TAG, "Profile ${activeProfile.id} uses primary addons, skipping push")
-                return@withContext Result.success(Unit)
-            }
-
             val localUrls = addonPreferences.installedAddonUrls.first()
             val userSetNames = addonPreferences.userSetNames.first()
             val enabledStates = addonPreferences.addonEnabledStates.first()
-            Log.d(TAG, "pushToRemote: localUrls count=${localUrls.size} for profile $profileId")
 
-            val params = buildJsonObject {
-                put("p_addons", buildJsonArray {
-                    localUrls.forEachIndexed { index, url ->
-                        val canonicalUrl = canonicalizeUrl(url)
-                        addJsonObject {
-                            put("url", url)
-                            put("sort_order", index)
-                            put("enabled", enabledStates[canonicalUrl] ?: true)
-                            val name = userSetNames[canonicalUrl] ?: userSetNames[url]
-                            if (!name.isNullOrBlank()) {
-                                put("name", name)
-                            }
-                        }
+            val items = mutableListOf<AioAddonItem>()
+            localUrls.forEachIndexed { index, rawUrl ->
+                val canonicalUrl = canonicalizeUrl(rawUrl)
+                val enabled = enabledStates[canonicalUrl] ?: true
+                val customName = (userSetNames[canonicalUrl] ?: userSetNames[rawUrl]).orEmpty().trim()
+                val jsAddonId = LocalJsAddonHandler.extractAddonIdFromBaseUrl(rawUrl)
+                if (jsAddonId != null) {
+                    val installed = localJsAddonHandler.getInstalled(jsAddonId)
+                    if (installed != null) {
+                        items += AioAddonItem(
+                            type = "github_js",
+                            addonId = installed.id,
+                            scriptUrl = installed.scriptUrl,
+                            repoUrl = installed.repoUrl,
+                            name = customName.ifBlank { installed.name },
+                            enabled = enabled,
+                            sortOrder = index
+                        )
                     }
-                })
-                put("p_profile_id", profileId)
-                putSyncOriginClientId(syncClientIdentity)
-            }
-            Log.d(TAG, "pushToRemote: calling RPC sync_push_addons with profile_id=$profileId")
-            withJwtRefreshRetry {
-                postgrest.rpc("sync_push_addons", params)
+                } else if (!isLocalLoopbackUrl(rawUrl) &&
+                    (rawUrl.startsWith("http://", ignoreCase = true) || rawUrl.startsWith("https://", ignoreCase = true))
+                ) {
+                    items += AioAddonItem(
+                        type = "url",
+                        url = rawUrl,
+                        name = customName,
+                        enabled = enabled,
+                        sortOrder = index
+                    )
+                }
             }
 
-            Log.d(TAG, "Pushed ${localUrls.size} addons to remote for profile $profileId")
+            when (val result = apiClient.putAddons(items, sessionStore.addonsAdminOverrideAt)) {
+                is AioPutResult.Success -> {
+                    sessionStore.updateAddonsMeta(result.section)
+                    Log.d(TAG, "Pushed ${items.size} addons (v${result.section.version})")
+                }
+                is AioPutResult.AdminOverride -> {
+                    Log.i(TAG, "Admin override detected for addons; applying remote version v${result.section.version}")
+                    applyRemoteAddonsSection(result.section)
+                }
+            }
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to push addons to remote", e.forLog())
@@ -89,61 +97,98 @@ class AddonSyncService @Inject constructor(
     }
 
     /**
-     * Fetches the remote addon list and, as a side effect, immediately applies
-     * the remote user-set names and enabled/disabled states to local
-     * preferences. Returns the remote URLs (sorted) for the caller to
-     * reconcile installs against.
-     *
-     * All callers rely on the local write (nothing else applies the
-     * name/enabled maps), so the apply stays fused with the fetch. Note:
-     * names/enabled states are only applied when the remote list is non-empty, so an emptied remote does not clear them.
+     * Pull remote addon list (or apply a prefetched section from redeem),
+     * automatically downloading any missing/updated GitHub Local JS addons,
+     * applying names/enabled states, and returning the resolved ordered URL list.
      */
-    suspend fun fetchAndApplyRemoteAddonUrls(): Result<List<String>> = withContext(Dispatchers.IO) {
+    suspend fun fetchAndApplyRemoteAddonUrls(
+        prefetched: AioAddonsSection? = null
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
         try {
-            val effectiveUserId = authManager.getEffectiveUserId(fallbackToOwnIdOnFailure = false)
-                ?: return@withContext Result.failure(
-                    IllegalStateException("Unable to resolve sync owner for addon sync")
-                )
-
-            val activeProfile = profileManager.activeProfile
-            val profileId = if (activeProfile != null && !activeProfile.isPrimary && activeProfile.usesPrimaryAddons) 1
-                            else profileManager.activeProfileId.value
-
-            val remoteAddons = withJwtRefreshRetry {
-                postgrest.from("addons")
-                    .select { filter {
-                        eq("user_id", effectiveUserId)
-                        eq("profile_id", profileId)
-                    } }
-                    .decodeList<SupabaseAddon>()
-            }
-
-            val nameMap = mutableMapOf<String, String>()
-            val enabledMap = mutableMapOf<String, Boolean>()
-            remoteAddons.forEach { addon ->
-                val canonicalUrl = canonicalizeUrl(addon.url)
-                if (!addon.name.isNullOrBlank()) {
-                    nameMap[canonicalUrl] = addon.name
-                }
-                enabledMap[canonicalUrl] = addon.enabled
-            }
-            if (remoteAddons.isNotEmpty()) {
-                addonPreferences.setUserSetNames(nameMap)
-                addonPreferences.setAddonEnabledStates(enabledMap)
-            }
-
-            Result.success(
-                remoteAddons
-                .sortedBy { it.sortOrder }
-                .map { it.url }
-            )
+            val section = prefetched ?: apiClient.getAddons()
+            val resolvedUrls = applyRemoteAddonsSection(section)
+            Result.success(resolvedUrls)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to get remote addon URLs", e.forLog())
+            Log.e(TAG, "Failed to fetch addons from remote", e.forLog())
             Result.failure(e)
         }
     }
 
-    // Canonicalisation lives in core.util - one implementation
-    // shared with AddonRepositoryImpl and AddonPreferences.
-    private fun canonicalizeUrl(url: String): String = canonicalizeAddonUrl(url)
+    private suspend fun applyRemoteAddonsSection(section: AioAddonsSection): List<String> {
+        val sortedItems = section.items.sortedBy { it.sortOrder }
+        val hasGithubJs = sortedItems.any { it.type.equals("github_js", ignoreCase = true) }
+        val proxyPort = if (hasGithubJs) {
+            LocalStreamProxy.shared.configureLocalJsAddonHandler(localJsAddonHandler)
+            runCatching {
+                LocalStreamProxy.shared.ensureStarted(LocalJsAddonHandler.LOCAL_ADDON_DEFAULT_PORT)
+            }.getOrDefault(LocalJsAddonHandler.LOCAL_ADDON_DEFAULT_PORT)
+        } else {
+            LocalJsAddonHandler.LOCAL_ADDON_DEFAULT_PORT
+        }
+
+        val resolvedUrls = mutableListOf<String>()
+        val nameMap = mutableMapOf<String, String>()
+        val enabledMap = mutableMapOf<String, Boolean>()
+        val desiredJsIds = mutableSetOf<String>()
+
+        for (item in sortedItems) {
+            if (item.type.equals("github_js", ignoreCase = true)) {
+                val scriptUrl = item.scriptUrl?.trim().orEmpty()
+                val addonId = item.addonId?.trim().orEmpty()
+                if (scriptUrl.isBlank() || addonId.isBlank()) continue
+                val existing = localJsAddonHandler.getInstalled(addonId)
+                val targetMeta = if (existing == null || existing.scriptUrl != scriptUrl) {
+                    val installRes = localJsAddonHandler.downloadAndInstallAddon(
+                        GitHubAddonRepoEntry(
+                            id = addonId,
+                            name = item.name.ifBlank { addonId },
+                            version = "",
+                            description = "",
+                            types = emptyList(),
+                            scriptUrl = scriptUrl,
+                            repoUrl = item.repoUrl?.takeIf { it.isNotBlank() } ?: scriptUrl
+                        )
+                    )
+                    if (installRes.isFailure) {
+                        Log.w(TAG, "Failed to install GitHub JS addon $addonId from $scriptUrl", installRes.exceptionOrNull())
+                    }
+                    installRes.getOrNull() ?: existing
+                } else {
+                    existing
+                }
+                if (targetMeta != null) {
+                    desiredJsIds += targetMeta.id
+                    val localUrl = LocalJsAddonHandler.addonBaseUrl(targetMeta.id, proxyPort)
+                    val canonical = canonicalizeUrl(localUrl)
+                    resolvedUrls += localUrl
+                    if (item.name.isNotBlank()) nameMap[canonical] = item.name
+                    enabledMap[canonical] = item.enabled
+                }
+            } else {
+                val url = item.url?.trim().orEmpty()
+                if (url.isBlank()) continue
+                val canonical = canonicalizeUrl(url)
+                resolvedUrls += url
+                if (item.name.isNotBlank()) nameMap[canonical] = item.name
+                enabledMap[canonical] = item.enabled
+            }
+        }
+
+        // Remove stale local JS addons when the remote section is authoritative
+        val isRemoteOverride = section.adminOverrideAt > sessionStore.addonsAdminOverrideAt
+        if (isRemoteOverride || section.items.isNotEmpty()) {
+            localJsAddonHandler.listInstalled().forEach { installed ->
+                if (installed.id !in desiredJsIds) {
+                    runCatching { localJsAddonHandler.removeInstalledAddon(installed.id) }
+                }
+            }
+        }
+
+        if (resolvedUrls.isNotEmpty() || isRemoteOverride) {
+            addonPreferences.setUserSetNames(nameMap)
+            addonPreferences.setAddonEnabledStates(enabledMap)
+        }
+        sessionStore.updateAddonsMeta(section)
+        return resolvedUrls
+    }
 }

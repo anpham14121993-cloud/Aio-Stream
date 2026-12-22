@@ -10,7 +10,6 @@ import com.nuvio.tv.core.image.sizedHomeArtworkUrl
 import com.nuvio.tv.core.profile.BundledAvatars
 import com.nuvio.tv.core.profile.LocalProfileAvatars
 import com.nuvio.tv.core.profile.ProfileManager
-import com.nuvio.tv.data.remote.supabase.AvatarRepository
 import com.nuvio.tv.data.repository.MemberAccessRepository
 import com.nuvio.tv.domain.model.CosmeticEntitlement
 import com.nuvio.tv.core.scout.SCOUT_QUICK_EPISODE_LIMIT
@@ -140,8 +139,7 @@ class ScoutViewModel @Inject constructor(
     private val sync: ProfileSyncService,
     store: ScoutStore,
     localAvatars: LocalProfileAvatars,
-    private val avatars: AvatarRepository,
-    private val memberAccess: MemberAccessRepository
+    @Suppress("UNUSED_PARAMETER") private val memberAccess: MemberAccessRepository
 ) : ViewModel() {
     private val _state = MutableStateFlow(ScoutScreenState())
     val state: StateFlow<ScoutScreenState> = _state.asStateFlow()
@@ -152,19 +150,12 @@ class ScoutViewModel @Inject constructor(
     val profiles: StateFlow<List<UserProfile>> = profileManager.profiles
     val activeProfileId: StateFlow<Int> = profileManager.activeProfileId
 
-    private val avatarCatalog = flow {
-        val full = memberAccess.access.value.entitlements.includes(CosmeticEntitlement.PROFILE_AVATARS)
-        emit(emptyList())
-        emit(runCatching { avatars.getAvatarCatalog(full) }.getOrDefault(emptyList()))
-    }
-
     /** The same picture the side menu and Who's watching draw for each profile. */
     val profilePictures: StateFlow<Map<Int, String>> =
-        combine(profileManager.profiles, localAvatars.avatars, avatarCatalog) { all, local, catalog ->
+        combine(profileManager.profiles, localAvatars.avatars) { all, local ->
             all.mapNotNull { profile ->
                 val picture = local[profile.id]?.let(BundledAvatars::imageUri)
                     ?: profile.avatarUrl?.takeIf { it.isNotBlank() }
-                    ?: profile.avatarId?.let { avatars.getAvatarImageUrl(it, catalog) }
                 picture?.let { profile.id to it }
             }.toMap()
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())

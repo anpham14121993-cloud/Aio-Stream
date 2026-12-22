@@ -1,7 +1,7 @@
 package com.nuvio.tv.data.remote.supabase
 
 import com.nuvio.tv.data.mediaserver.SyncedServer
-import io.github.jan.supabase.auth.user.UserInfo
+import java.io.File
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -69,15 +69,6 @@ data class TvLoginPollResult(
     val status: String,
     @SerialName("expires_at") val expiresAt: String? = null,
     @SerialName("poll_interval_seconds") val pollIntervalSeconds: Int? = null
-)
-
-@Serializable
-data class TvLoginExchangeResult(
-    @SerialName("access_token") val accessToken: String,
-    @SerialName("refresh_token") val refreshToken: String,
-    @SerialName("token_type") val tokenType: String? = null,
-    @SerialName("expires_in") val expiresIn: Long? = null,
-    val user: UserInfo? = null
 )
 
 @Serializable
@@ -238,4 +229,21 @@ data class SupabaseProviderCredential(
     val provider: String,
     @SerialName("credential_json") val credentialJson: JsonObject = buildJsonObject { },
     @SerialName("updated_at") val updatedAt: String? = null
+)
+
+data class AvatarCatalogItem(
+    val id: String,
+    val displayName: String,
+    val imageUrl: String,
+    val category: String,
+    val sortOrder: Int,
+    val bgColor: String? = null,
+    val memberOnly: Boolean = false
+)
+
+data class ProfileBackgroundCatalogItem(
+    val id: String,
+    val displayName: String,
+    val imageFile: File? = null,
+    val assetVersion: Int
 )

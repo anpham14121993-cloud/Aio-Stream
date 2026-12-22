@@ -1,5 +1,8 @@
 package com.nuvio.tv.core.sync
 
+import com.nuvio.tv.core.account.AioAccountApiClient
+import com.nuvio.tv.core.account.AioAccountSessionStore
+import com.nuvio.tv.core.account.AioRedeemResponse
 import com.nuvio.tv.core.report.ReportBusy
 import android.os.SystemClock
 import android.util.Log
@@ -51,6 +54,8 @@ internal data class SurfacePullFreshness(
 @Singleton
 class StartupSyncService @Inject constructor(
     private val authManager: AuthManager,
+    private val apiClient: AioAccountApiClient,
+    private val sessionStore: AioAccountSessionStore,
     private val addonSyncService: AddonSyncService,
     private val collectionSyncService: CollectionSyncService,
     private val homeCatalogSettingsSyncService: HomeCatalogSettingsSyncService,
@@ -528,13 +533,67 @@ class StartupSyncService @Inject constructor(
         }
     }
 
+    suspend fun applyInitialRedeem(redeem: AioRedeemResponse) {
+        val profileId = profileManager.activeProfileId.value
+        runCatching {
+            profileSettingsSyncService.applyPrefetchedSettings(redeem.settings)
+        }.onFailure { Log.w(TAG, "Initial settings apply failed", it.forLog()) }
+
+        addonRepository.isSyncingFromRemote = true
+        try {
+            val urls = addonSyncService.fetchAndApplyRemoteAddonUrls(redeem.addons).getOrElse { emptyList() }
+            if (urls.isNotEmpty()) {
+                addonRepository.reconcileWithRemoteAddonUrls(
+                    remoteUrls = urls,
+                    removeMissingLocal = true
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Initial addons apply failed", e.forLog())
+        } finally {
+            addonRepository.isSyncingFromRemote = false
+        }
+
+        runCatching {
+            homeCatalogSettingsSyncService.applyPrefetched(redeem.homeCatalog)
+        }.onFailure { Log.w(TAG, "Initial home catalog apply failed", it.forLog()) }
+
+        libraryRepository.isSyncingFromRemote = true
+        try {
+            librarySyncService.syncFromRemote(profileId)
+            libraryRepository.hasCompletedInitialPull = true
+        } catch (e: Exception) {
+            Log.w(TAG, "Initial library pull failed", e.forLog())
+            libraryRepository.hasCompletedInitialPull = true
+        } finally {
+            libraryRepository.isSyncingFromRemote = false
+        }
+
+        watchProgressRepository.isSyncingFromRemote = true
+        try {
+            watchProgressSyncService.syncSnapshotFromRemote(profileId)
+            watchedItemsSyncService.syncSnapshotFromRemote(profileId)
+            watchProgressRepository.hasCompletedInitialPull = true
+            watchProgressRepository.hasCompletedInitialWatchedItemsPull = true
+        } catch (e: Exception) {
+            Log.w(TAG, "Initial watch state pull failed", e.forLog())
+            watchProgressRepository.hasCompletedInitialPull = true
+            watchProgressRepository.hasCompletedInitialWatchedItemsPull = true
+        } finally {
+            watchProgressRepository.isSyncingFromRemote = false
+        }
+
+        sessionStore.lastSyncAtMs = System.currentTimeMillis()
+    }
+
     private suspend fun pullBroadRemoteData(
         profileId: Int,
         includeProfileSettings: Boolean,
         pullWatchState: suspend () -> Unit
     ) {
-        profileSyncService.pullFromRemote().getOrElse { throw it }
-        Log.d(TAG, "Pulled profiles from remote")
+        val me = apiClient.me()
+        sessionStore.updateAccountInfo(me.account)
+        Log.d(TAG, "Verified account session code=${me.account.code}")
 
         if (includeProfileSettings) {
             profileSettingsSyncService.pullCurrentProfileFromRemote()
@@ -616,6 +675,7 @@ class StartupSyncService @Inject constructor(
                     Log.e(TAG, "Failed to pull home catalog settings from remote", e.forLog())
                 }
             }
+            sessionStore.lastSyncAtMs = System.currentTimeMillis()
 
             addonJob.await()
             collectionJob.await()

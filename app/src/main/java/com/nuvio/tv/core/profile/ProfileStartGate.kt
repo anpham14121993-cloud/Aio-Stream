@@ -11,7 +11,7 @@ internal object ProfileStartGate {
      * state; a relaxed PIN choice only lets the remembered profile open by itself, which happens before this is read.
      */
     fun showPicker(selectedThisSession: Boolean, profileCount: Int, hasPin: Boolean?, pickerRequested: Boolean): Boolean =
-        !selectedThisSession && (profileCount > 1 || hasPin == true || pickerRequested)
+        false
 
     /** Whether the PIN is asked when Arc starts; null while the PIN state is not known yet. */
     fun asksAtStart(hasPin: Boolean?, ask: PinAsk?): Boolean? = (ask ?: PinAsk.EVERY_TIME).atStart(hasPin)

@@ -2,16 +2,8 @@
 
 package com.nuvio.tv.ui.screens.account
 
-import com.nuvio.tv.ui.theme.NuvioPrimitives
-import com.nuvio.tv.ui.theme.NuvioTheme
-import com.nuvio.tv.ui.screens.settings.isV2Settings
-import com.nuvio.tv.ui.screens.settings.settingsItemColor
-import com.nuvio.tv.ui.util.contentTextDirection
-
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,12 +17,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,23 +33,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Border
-import com.nuvio.tv.ui.tvhybrid.Card
-import androidx.tv.material3.CardDefaults
+import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.nuvio.tv.domain.model.AuthState
-import androidx.compose.ui.res.stringResource
-import com.nuvio.tv.R
+import com.nuvio.tv.ui.theme.NuvioTheme
+import com.nuvio.tv.ui.tvhybrid.Button
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private fun formatTimestamp(ts: Long?): String {
+    if (ts == null || ts <= 0L) return "—"
+    return runCatching {
+        SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(ts))
+    }.getOrDefault("—")
+}
 
 @Composable
 fun AccountSettingsContent(
@@ -67,190 +64,154 @@ fun AccountSettingsContent(
     onNavigateToAuthQrSignIn: () -> Unit = {},
     initialFocusRequester: FocusRequester? = null
 ) {
-    if (uiState.authState is AuthState.FullAccount) {
-        SignedInAccountSettingsContent(
-            uiState = uiState,
-            viewModel = viewModel,
-            initialFocusRequester = initialFocusRequester
+    var showConfirmSignOut by remember { mutableStateOf(false) }
+
+    if (showConfirmSignOut) {
+        AccountSignOutConfirmationDialog(
+            onConfirm = {
+                showConfirmSignOut = false
+                viewModel.signOut()
+            },
+            onDismiss = { showConfirmSignOut = false }
         )
-        return
     }
 
     LazyColumn(
         modifier = if (com.nuvio.tv.ui.v2.appearance.LocalV2Appearance.current != null)
             Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = NuvioTheme.spacing.sm),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        contentPadding = PaddingValues(bottom = NuvioTheme.spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        when (val authState = uiState.authState) {
-            is AuthState.Loading -> {
-                item(key = "account_loading") {
+        if (uiState.authState is AuthState.FullAccount) {
+            item(key = "account_card") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0x220F172A))
+                        .border(1.dp, Color(0x3394A3B8), RoundedCornerShape(14.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = Color(0xFF22C55E),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = uiState.accountLabel.ifBlank { "Tài khoản đang hoạt động" },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = NuvioTheme.colors.TextPrimary
+                        )
+                    }
+
                     Text(
-                        text = stringResource(R.string.account_loading),
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "Mã tài khoản: ${uiState.accountCode.ifBlank { "—" }}",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = Color(0xFF7DD3FC)
+                    )
+
+                    Text(
+                        text = "Hạn sử dụng: ${uiState.accountExpiresAt?.let(::formatTimestamp) ?: "Vô thời hạn"}",
+                        style = MaterialTheme.typography.bodySmall,
                         color = NuvioTheme.colors.TextSecondary
                     )
-                }
-            }
 
-            is AuthState.SignedOut -> {
-                item(key = "account_signed_out_info") {
                     Text(
-                        text = stringResource(R.string.account_sync_description),
+                        text = "Đồng bộ gần nhất: ${if (uiState.lastSyncAtMs > 0L) formatTimestamp(uiState.lastSyncAtMs) else "Chưa đồng bộ"}",
                         style = MaterialTheme.typography.bodySmall,
                         color = NuvioTheme.colors.TextSecondary
                     )
                 }
-                item(key = "account_sync_note_signed_out") {
-                    AccountInlineNote(text = stringResource(R.string.account_sync_restart_note))
+            }
+
+            uiState.connectedStats?.let { stats ->
+                item(key = "account_stats") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        StatChip("Addon", stats.addons.toString(), Modifier.weight(1f))
+                        StatChip("Thư viện", stats.library.toString(), Modifier.weight(1f))
+                        StatChip("Đang xem", stats.watchProgress.toString(), Modifier.weight(1f))
+                        StatChip("Đã xem", stats.watchedItems.toString(), Modifier.weight(1f))
+                    }
                 }
-                item(key = "account_sign_in_qr") {
-                    SettingsActionButton(
-                        icon = Icons.Default.VpnKey,
-                        title = stringResource(
-                            when {
-                                uiState.supportsEmailPassword -> R.string.account_signin_email_title
-                                else -> R.string.account_signin_qr_title
-                            }
-                        ),
-                        subtitle = stringResource(
-                            when {
-                                uiState.supportsEmailPassword && uiState.supportsQrLogin -> R.string.account_signin_combined_subtitle
-                                uiState.supportsEmailPassword -> R.string.account_signin_email_subtitle
-                                else -> R.string.account_signin_qr_subtitle
-                            }
-                        ),
-                        onClick = onNavigateToAuthQrSignIn,
-                        modifier = if (initialFocusRequester != null) {
-                            Modifier.focusRequester(initialFocusRequester)
-                        } else {
-                            Modifier
-                        }
+            }
+
+            if (!uiState.infoMessage.isNullOrBlank()) {
+                item(key = "account_info") {
+                    Text(
+                        text = uiState.infoMessage.orEmpty(),
+                        color = Color(0xFF86EFAC),
+                        style = MaterialTheme.typography.bodySmall
                     )
                 }
             }
 
-            is AuthState.FullAccount -> Unit
-
-        }
-    }
-}
-
-@Composable
-private fun SignedInAccountSettingsContent(
-    uiState: AccountUiState,
-    viewModel: AccountViewModel,
-    initialFocusRequester: FocusRequester?
-) {
-    val listState = rememberLazyListState()
-    var showSignOutConfirmation by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = if (isV2Settings()) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f, fill = !isV2Settings()),
-            contentPadding = PaddingValues(bottom = NuvioTheme.spacing.xs),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            val authState = uiState.authState as AuthState.FullAccount
-            item(key = "account_status") {
-                StatusCard(label = stringResource(R.string.account_signed_in_label), value = authState.email)
-            }
-            item(key = "account_sync_note_signed_in") {
-                AccountInlineNote(text = stringResource(R.string.account_sync_restart_note))
-            }
-
-            val overview = uiState.syncOverview
-            if (overview != null) {
-                item(key = "account_sync_overview") { SyncOverviewCard(overview) }
-            } else if (uiState.isSyncOverviewLoading) {
-                item(key = "account_sync_overview_loading") { SyncOverviewLoadingCard() }
-            }
-        }
-
-        SignOutSettingsButton(
-            onClick = { showSignOutConfirmation = true },
-            modifier = if (initialFocusRequester != null) {
-                Modifier.focusRequester(initialFocusRequester)
-            } else {
-                Modifier
-            }
-        )
-    }
-
-    if (showSignOutConfirmation) {
-        AccountSignOutConfirmationDialog(
-            onConfirm = {
-                viewModel.signOut()
-                showSignOutConfirmation = false
-            },
-            onDismiss = { showSignOutConfirmation = false }
-        )
-    }
-}
-
-@Composable
-private fun AccountInlineNote(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodySmall,
-        color = NuvioTheme.colors.TextTertiary,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = NuvioTheme.spacing.md)
-    )
-}
-
-@Composable
-private fun SyncOverviewCard(overview: SyncOverview) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(
-                color = settingsItemColor(NuvioTheme.colors.BackgroundCard),
-                shape = RoundedCornerShape(NuvioTheme.radii.sm)
-            )
-            .padding(10.dp)
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            // Totals row — layout matches ProfileSyncRow columns
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        color = settingsItemColor(NuvioTheme.colors.BackgroundElevated),
-                        shape = RoundedCornerShape(6.dp)
+            if (!uiState.error.isNullOrBlank()) {
+                item(key = "account_error") {
+                    Text(
+                        text = uiState.error.orEmpty(),
+                        color = Color(0xFFFCA5A5),
+                        style = MaterialTheme.typography.bodySmall
                     )
-                    .padding(horizontal = NuvioTheme.spacing.sm, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.account_total_label),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NuvioTheme.colors.Secondary,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.width(100.dp)
-                )
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                }
+            }
+
+            item(key = "account_sync_now") {
+                Button(
+                    onClick = { viewModel.syncNow() },
+                    enabled = !uiState.isSyncing,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .let { if (initialFocusRequester != null) it.focusRequester(initialFocusRequester) else it },
+                    shape = ButtonDefaults.shape(RoundedCornerShape(12.dp))
                 ) {
-                    ProfileStatValue(overview.totalAddons, stringResource(R.string.account_stat_addons))
-                    ProfileStatValue(overview.totalLibrary, stringResource(R.string.account_stat_library))
-                    ProfileStatValue(overview.totalWatchProgress, stringResource(R.string.account_stat_progress))
-                    ProfileStatValue(overview.totalWatchedItems, stringResource(R.string.account_stat_watched))
+                    Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (uiState.isSyncing) "Đang đồng bộ..." else "Đồng bộ ngay")
                 }
             }
 
-            // Per-profile breakdown
-            if (overview.perProfile.isNotEmpty()) {
-                overview.perProfile.forEach { profile ->
-                    ProfileSyncRow(profile)
+            item(key = "account_sign_out") {
+                Button(
+                    onClick = { showConfirmSignOut = true },
+                    enabled = !uiState.isLoading,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = ButtonDefaults.shape(RoundedCornerShape(12.dp)),
+                    colors = ButtonDefaults.colors(
+                        containerColor = Color(0x28EF4444),
+                        contentColor = Color(0xFFFECACA),
+                        focusedContainerColor = Color(0xFFDC2626),
+                        focusedContentColor = Color.White
+                    )
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Đổi mã tài khoản / Đăng xuất")
+                }
+            }
+        } else {
+            item(key = "account_login_prompt") {
+                Button(
+                    onClick = onNavigateToAuthQrSignIn,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .let { if (initialFocusRequester != null) it.focusRequester(initialFocusRequester) else it },
+                    shape = ButtonDefaults.shape(RoundedCornerShape(12.dp))
+                ) {
+                    Icon(Icons.Default.VpnKey, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Nhập mã tài khoản")
                 }
             }
         }
@@ -258,261 +219,26 @@ private fun SyncOverviewCard(overview: SyncOverview) {
 }
 
 @Composable
-private fun SyncStatChip(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun StatChip(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0x220F172A))
+            .border(1.dp, Color(0x2694A3B8), RoundedCornerShape(10.dp))
+            .padding(vertical = 10.dp, horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            color = NuvioTheme.colors.Secondary,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            fontSize = 18.sp,
+            color = Color.White
         )
+        Spacer(Modifier.height(2.dp))
         Text(
             text = label,
-            fontSize = 9.sp,
-            color = NuvioTheme.colors.TextTertiary
-        )
-    }
-}
-
-@Composable
-private fun ProfileSyncRow(profile: ProfileSyncStats) {
-    val color = runCatching { Color(android.graphics.Color.parseColor(profile.avatarColorHex)) }
-        .getOrDefault(NuvioPrimitives.blue500)
-    val rowShape = RoundedCornerShape(6.dp)
-    val tvFocusMode = com.nuvio.tv.ui.monolith.isTvFocusMode()
-    var isFocused by remember { mutableStateOf(false) }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(
-                if (tvFocusMode) {
-                    Modifier
-                        .onFocusChanged { isFocused = it.isFocused }
-                        .focusable()
-                } else {
-                    Modifier
-                }
-            )
-            .background(
-                color = if (tvFocusMode && isFocused) NuvioTheme.colors.FocusBackground else settingsItemColor(NuvioTheme.colors.BackgroundElevated),
-                shape = rowShape
-            )
-            .border(
-                width = NuvioTheme.spacing.xxs,
-                color = if (tvFocusMode && isFocused) NuvioTheme.colors.FocusRing else Color.Transparent,
-                shape = rowShape
-            )
-            .padding(horizontal = NuvioTheme.spacing.sm, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(22.dp)
-                .clip(CircleShape)
-                .background(color),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = profile.profileName.firstOrNull()?.uppercase() ?: "?",
-                color = Color.White,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
-
-        Text(
-            text = profile.profileName,
-            style = MaterialTheme.typography.bodySmall.copy(
-                textDirection = profile.profileName.contentTextDirection()
-            ),
-            color = NuvioTheme.colors.TextPrimary,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.width(70.dp)
-        )
-
-        Row(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            ProfileStatValue(profile.addons, stringResource(R.string.account_stat_addons))
-            ProfileStatValue(profile.library, stringResource(R.string.account_stat_library))
-            ProfileStatValue(profile.watchProgress, stringResource(R.string.account_stat_progress))
-            ProfileStatValue(profile.watchedItems, stringResource(R.string.account_stat_watched))
-        }
-    }
-}
-
-@Composable
-private fun ProfileStatValue(count: Int, label: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = count.toString(),
-            fontSize = 12.sp,
-            color = if (count > 0) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextTertiary,
-            fontWeight = FontWeight.Medium
-        )
-        Text(
-            text = label,
-            fontSize = 8.sp,
-            color = NuvioTheme.colors.TextTertiary
-        )
-    }
-}
-
-@Composable
-private fun SyncOverviewLoadingCard() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(
-                color = settingsItemColor(NuvioTheme.colors.BackgroundCard),
-                shape = RoundedCornerShape(NuvioTheme.radii.sm)
-            )
-            .padding(10.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = stringResource(R.string.account_loading_sync),
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.labelSmall,
             color = NuvioTheme.colors.TextSecondary
         )
-    }
-}
-
-@Composable
-private fun SettingsActionButton(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var isFocused by remember { mutableStateOf(false) }
-
-    Card(
-        onClick = onClick,
-        modifier = modifier
-            .fillMaxWidth()
-            .onFocusChanged { isFocused = it.isFocused },
-        colors = CardDefaults.colors(
-            containerColor = NuvioTheme.colors.BackgroundCard,
-            focusedContainerColor = NuvioTheme.colors.FocusBackground
-        ),
-        border = CardDefaults.border(
-            focusedBorder = Border(
-                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-                shape = RoundedCornerShape(NuvioTheme.radii.sm)
-            )
-        ),
-        shape = CardDefaults.shape(shape = RoundedCornerShape(NuvioTheme.radii.sm)),
-        scale = CardDefaults.scale(focusedScale = 1.02f)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(22.dp),
-                tint = if (isFocused) NuvioTheme.colors.Primary else NuvioTheme.colors.TextSecondary
-            )
-            Spacer(modifier = Modifier.width(NuvioTheme.spacing.md))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = NuvioTheme.colors.TextPrimary,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = subtitle,
-                    fontSize = 11.sp,
-                    color = NuvioTheme.colors.TextSecondary
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatusCard(label: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(
-                color = NuvioTheme.colors.Secondary.copy(alpha = 0.1f),
-                shape = RoundedCornerShape(NuvioTheme.radii.sm)
-            )
-            .padding(horizontal = NuvioTheme.spacing.md, vertical = NuvioTheme.spacing.sm),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = Icons.Default.CheckCircle,
-            contentDescription = null,
-            modifier = Modifier.size(NuvioTheme.spacing.lg),
-            tint = NuvioTheme.colors.Secondary
-        )
-        Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
-        Text(
-            text = "$label  ",
-            style = MaterialTheme.typography.labelSmall,
-            color = NuvioTheme.colors.TextTertiary
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            color = NuvioTheme.colors.TextPrimary,
-            fontWeight = FontWeight.Medium
-        )
-    }
-}
-
-@Composable
-private fun SignOutSettingsButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.colors(
-            containerColor = NuvioPrimitives.red600.copy(alpha = 0.12f),
-            focusedContainerColor = NuvioPrimitives.red600.copy(alpha = 0.25f)
-        ),
-        border = CardDefaults.border(
-            focusedBorder = Border(
-                border = BorderStroke(NuvioTheme.spacing.xxs, Color(0xFFF44336).copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(NuvioTheme.radii.sm)
-            )
-        ),
-        shape = CardDefaults.shape(shape = RoundedCornerShape(NuvioTheme.radii.sm)),
-        scale = CardDefaults.scale(focusedScale = 1.02f)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = NuvioTheme.spacing.sm),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.Logout,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = Color(0xFFF44336)
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = stringResource(R.string.account_sign_out),
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color(0xFFF44336),
-                fontWeight = FontWeight.Medium
-            )
-        }
     }
 }

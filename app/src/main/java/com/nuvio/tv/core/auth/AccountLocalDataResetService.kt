@@ -2,20 +2,23 @@ package com.nuvio.tv.core.auth
 
 import android.content.Context
 import android.util.Log
+import androidx.datastore.preferences.core.edit
+import com.nuvio.tv.core.proxy.LocalJsAddonHandler
 import com.nuvio.tv.core.sync.androidtv.AndroidTvChannelManager
 import com.nuvio.tv.core.profile.ProfileScopedCredentialStore
+import com.nuvio.tv.data.local.ContinueWatchingSnapshotStorage
 import com.nuvio.tv.data.local.ProfileDataStore
 import com.nuvio.tv.data.local.ProfileDataStoreFactory
-import com.nuvio.tv.data.local.ContinueWatchingSnapshotStorage
 import com.nuvio.tv.data.local.ProfileLockStateDataStore
+import com.nuvio.tv.data.local.backupAppearanceStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 private const val ACCOUNT_RESET_TAG = "AccountDataReset"
 
@@ -27,6 +30,7 @@ class AccountLocalDataResetService @Inject constructor(
     private val profileLockStateDataStore: ProfileLockStateDataStore,
     private val credentialStores: Set<@JvmSuppressWildcards ProfileScopedCredentialStore>,
     private val androidTvChannelManager: AndroidTvChannelManager,
+    private val localJsAddonHandler: LocalJsAddonHandler,
     private val snapshotStorage: ContinueWatchingSnapshotStorage = ContinueWatchingSnapshotStorage(context)
 ) {
     suspend fun clearAfterSignOut() = snapshotStorage.lifecycleMutex.withLock {
@@ -35,6 +39,10 @@ class AccountLocalDataResetService @Inject constructor(
                 .onFailure { Log.w(ACCOUNT_RESET_TAG, "Failed to clear Android TV channel data", it) }
             runCatching { snapshotStorage.clearAllProfiles() }
                 .onFailure { Log.w(ACCOUNT_RESET_TAG, "Failed to clear CW snapshots", it) }
+            runCatching { localJsAddonHandler.clearAllInstalledAddons() }
+                .onFailure { Log.w(ACCOUNT_RESET_TAG, "Failed to clear local JS addons", it) }
+            runCatching { context.backupAppearanceStore().edit { it.clear() } }
+                .onFailure { Log.w(ACCOUNT_RESET_TAG, "Failed to clear V2 appearance settings", it) }
             runCatching { profileDataStoreFactory.clearProfileScopedData() }
                 .onFailure { Log.w(ACCOUNT_RESET_TAG, "Failed to clear profile-scoped data", it) }
             runCatching { profileDataStore.clearAll() }

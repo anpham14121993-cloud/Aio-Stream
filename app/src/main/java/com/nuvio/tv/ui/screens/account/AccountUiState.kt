@@ -7,7 +7,8 @@ import com.nuvio.tv.domain.model.AuthState
 data class AccountConnectedStats(
     val addons: Int = 0,
     val library: Int = 0,
-    val watchProgress: Int = 0
+    val watchProgress: Int = 0,
+    val watchedItems: Int = 0
 )
 
 data class ProfileSyncStats(
@@ -31,13 +32,21 @@ data class SyncOverview(
 
 data class AccountUiState(
     val authState: AuthState = AuthState.Loading,
+    val accountCode: String = "",
+    val accountLabel: String = "",
+    val accountExpiresAt: Long? = null,
+    val lastSyncAtMs: Long = 0L,
+    val serverUrl: String = "",
     val isServerConfigured: Boolean = true,
-    val supportsEmailPassword: Boolean = true,
-    val supportsQrLogin: Boolean = true,
+    val supportsEmailPassword: Boolean = false,
+    val supportsQrLogin: Boolean = false,
     val isLoading: Boolean = false,
+    val isSyncing: Boolean = false,
     val isStatsLoading: Boolean = false,
+    val statusText: String? = null,
     val error: String? = null,
     val infoMessage: String? = null,
+    val revocationNotice: String? = null,
     val generatedSyncCode: String? = null,
     val syncClaimSuccess: Boolean = false,
     val linkedDevices: List<SupabaseLinkedDevice> = emptyList(),

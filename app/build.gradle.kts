@@ -204,6 +204,7 @@ android {
         buildConfigField("String", "GITHUB_REPO", "\"Aio-Stream\"")
         buildConfigField("String", "GITHUB_REPO_NEW_NAME", "\"Aio-Stream\"")
         buildConfigField("boolean", "UPDATE_CHECK_ENABLED", "true")
+        buildConfigField("String", "AIO_ADMIN_BASE_URL", buildConfigString(resolveLocalProperty(localProperties, "AIO_ADMIN_BASE_URL", "https://aiostream-admin.notthingp.workers.dev")))
     }
 
     flavorDimensions += "distribution"
@@ -574,11 +575,6 @@ dependencies {
     implementation(libs.zxing.core)
 
 
-    // Supabase
-    implementation(platform(libs.supabase.bom))
-    implementation(libs.supabase.auth)
-    implementation(libs.supabase.postgrest)
-    implementation(libs.supabase.storage)
     implementation(libs.ktor.client.okhttp)
 
     // Kotlinx Serialization

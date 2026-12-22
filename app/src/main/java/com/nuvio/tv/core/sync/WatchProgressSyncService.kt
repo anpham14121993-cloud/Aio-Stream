@@ -1,25 +1,26 @@
 package com.nuvio.tv.core.sync
 
 import android.util.Log
+import com.nuvio.tv.core.account.AioAccountApiClient
 import com.nuvio.tv.core.auth.AuthManager
 import com.nuvio.tv.core.logging.forLog
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.data.local.WatchProgressPreferences
 import com.nuvio.tv.data.mediaserver.ServerItemRef
-import com.nuvio.tv.data.remote.supabase.SupabaseWatchProgress
 import com.nuvio.tv.data.remote.supabase.SupabaseWatchProgressEvent
 import com.nuvio.tv.domain.model.WatchProgress
-import io.github.jan.supabase.postgrest.Postgrest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
-import kotlinx.serialization.json.add
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.addJsonObject
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -38,7 +39,7 @@ data class WatchProgressRemoteSyncResult(
 @Singleton
 class WatchProgressSyncService @Inject constructor(
     private val authManager: AuthManager,
-    private val postgrest: Postgrest,
+    private val apiClient: AioAccountApiClient,
     private val watchProgressPreferences: WatchProgressPreferences,
     private val profileManager: ProfileManager,
     private val syncClientIdentity: SyncClientIdentity,
@@ -70,33 +71,44 @@ class WatchProgressSyncService @Inject constructor(
     ): Boolean = true
 
     private suspend fun fetchDeltaCursor(profileId: Int): Long {
-        Log.d(TAG, "fetchDeltaCursor: requesting cursor for profile $profileId")
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-        }
-        return withJwtRefreshRetry {
-            postgrest.rpc("sync_get_watch_progress_delta_cursor", params).decodeAs<Long>()
-        }.also { cursor ->
+        if (!authManager.hasLiveSession()) throw IllegalStateException("No signed-in session for watch progress sync")
+        return apiClient.me().cursors.watchProgress.also { cursor ->
             Log.d(TAG, "fetchDeltaCursor: cursor=$cursor for profile $profileId")
         }
     }
 
     private suspend fun pullDeltaPage(profileId: Int, cursor: Long): List<SupabaseWatchProgressEvent> {
-        Log.d(TAG, "pullDeltaPage: requesting progress events after cursor $cursor for profile $profileId limit=$WATCH_PROGRESS_DELTA_PAGE_SIZE")
-        val params = buildJsonObject {
-            put("p_profile_id", profileId)
-            put("p_since_event_id", cursor)
-            put("p_limit", WATCH_PROGRESS_DELTA_PAGE_SIZE)
+        if (!authManager.hasLiveSession()) throw IllegalStateException("No signed-in session for watch progress sync")
+        val resp = apiClient.getWatchProgress(since = cursor, limit = WATCH_PROGRESS_DELTA_PAGE_SIZE)
+        return resp.events.mapNotNull { event ->
+            val key = event.contentKey.orEmpty().ifBlank { return@mapNotNull null }
+            val p = event.payload
+            SupabaseWatchProgressEvent(
+                eventId = event.eventId,
+                operation = event.op,
+                contentId = p?.get("content_id")?.jsonPrimitive?.contentOrNull,
+                contentType = p?.get("content_type")?.jsonPrimitive?.contentOrNull ?: "movie",
+                videoId = p?.get("video_id")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                season = p?.get("season")?.jsonPrimitive?.intOrNull,
+                episode = p?.get("episode")?.jsonPrimitive?.intOrNull,
+                position = p?.get("position")?.jsonPrimitive?.longOrNull ?: 0L,
+                duration = p?.get("duration")?.jsonPrimitive?.longOrNull ?: 0L,
+                lastWatched = p?.get("last_watched")?.jsonPrimitive?.longOrNull ?: event.createdAt,
+                progressKey = key
+            )
         }
-        return withJwtRefreshRetry {
-            postgrest.rpc("sync_pull_watch_progress_delta", params).decodeList<SupabaseWatchProgressEvent>()
-        }.also { events ->
-            val firstEvent = events.firstOrNull()?.eventId
-            val lastEvent = events.lastOrNull()?.eventId
-            val upserts = events.count { it.operation.equals(WATCH_PROGRESS_EVENT_UPSERT, ignoreCase = true) }
-            val deletes = events.count { it.operation.equals(WATCH_PROGRESS_EVENT_DELETE, ignoreCase = true) }
-            Log.d(TAG, "pullDeltaPage: received ${events.size} progress events for profile $profileId first=$firstEvent last=$lastEvent upserts=$upserts deletes=$deletes")
-        }
+    }
+
+    private fun progressPayload(key: String, progress: WatchProgress): JsonObject = buildJsonObject {
+        put("content_id", progress.contentId)
+        put("content_type", progress.contentType)
+        put("video_id", progress.videoId)
+        progress.season?.let { put("season", it) }
+        progress.episode?.let { put("episode", it) }
+        put("position", progress.position)
+        put("duration", progress.duration)
+        put("last_watched", progress.lastWatched)
+        put("progress_key", key)
     }
 
     suspend fun deleteFromRemote(
@@ -121,16 +133,12 @@ class WatchProgressSyncService @Inject constructor(
                 return Result.success(Unit)
             }
 
-            val params = buildJsonObject {
-                put("p_keys", buildJsonArray {
-                    distinctKeys.forEach { add(it) }
-                })
-                put("p_profile_id", profileId)
-                putSyncOriginClientId(syncClientIdentity)
-            }
-            withJwtRefreshRetry {
-                postgrest.rpc("sync_delete_watch_progress", params)
-            }
+            if (!authManager.hasLiveSession()) throw IllegalStateException("No signed-in session for watch progress sync")
+            apiClient.postWatchProgress(
+                upserts = emptyList(),
+                deletes = distinctKeys,
+                originClientId = syncClientIdentity.clientId
+            )
             mutationStore.acknowledgeProgressDeletes(distinctKeys, profileId)
             Log.d(TAG, "Deleted ${distinctKeys.size} watch progress entries from remote for profile $profileId")
             Result.success(Unit)
@@ -165,28 +173,12 @@ class WatchProgressSyncService @Inject constructor(
             }
 
             if (entries.isNotEmpty()) {
-                val params = buildJsonObject {
-                    put("p_entries", buildJsonArray {
-                        entries.forEach { (key, progress) ->
-                            addJsonObject {
-                                put("content_id", progress.contentId)
-                                put("content_type", progress.contentType)
-                                put("video_id", progress.videoId)
-                                progress.season?.let { put("season", it) }
-                                progress.episode?.let { put("episode", it) }
-                                put("position", progress.position)
-                                put("duration", progress.duration)
-                                put("last_watched", progress.lastWatched)
-                                put("progress_key", key)
-                            }
-                        }
-                    })
-                    put("p_profile_id", profileId)
-                    putSyncOriginClientId(syncClientIdentity)
-                }
-                withJwtRefreshRetry {
-                    postgrest.rpc("sync_push_watch_progress", params)
-                }
+                if (!authManager.hasLiveSession()) throw IllegalStateException("No signed-in session for watch progress sync")
+                apiClient.postWatchProgress(
+                    upserts = entries.map { (key, progress) -> key to progressPayload(key, progress) },
+                    deletes = emptyList(),
+                    originClientId = syncClientIdentity.clientId
+                )
             }
 
             mutationStore.acknowledgeProgressUpserts(rawEntries, profileId)
@@ -225,26 +217,12 @@ class WatchProgressSyncService @Inject constructor(
     ): Result<Unit> {
         if (ServerItemRef.isServerId(progress.contentId)) return Result.success(Unit)
         return try {
-            val params = buildJsonObject {
-                put("p_entries", buildJsonArray {
-                    addJsonObject {
-                        put("content_id", progress.contentId)
-                        put("content_type", progress.contentType)
-                        put("video_id", progress.videoId)
-                        progress.season?.let { put("season", it) }
-                        progress.episode?.let { put("episode", it) }
-                        put("position", progress.position)
-                        put("duration", progress.duration)
-                        put("last_watched", progress.lastWatched)
-                        put("progress_key", key)
-                    }
-                })
-                put("p_profile_id", profileId)
-                putSyncOriginClientId(syncClientIdentity)
-            }
-            withJwtRefreshRetry {
-                postgrest.rpc("sync_push_watch_progress", params)
-            }
+            if (!authManager.hasLiveSession()) throw IllegalStateException("No signed-in session for watch progress sync")
+            apiClient.postWatchProgress(
+                upserts = listOf(key to progressPayload(key, progress)),
+                deletes = emptyList(),
+                originClientId = syncClientIdentity.clientId
+            )
 
             mutationStore.acknowledgeProgressUpserts(mapOf(key to progress), profileId)
             Log.d(TAG, "Pushed single watch progress entry to remote for profile $profileId (key=$key)")
@@ -279,42 +257,28 @@ class WatchProgressSyncService @Inject constructor(
                 return@withContext Result.success(emptyList())
             }
 
-            val params = buildJsonObject {
-                put("p_profile_id", profileId)
-                if (sinceLastWatched != null) {
-                    put("p_since_last_watched", sinceLastWatched)
-                }
-                if (limit != null) {
-                    put("p_limit", limit)
-                }
-            }
-            val response = withJwtRefreshRetry {
-                postgrest.rpc("sync_pull_watch_progress", params)
-            }
-            val remote = response.decodeList<SupabaseWatchProgress>()
-
-            Log.d(TAG, "pullFromRemote: fetched ${remote.size} entries from Supabase via RPC for profile $profileId sinceLastWatched=$sinceLastWatched")
-
-            val pulled = remote.mapNotNull { entry ->
-            val cid: String? = entry.contentId
-            if (cid == null || cid.isBlank()) {
-                Log.w(TAG, "Dropping pulled entry with missing contentId (key=${entry.progressKey})")
-                return@mapNotNull null
-            }
-                entry.progressKey to WatchProgress(
+            if (!authManager.hasLiveSession()) throw IllegalStateException("No signed-in session for watch progress sync")
+            val response = apiClient.getWatchProgress(since = null)
+            val pulled = response.items.mapNotNull { entry ->
+                val key = entry.contentKey.orEmpty().ifBlank { return@mapNotNull null }
+                val p = entry.payload
+                val cid = p["content_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val lw = p["last_watched"]?.jsonPrimitive?.longOrNull ?: entry.updatedAt
+                if (sinceLastWatched != null && lw < sinceLastWatched) return@mapNotNull null
+                key to WatchProgress(
                     contentId = cid,
-                    contentType = entry.contentType,
+                    contentType = p["content_type"]?.jsonPrimitive?.contentOrNull ?: "movie",
                     name = "",
                     poster = null,
                     backdrop = null,
                     logo = null,
-                    videoId = entry.videoId,
-                    season = entry.season,
-                    episode = entry.episode,
+                    videoId = p["video_id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    season = p["season"]?.jsonPrimitive?.intOrNull,
+                    episode = p["episode"]?.jsonPrimitive?.intOrNull,
                     episodeTitle = null,
-                    position = entry.position,
-                    duration = entry.duration,
-                    lastWatched = entry.lastWatched,
+                    position = p["position"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    duration = p["duration"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    lastWatched = lw,
                     source = WatchProgress.SOURCE_LOCAL
                 )
             }

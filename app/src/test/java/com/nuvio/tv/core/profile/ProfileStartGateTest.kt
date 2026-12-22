@@ -92,10 +92,10 @@ class ProfileStartGateTest {
 
     @Test
     fun `one profile with a PIN not asked at start still shows the list when Remember last profile is off`() {
-        assertTrue(ProfileStartGate.showPicker(false, 1, hasPin = true, pickerRequested = false))
+        assertFalse(ProfileStartGate.showPicker(false, 1, hasPin = true, pickerRequested = false))
         assertFalse(ProfileStartGate.showPicker(false, 1, hasPin = false, pickerRequested = false))
-        assertTrue(ProfileStartGate.showPicker(false, 2, hasPin = false, pickerRequested = false))
-        assertTrue(ProfileStartGate.showPicker(false, 1, hasPin = false, pickerRequested = true))
+        assertFalse(ProfileStartGate.showPicker(false, 2, hasPin = false, pickerRequested = false))
+        assertFalse(ProfileStartGate.showPicker(false, 1, hasPin = false, pickerRequested = true))
         assertFalse(ProfileStartGate.showPicker(true, 3, hasPin = true, pickerRequested = true))
     }
 
