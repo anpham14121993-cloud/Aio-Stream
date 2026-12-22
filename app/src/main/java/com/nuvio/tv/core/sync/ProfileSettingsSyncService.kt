@@ -228,16 +228,55 @@ private val credentialProfileSettingsKeys = mapOf(
     )
 )
 
+internal val adminSyncablePlayerProfileSettingsKeys = setOf(
+    "night_mode",
+    "decoder_priority",
+    "downmix_enabled",
+    "audio_output_channels",
+    "maintain_original_audio_on_downmix",
+    "remember_audio_delay_per_device",
+    "subtitle_preferred_language",
+    "subtitle_secondary_language",
+    "subtitle_tertiary_language",
+    "subtitle_use_forced_subtitles",
+    "subtitle_show_only_preferred_languages",
+    "addon_subtitles_enabled",
+    "subtitle_prefer_addon",
+    "subtitle_strip_sdh",
+    "subtitle_organization_mode",
+    "subtitle_font",
+    "subtitle_size",
+    "subtitle_bitmap_size",
+    "subtitle_vertical_offset",
+    "subtitle_bold",
+    "subtitle_text_color",
+    "subtitle_background_color",
+    "subtitle_outline_enabled",
+    "subtitle_outline_color",
+    "subtitle_outline_width",
+    "subtitle_edge_style",
+    "subtitle_outline_size",
+    "subtitle_shadow_enabled",
+    "subtitle_shadow_opacity",
+    "subtitle_shadow_size",
+    "subtitle_hdr_style_enabled",
+    "subtitle_hdr_text_color",
+    "subtitle_hdr_brightness",
+    "subtitle_hdr_dim_player_controls",
+    "use_libass"
+)
+
 internal fun shouldExcludePreferenceFromProfileSettingsSync(feature: String, keyName: String): Boolean {
     return when {
         feature == "layout_settings" && keyName in catalogKeysExcludedFromProfileSettingsBlob -> true
         feature == "layout_settings" && keyName in localOnlyLayoutProfileSettingsKeys -> true
         feature == "layout_settings" && keyName == "search_discover_enabled" -> true
-        feature == PLAYER_SETTINGS_FEATURE && (
-            keyName in localOnlyPlayerProfileSettingsKeys ||
-                keyName in accountSyncExcludedSubtitleProfileSettingsKeys ||
-                keyName.startsWith("subtitle_")
-            ) -> true
+        feature == PLAYER_SETTINGS_FEATURE &&
+            keyName !in adminSyncablePlayerProfileSettingsKeys && (
+                keyName in localOnlyPlayerProfileSettingsKeys ||
+                    keyName in accountSyncExcludedSubtitleProfileSettingsKeys ||
+                    keyName.startsWith("subtitle_")
+                ) -> true
         feature == "trailer_settings" && keyName in localOnlyTrailerProfileSettingsKeys -> true
         keyName in credentialProfileSettingsKeys[feature].orEmpty() -> true
         else -> false
@@ -749,12 +788,13 @@ class ProfileSettingsSyncService @Inject constructor(
     ): Map<Preferences.Key<*>, Any> {
         val keyNames = when (feature) {
             "layout_settings" -> catalogKeysExcludedFromProfileSettingsBlob + localOnlyLayoutProfileSettingsKeys
-            PLAYER_SETTINGS_FEATURE ->
+            PLAYER_SETTINGS_FEATURE -> (
                 localOnlyPlayerProfileSettingsKeys +
                     accountSyncExcludedSubtitleProfileSettingsKeys +
                     mutablePrefs.asMap().keys.mapNotNull { key ->
                         key.name.takeIf { it.startsWith("subtitle_") }
                     }
+            ) - adminSyncablePlayerProfileSettingsKeys
             "trailer_settings" -> localOnlyTrailerProfileSettingsKeys
             else -> credentialProfileSettingsKeys[feature].orEmpty()
         }

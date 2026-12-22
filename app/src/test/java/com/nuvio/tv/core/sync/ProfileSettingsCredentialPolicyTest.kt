@@ -47,7 +47,7 @@ class ProfileSettingsCredentialPolicyTest {
             "migration_back_buffer_budget_done",
             "inject_hdr10_metadata_on_strip",
         ).forEach { assertTrue(it, shouldExcludePreferenceFromProfileSettingsSync("player_settings", it)) }
-        assertTrue(shouldExcludePreferenceFromProfileSettingsSync("player_settings", "subtitle_preferred_language"))
+        assertFalse(shouldExcludePreferenceFromProfileSettingsSync("player_settings", "subtitle_preferred_language"))
         assertFalse(shouldExcludePreferenceFromProfileSettingsSync("player_settings", "player_chapters_enabled"))
     }
 
@@ -97,30 +97,25 @@ class ProfileSettingsCredentialPolicyTest {
     }
 
     @Test
-    fun `all subtitle settings stay device local across phone tablet and tv`() {
+    fun `portable audio and subtitle settings sync while device specific keys stay local`() {
         listOf(
             "subtitle_preferred_language",
             "subtitle_secondary_language",
             "subtitle_tertiary_language",
-            "subtitle_preferred_language_before_off",
             "subtitle_use_forced_subtitles",
             "subtitle_show_only_preferred_languages",
             "addon_subtitles_enabled",
             "subtitle_prefer_addon",
             "subtitle_strip_sdh",
             "subtitle_organization_mode",
-            "subtitle_font_id",
             "subtitle_font",
             "subtitle_size",
-            "subtitle_bitmap_size",
             "subtitle_vertical_offset",
             "subtitle_bold",
             "subtitle_text_color",
             "subtitle_background_color",
             "subtitle_outline_enabled",
             "subtitle_outline_color",
-            "subtitle_outline_width",
-            "subtitle_edge_style",
             "subtitle_outline_size",
             "subtitle_shadow_enabled",
             "subtitle_shadow_opacity",
@@ -128,8 +123,20 @@ class ProfileSettingsCredentialPolicyTest {
             "subtitle_hdr_style_enabled",
             "subtitle_hdr_text_color",
             "subtitle_hdr_brightness",
-            "subtitle_hdr_dim_player_controls",
             "use_libass",
+            "night_mode",
+            "decoder_priority",
+            "downmix_enabled",
+            "audio_output_channels",
+            "maintain_original_audio_on_downmix",
+            "remember_audio_delay_per_device"
+        ).forEach { key ->
+            assertFalse(key, shouldExcludePreferenceFromProfileSettingsSync("player_settings", key))
+        }
+
+        listOf(
+            "subtitle_font_id",
+            "subtitle_preferred_language_before_off",
             "libass_render_type",
             "libass_render_mode",
             "libass_render_scale",
