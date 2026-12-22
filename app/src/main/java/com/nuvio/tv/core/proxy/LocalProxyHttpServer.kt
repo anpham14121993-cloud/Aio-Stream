@@ -566,35 +566,63 @@ class LocalProxyHttpServer(
             }
         }
 
-        fun fetchUpstreamRange(url: String, relStart: Long, relEnd: Long): Response? {
+        fun fetchUpstreamSliceBytes(url: String, relStart: Long, relEnd: Long): ByteArray? {
+            val expectedLen = (relEnd - relStart + 1L).coerceAtLeast(0L)
+            if (expectedLen <= 0L) return ByteArray(0)
             val reqHeaders = mergeRequestHeaders(
                 baseHeaders,
                 refererOverride = "https://abysscdn.com/",
                 extra = mapOf("Range" to "bytes=$relStart-$relEnd")
             )
-            var lastError: IOException? = null
             for (attempt in 1..3) {
                 try {
                     val (resp, _) = executeWithRedirects(url, reqHeaders, isHead = false)
-                    if (resp.isSuccessful) {
-                        return resp
+                    resp.use { r ->
+                        if (r.isSuccessful) {
+                            val bodyStream = r.body?.byteStream() ?: return null
+                            if (r.code == 200 && relStart > 0L) {
+                                skipFully(bodyStream, relStart)
+                            }
+                            val baos = java.io.ByteArrayOutputStream(minOf(expectedLen, 4L * 1024L * 1024L).toInt())
+                            val buf = ByteArray(64 * 1024)
+                            var remaining = expectedLen
+                            while (remaining > 0L) {
+                                val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                                val n = bodyStream.read(buf, 0, toRead)
+                                if (n < 0) break
+                                if (n == 0) continue
+                                baos.write(buf, 0, n)
+                                remaining -= n.toLong()
+                            }
+                            val bytes = baos.toByteArray()
+                            if (bytes.size.toLong() == expectedLen) {
+                                return bytes
+                            }
+                        } else if (r.code in 400..499 && r.code != 408 && r.code != 429) {
+                            return null
+                        }
                     }
-                    val code = resp.code
-                    resp.close()
-                    if (code in 400..499 && code != 408 && code != 429) {
-                        return null
-                    }
-                } catch (e: IOException) {
-                    lastError = e
+                } catch (_: IOException) {
+                    // Retry transient upstream errors before touching client socket
                 }
                 if (attempt < 3) {
                     runCatching { Thread.sleep(150L * attempt) }
                 }
             }
-            if (lastError != null && !headersWritten) {
-                throw lastError
-            }
             return null
+        }
+
+        fun writeBufferedSlice(data: ByteArray, offset: Int, len: Int) {
+            var posOff = offset
+            var rem = len
+            while (rem > 0) {
+                val n = minOf(64 * 1024, rem)
+                output.write(data, posOff, n)
+                bytesServedCounter.addAndGet(n.toLong())
+                flushTracker.onBytesWritten(n)
+                posOff += n
+                rem -= n
+            }
         }
 
         fun getOrFetchDecryptedHead(headUrl: String, headLimit: Long, keyString: String): ByteArray? {
@@ -603,36 +631,11 @@ class LocalProxyHttpServer(
                 session.cachedAbyssHead64k?.let { return it }
                 val headEnd = minOf(AbyssCdnCrypto.HEAD_ENCRYPT_BYTES.toLong() - 1L, headLimit - 1L)
                 if (headEnd < 0L) return null
-                val resp = fetchUpstreamRange(headUrl, 0L, headEnd) ?: return null
-                val raw = resp.use { it.body?.bytes() } ?: return null
+                val raw = fetchUpstreamSliceBytes(headUrl, 0L, headEnd) ?: return null
                 if (raw.isEmpty()) return null
                 val decrypted = AbyssCdnCrypto.decryptFirst64K(raw, keyString)
                 session.cachedAbyssHead64k = decrypted
                 return decrypted
-            }
-        }
-
-        fun streamResponseSlice(resp: Response, relStart: Long, expectedLen: Long): Long {
-            resp.use { r ->
-                val bodyStream = r.body?.byteStream() ?: throw IOException("Empty upstream body")
-                if (r.code == 200 && relStart > 0L) {
-                    skipFully(bodyStream, relStart)
-                }
-                val buf = ByteArray(64 * 1024)
-                var remaining = expectedLen
-                var copied = 0L
-                while (remaining > 0L) {
-                    val toRead = minOf(buf.size.toLong(), remaining).toInt()
-                    val n = bodyStream.read(buf, 0, toRead)
-                    if (n < 0) break
-                    if (n == 0) continue
-                    output.write(buf, 0, n)
-                    bytesServedCounter.addAndGet(n.toLong())
-                    flushTracker.onBytesWritten(n)
-                    copied += n.toLong()
-                    remaining -= n.toLong()
-                }
-                return copied
             }
         }
 
@@ -651,9 +654,7 @@ class LocalProxyHttpServer(
                     if (sliceEnd >= sliceStart) {
                         ensureHeadersWritten()
                         val len = sliceEnd - sliceStart + 1
-                        output.write(head, sliceStart, len)
-                        bytesServedCounter.addAndGet(len.toLong())
-                        flushTracker.onBytesWritten(len)
+                        writeBufferedSlice(head, sliceStart, len)
                         totalWritten += len.toLong()
                         pos += len.toLong()
                     }
@@ -663,22 +664,22 @@ class LocalProxyHttpServer(
                     val partStartByte = partIdx * partSize
                     val partEndByte = minOf(totalSize - 1L, partStartByte + partSize - 1L)
                     val segEnd = minOf(end, partEndByte)
+                    // Fetch in <= 2MB slices so upstream sockets never stay open across ExoPlayer buffer-full pauses
+                    val sliceEnd = minOf(segEnd, pos + AbyssCdnCrypto.DEFAULT_CHUNK_BYTES - 1L)
                     val relStart = pos - partStartByte
-                    val relEnd = segEnd - partStartByte
-                    val expectedLen = segEnd - pos + 1L
+                    val relSliceEnd = sliceEnd - partStartByte
                     val partUrl = AbyssCdnCrypto.buildR2PartUrl(baseUrl, partIdx)
-                    val resp = fetchUpstreamRange(partUrl, relStart, relEnd)
-                    if (resp == null) {
+                    val sliceBytes = fetchUpstreamSliceBytes(partUrl, relStart, relSliceEnd)
+                    if (sliceBytes == null) {
                         if (!headersWritten) {
                             return sendTextError(output, 502, "Bad Gateway", "Failed to load AbyssCDN R2 part $partIdx", wantKeepAlive)
                         }
                         break
                     }
                     ensureHeadersWritten()
-                    val copied = streamResponseSlice(resp, relStart, expectedLen)
-                    totalWritten += copied
-                    pos += copied
-                    if (copied < expectedLen) break
+                    writeBufferedSlice(sliceBytes, 0, sliceBytes.size)
+                    totalWritten += sliceBytes.size.toLong()
+                    pos += sliceBytes.size.toLong()
                 }
             } else {
                 // Chunk 2MB Edge-CDN + optional fristDatas (12-24MB CDN head)
@@ -726,9 +727,79 @@ class LocalProxyHttpServer(
                     return null
                 }
 
-                // Serve head bytes [0..fdSize-1] from fristDatas CDN when available; fall back seamlessly to Chunk2MB on error
+                // Direct-streams the first uncached chunk immediately so ExoPlayer receives 206 + bytes right away
+                // (prevents ParallelRangeDataSource HEDGE_WINDOW_MS 2s stall restarts during cold 2MB fetches).
+                fun streamAndCacheChunk(partIdx: Long, relStart: Int, expectedLen: Int): Int {
+                    val chunkUrl = AbyssCdnCrypto.buildChunkUrl(baseUrl, md5Id, resId, totalSize, chunkSize, partIdx)
+                    val reqHeaders = mergeRequestHeaders(
+                        baseHeaders,
+                        refererOverride = "https://abysscdn.com/"
+                    )
+                    val relEndExclusive = relStart.toLong() + expectedLen.toLong()
+                    for (attempt in 1..3) {
+                        var wroteAnyToClient = false
+                        var writtenToClient = 0
+                        try {
+                            val (resp, _) = executeWithRedirects(chunkUrl, reqHeaders, isHead = false)
+                            resp.use { r ->
+                                if (!r.isSuccessful) {
+                                    if (r.code in 400..499 && r.code != 408 && r.code != 429) {
+                                        return -1
+                                    }
+                                    return@use
+                                }
+                                val bodyStream = r.body?.byteStream() ?: return@use
+                                val baos = java.io.ByteArrayOutputStream(minOf(chunkSize, 4L * 1024L * 1024L).toInt())
+                                val buf = ByteArray(32 * 1024)
+                                var chunkOffset = 0L
+                                while (true) {
+                                    val n = bodyStream.read(buf)
+                                    if (n < 0) break
+                                    if (n == 0) continue
+                                    baos.write(buf, 0, n)
+                                    val blockStart = chunkOffset
+                                    val blockEndExclusive = chunkOffset + n.toLong()
+                                    val overlapStart = maxOf(blockStart, relStart.toLong())
+                                    val overlapEnd = minOf(blockEndExclusive, relEndExclusive)
+                                    if (overlapEnd > overlapStart) {
+                                        val off = (overlapStart - blockStart).toInt()
+                                        val len = (overlapEnd - overlapStart).toInt()
+                                        try {
+                                            ensureHeadersWritten()
+                                            output.write(buf, off, len)
+                                            bytesServedCounter.addAndGet(len.toLong())
+                                            flushTracker.onBytesWritten(len)
+                                        } catch (clientErr: IOException) {
+                                            // Downstream socket closed — abort immediately without retrying upstream
+                                            throw clientErr
+                                        }
+                                        wroteAnyToClient = true
+                                        writtenToClient += len
+                                    }
+                                    chunkOffset = blockEndExclusive
+                                }
+                                val fullBytes = baos.toByteArray()
+                                if (fullBytes.isNotEmpty()) {
+                                    prefetcher.putCompleted(partIdx, fullBytes)
+                                }
+                                if (wroteAnyToClient) {
+                                    return writtenToClient
+                                }
+                            }
+                        } catch (e: IOException) {
+                            if (headersWritten || wroteAnyToClient) {
+                                throw e
+                            }
+                        }
+                        if (attempt < 3) {
+                            runCatching { Thread.sleep(150L * attempt) }
+                        }
+                    }
+                    return -1
+                }
+
+                // Serve head bytes [0..fdSize-1] from fristDatas CDN in <= 2MB slices; fall back seamlessly to Chunk2MB on error
                 if (fdUrl != null && fdSize > 0L && pos < fdSize) {
-                    // Proactively warm-prefetch the first 6 chunks right after fristDatas once playback moves past the initial 256KB probe
                     val pool = laneExecutor
                     if (pool != null && fdSize < totalSize && end >= 262_144L && session.abyssWarmStarted.compareAndSet(false, true)) {
                         val firstPostFdPart = fdSize / chunkSize
@@ -750,9 +821,7 @@ class LocalProxyHttpServer(
                             if (sliceEnd >= sliceStart) {
                                 ensureHeadersWritten()
                                 val len = sliceEnd - sliceStart + 1
-                                output.write(head, sliceStart, len)
-                                bytesServedCounter.addAndGet(len.toLong())
-                                flushTracker.onBytesWritten(len)
+                                writeBufferedSlice(head, sliceStart, len)
                                 totalWritten += len.toLong()
                                 pos += len.toLong()
                             }
@@ -760,19 +829,21 @@ class LocalProxyHttpServer(
                             fdActive = false
                         }
                     }
-                    if (fdActive && pos <= fdEnd) {
-                        val expectedLen = fdEnd - pos + 1L
-                        val fdResp = fetchUpstreamRange(fdUrl, pos, fdEnd)
-                        if (fdResp != null) {
-                            ensureHeadersWritten()
-                            val copied = streamResponseSlice(fdResp, pos, expectedLen)
-                            totalWritten += copied
-                            pos += copied
+                    while (fdActive && pos <= fdEnd) {
+                        val sliceEnd = minOf(fdEnd, pos + AbyssCdnCrypto.DEFAULT_CHUNK_BYTES - 1L)
+                        val sliceBytes = fetchUpstreamSliceBytes(fdUrl, pos, sliceEnd)
+                        if (sliceBytes == null) {
+                            // Fall through seamlessly to Chunk 2MB at the exact current offset `pos`
+                            break
                         }
+                        ensureHeadersWritten()
+                        writeBufferedSlice(sliceBytes, 0, sliceBytes.size)
+                        totalWritten += sliceBytes.size.toLong()
+                        pos += sliceBytes.size.toLong()
                     }
                 }
 
-                // Serve remaining bytes via parallel 10-lane 2MB Cloudflare CDN chunk prefetcher
+                // Serve remaining bytes via zero-silence direct streaming (on cold head) + parallel 2MB chunk prefetcher
                 val workerPool = laneExecutor
                 while (pos <= end) {
                     val partIdx = pos / chunkSize
@@ -781,6 +852,43 @@ class LocalProxyHttpServer(
                     val segEnd = minOf(end, partEndByte)
                     val relStart = (pos - partStartByte).toInt()
                     val expectedLen = (segEnd - pos + 1L).toInt()
+
+                    val cachedBytes = prefetcher.getIfReady(partIdx)
+                    if (cachedBytes != null && relStart < cachedBytes.size) {
+                        if (workerPool != null) {
+                            prefetcher.warmAhead(
+                                startPart = partIdx + 1L,
+                                count = AbyssChunkPrefetcher.DEFAULT_PREFETCH_AHEAD,
+                                executor = workerPool,
+                                fetcher = { p -> fetchFullChunk(p) }
+                            )
+                        }
+                        ensureHeadersWritten()
+                        val avail = minOf(expectedLen, cachedBytes.size - relStart)
+                        writeBufferedSlice(cachedBytes, relStart, avail)
+                        totalWritten += avail.toLong()
+                        pos += avail.toLong()
+                        if (avail < expectedLen) break
+                        continue
+                    }
+
+                    if (!headersWritten) {
+                        if (workerPool != null) {
+                            prefetcher.warmAhead(
+                                startPart = partIdx + 1L,
+                                count = AbyssChunkPrefetcher.DEFAULT_PREFETCH_AHEAD,
+                                executor = workerPool,
+                                fetcher = { p -> fetchFullChunk(p) }
+                            )
+                        }
+                        val streamed = streamAndCacheChunk(partIdx, relStart, expectedLen)
+                        if (streamed >= 0) {
+                            totalWritten += streamed.toLong()
+                            pos += streamed.toLong()
+                            if (streamed < expectedLen) break
+                            continue
+                        }
+                    }
 
                     var chunkBytes = if (workerPool != null) {
                         prefetcher.getChunk(partIdx, workerPool) { p -> fetchFullChunk(p) }
@@ -799,9 +907,7 @@ class LocalProxyHttpServer(
                     }
                     ensureHeadersWritten()
                     val avail = minOf(expectedLen, chunkBytes.size - relStart)
-                    output.write(chunkBytes, relStart, avail)
-                    bytesServedCounter.addAndGet(avail.toLong())
-                    flushTracker.onBytesWritten(avail)
+                    writeBufferedSlice(chunkBytes, relStart, avail)
                     totalWritten += avail.toLong()
                     pos += avail.toLong()
                     if (avail < expectedLen) break

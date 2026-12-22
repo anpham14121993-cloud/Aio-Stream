@@ -1368,6 +1368,119 @@ class LocalProxyHttpServerTest {
     }
 
     @Test
+    fun abyssCdnFallsBackFromBrokenFdMidStreamAndStreamsFirstUncachedChunkImmediately() {
+        val chunkSize = 64 * 1024
+        val numChunks = 4
+        val fdSize = 2 * chunkSize
+        val totalLen = numChunks * chunkSize
+        val md5Id = "77665544"
+        val resId = 5
+        val plain = ByteArray(totalLen) { idx -> ((idx * 37 + 19) and 0xFF).toByte() }
+        "ftypisom".toByteArray(StandardCharsets.US_ASCII).copyInto(plain, destinationOffset = 4)
+
+        val fdFilename = "broken_fd_test.262144.5.fd"
+        val fdKey = AbyssCdnCrypto.md5Utf8Hex(fdFilename).toByteArray(StandardCharsets.US_ASCII)
+        val cipher = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding")
+        cipher.init(
+            javax.crypto.Cipher.ENCRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(fdKey, "AES"),
+            javax.crypto.spec.IvParameterSpec(fdKey.copyOfRange(0, 16))
+        )
+        val fdData = plain.copyOfRange(0, fdSize)
+        cipher.doFinal(fdData.copyOfRange(0, AbyssCdnCrypto.HEAD_ENCRYPT_BYTES))
+            .copyInto(fdData, destinationOffset = 0)
+
+        val expectedChunkPaths = (0 until numChunks).associate { pIdx ->
+            val enc = AbyssCdnCrypto.encryptSoraPath(
+                "/mp4/$md5Id/$resId/$totalLen/$chunkSize/$pIdx",
+                totalLen.toLong()
+            )
+            "/sora/$totalLen/$enc" to plain.copyOfRange(pIdx * chunkSize, (pIdx + 1) * chunkSize)
+        }
+
+        upstream.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val p = request.path.orEmpty()
+                if (p == "/fd/$fdFilename") {
+                    val range = request.getHeader("Range").orEmpty()
+                    // Head [0..65535] succeeds; second half [65536..131071] fails with HTTP 500
+                    return if (range == "bytes=0-65535") {
+                        serveRangedBytes(request, fdData, "application/octet-stream")
+                    } else {
+                        MockResponse().setResponseCode(500)
+                    }
+                }
+                val chunkBytes = expectedChunkPaths[p] ?: return MockResponse().setResponseCode(404)
+                return MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Content-Type", "application/octet-stream")
+                    .setBody(Buffer().write(chunkBytes))
+            }
+        }
+
+        val origin = upstream.url("/").toString().trimEnd('/')
+        val session = server.registerSession(
+            originalUrl = upstream.url("/fallback/brokenfd").toString(),
+            targetUrl = upstream.url("/fallback/brokenfd").toString(),
+            mode = LocalProxyMode.ABYSS_CDN,
+            headers = mapOf("Referer" to "https://abysscdn.com/"),
+            hints = LocalProxyHints(
+                enabled = true,
+                mode = "abyss-cdn",
+                abyssType = "chunk",
+                totalSize = totalLen.toLong(),
+                partSize = chunkSize.toLong(),
+                baseUrl = origin,
+                abyssMd5Id = md5Id,
+                abyssResId = resId,
+                firstDataUrl = "$origin/fd/$fdFilename",
+                firstDataSize = fdSize.toLong(),
+                contentType = "video/mp4"
+            )
+        )
+        val mediaUrl = server.buildSessionEntryUrl(session, "media")
+
+        // 1. Full GET must recover seamlessly at byte 65536 from broken fdUrl -> Chunk 2MB
+        client.newCall(Request.Builder().url(mediaUrl).get().build()).execute().use { resp ->
+            assertEquals(200, resp.code)
+            assertArrayEquals(plain, resp.body!!.bytes())
+        }
+
+        // 2. Cold uncached mid-file Range starting at chunk 2 (direct streaming + cache fill)
+        val coldSession = server.registerSession(
+            originalUrl = upstream.url("/fallback/coldstream").toString(),
+            targetUrl = upstream.url("/fallback/coldstream").toString(),
+            mode = LocalProxyMode.ABYSS_CDN,
+            headers = mapOf("Referer" to "https://abysscdn.com/"),
+            hints = LocalProxyHints(
+                enabled = true,
+                mode = "abyss-cdn",
+                abyssType = "chunk",
+                totalSize = totalLen.toLong(),
+                partSize = chunkSize.toLong(),
+                baseUrl = origin,
+                abyssMd5Id = md5Id,
+                abyssResId = resId,
+                contentType = "video/mp4"
+            )
+        )
+        val coldUrl = server.buildSessionEntryUrl(coldSession, "media")
+        val start = 2 * chunkSize + 1234
+        val end = 3 * chunkSize + 5678
+        client.newCall(
+            Request.Builder().url(coldUrl).addHeader("Range", "bytes=$start-$end").get().build()
+        ).execute().use { resp ->
+            assertEquals(206, resp.code)
+            assertArrayEquals(plain.copyOfRange(start, end + 1), resp.body!!.bytes())
+        }
+        // Subsequent request to the same chunk 2 should hit the newly filled cache cleanly
+        assertArrayEquals(
+            plain.copyOfRange(2 * chunkSize, 3 * chunkSize),
+            coldSession.abyssPrefetcher?.getIfReady(2L)
+        )
+    }
+
+    @Test
     fun disguisedFmp4SeekSlicesCleanlyEvenWhenUpstreamIgnoresRangeAndHas0x47TailPairs() {
         val pngHeader = byteArrayOf(
             0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,

@@ -175,6 +175,32 @@ internal class AbyssChunkPrefetcher(
     }
 
     /**
+     * Returns completed cached bytes for [partIdx] immediately if available, else `null`.
+     */
+    fun getIfReady(partIdx: Long): ByteArray? {
+        if (closed || partIdx < 0L || partIdx >= totalChunks) return null
+        val fut = chunks[partIdx] ?: return null
+        if (!fut.isDone || fut.isCancelled) return null
+        return fut.getNow(null)?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * Stores already-downloaded full chunk bytes into the bounded cache without blocking.
+     */
+    fun putCompleted(partIdx: Long, data: ByteArray) {
+        if (closed || partIdx < 0L || partIdx >= totalChunks || data.isEmpty()) return
+        val completed = CompletableFuture.completedFuture<ByteArray?>(data)
+        chunks.compute(partIdx) { _, existing ->
+            if (existing != null && existing.isDone && !existing.isCancelled && existing.getNow(null)?.isNotEmpty() == true) {
+                existing
+            } else {
+                completed
+            }
+        }
+        evictSafely(partIdx)
+    }
+
+    /**
      * Returns the full bytes of chunk [partIdx], pinning it against eviction while awaited,
      * deduplicating in-flight downloads, and scheduling up to [prefetchAhead] upcoming chunks
      * concurrently in the background.

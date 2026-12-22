@@ -563,10 +563,14 @@ class StreamScreenViewModel @Inject constructor(
             }
 
             if (!autoPlayHandledForSession && playerSettings.streamReuseLastLinkEnabled) {
-                val cached = streamLinkCacheDataStore.getValid(
+                val rawCached = streamLinkCacheDataStore.getValid(
                     contentKey = streamCacheKey,
                     maxAgeMs = playerSettings.streamReuseLastLinkCacheHours * 60L * 60L * 1000L
                 )
+                val cached = rawCached?.takeUnless { entry ->
+                    entry.url.contains("/sora/", ignoreCase = true) &&
+                        com.nuvio.tv.core.proxy.LocalProxyHintsStore.get(entry.url) == null
+                }
                 if (cached != null) {
                     autoPlayHandledForSession = true
                     resolvedAutoPlayTarget = true
@@ -1746,8 +1750,11 @@ class StreamScreenViewModel @Inject constructor(
         }
         StreamSidecarSubtitles.set(playbackUrlFor(playbackInfo), stream.subtitles)
 
+        val requiresLocalProxyHints = localProxyHints?.resolvedMode().let {
+            it != null && it != com.nuvio.tv.domain.model.LocalProxyMode.NONE
+        }
         val url = playbackInfo.url
-        if (saveLastLink && !url.isNullOrBlank() && !playbackInfo.isExternal) {
+        if (saveLastLink && !requiresLocalProxyHints && !url.isNullOrBlank() && !playbackInfo.isExternal) {
             pendingCacheSaveJob = viewModelScope.launch {
                 streamLinkCacheDataStore.save(
                     contentKey = streamCacheKey,
