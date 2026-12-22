@@ -588,7 +588,7 @@ data class PlayerSettings(
         fun maxParallelConnectionCount(nativeMemory: Boolean): Int =
             if (nativeMemory) MAX_PARALLEL_CONNECTION_COUNT_NATIVE_MEMORY else MAX_PARALLEL_CONNECTION_COUNT
         const val DEFAULT_ENABLE_HTTP2 = false
-        const val DEFAULT_NUVIO_PERFORMANCE_MODE_ENABLED = false
+        const val DEFAULT_NUVIO_PERFORMANCE_MODE_ENABLED = true
         const val DEFAULT_LOCAL_PROXY_ENABLED = true
         const val DEFAULT_LOCAL_PROXY_HEADERS_ENABLED = true
     }
@@ -1124,6 +1124,7 @@ class PlayerSettingsDataStore @Inject constructor(
     private val migrationAllowLargeTargetBufferOffDoneKey = booleanPreferencesKey("migration_allow_large_target_buffer_off_done")
     private val migrationBufferBudgetManagedExoDoneKey = booleanPreferencesKey("migration_buffer_budget_managed_exo_done")
     private val migrationVodCacheBackBufferZeroedDoneKey = booleanPreferencesKey("migration_vod_cache_back_buffer_zeroed_done")
+    private val migrationAioNativeMemoryDefaultOnDoneKey = booleanPreferencesKey("migration_aio_native_memory_default_on_done")
     init {
         com.nuvio.tv.core.stream.StreamPrefetchCache.bindProfile { profileManager.activeProfileId.value }
         ioScope.launch {
@@ -1291,6 +1292,13 @@ class PlayerSettingsDataStore @Inject constructor(
                     prefs[migrationBufferBudgetManagedExoDoneKey] = true
                 }
                 prefs[migrationVodCacheBackBufferZeroedDoneKey] = true
+                if (prefs.typed(migrationAioNativeMemoryDefaultOnDoneKey) != true) {
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                        prefs[nuvioPerformanceModeEnabledKey] = true
+                    }
+                    prefs[autoSpeedupEnabledKey] = true
+                    prefs[migrationAioNativeMemoryDefaultOnDoneKey] = true
+                }
                 // The HDR subtitle style started out as part of "Dim controls in HDR": it is copied once, then set apart.
                 if (prefs.typed(subtitleHdrStyleEnabledKey) == null) {
                     prefs[subtitleHdrStyleEnabledKey] = prefs.typed(dimHdrOverlaysKey) ?: false
@@ -2945,7 +2953,7 @@ class PlayerSettingsDataStore @Inject constructor(
         store().edit { prefs ->
             // Native exo installs its own buffer profile when it is turned on, so resetting to the
             // exo custom values here would leave the mode running on settings it never chose.
-            val nativeEnabled = prefs.typed(nuvioPerformanceModeEnabledKey) ?: false
+            val nativeEnabled = isNativeMemoryActive(prefs)
             prefs[minBufferMsKey] = BufferSettings.DEFAULT_MIN_BUFFER_MS
             prefs[maxBufferMsKey] = BufferSettings.DEFAULT_MAX_BUFFER_MS
             prefs[bufferForPlaybackMsKey] = BufferSettings.DEFAULT_BUFFER_FOR_PLAYBACK_MS
@@ -2970,6 +2978,7 @@ class PlayerSettingsDataStore @Inject constructor(
 
     suspend fun resetNetworkSettingsToDefaults() {
         store().edit { prefs ->
+            prefs[autoSpeedupEnabledKey] = true
             prefs[useParallelConnectionsKey] = PlayerSettings.DEFAULT_USE_PARALLEL_CONNECTIONS
             prefs.remove(parallelConnectionCountKey)
             prefs[parallelChunkSizeKbKey] = PlayerSettings.DEFAULT_PARALLEL_CHUNK_SIZE_KB

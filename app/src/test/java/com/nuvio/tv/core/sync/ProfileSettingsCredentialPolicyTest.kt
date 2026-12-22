@@ -129,7 +129,18 @@ class ProfileSettingsCredentialPolicyTest {
             "downmix_enabled",
             "audio_output_channels",
             "maintain_original_audio_on_downmix",
-            "remember_audio_delay_per_device",
+            "remember_audio_delay_per_device"
+        ).forEach { key ->
+            assertFalse(key, shouldExcludePreferenceFromProfileSettingsSync("player_settings", key))
+        }
+
+        listOf(
+            "subtitle_font_id",
+            "subtitle_preferred_language_before_off",
+            "libass_render_type",
+            "libass_render_mode",
+            "libass_render_scale",
+            "external_player_forward_subtitles",
             "nuvio_performance_mode_enabled",
             "buffer_engine_enabled",
             "min_buffer_ms",
@@ -149,18 +160,7 @@ class ProfileSettingsCredentialPolicyTest {
             "use_parallel_connections",
             "parallel_connection_count",
             "parallel_chunk_size_kb",
-            "enable_http2"
-        ).forEach { key ->
-            assertFalse(key, shouldExcludePreferenceFromProfileSettingsSync("player_settings", key))
-        }
-
-        listOf(
-            "subtitle_font_id",
-            "subtitle_preferred_language_before_off",
-            "libass_render_type",
-            "libass_render_mode",
-            "libass_render_scale",
-            "external_player_forward_subtitles",
+            "enable_http2",
             "last_playback_diagnostics_json",
             "enable_buffer_logs",
             "subtitle_any_future_key"

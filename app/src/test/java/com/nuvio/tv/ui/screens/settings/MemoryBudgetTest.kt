@@ -160,7 +160,7 @@ class MemoryBudgetTest {
 
     @Test
     fun customChunkCapWithoutNativeMemoryFitsTheBudget() {
-        val plain = com.nuvio.tv.data.local.PlayerSettings(parallelConnectionCount = 8)
+        val plain = com.nuvio.tv.data.local.PlayerSettings(nuvioPerformanceModeEnabled = false, parallelConnectionCount = 8)
         val bufferMb = MemoryBudget.effectiveBufferMb(plain.bufferSettings.targetBufferSizeMb)
         assertEquals(
             MemoryBudget.chunkStepAtOrBelow(MemoryBudget.maxChunkMb(bufferMb, 8)),

@@ -76,6 +76,17 @@ class BufferPresetDefaultsTest {
     }
 
     @Test
+    fun `native memory and auto speedup are enabled by default on Android 8 plus`() {
+        assertTrue(PlayerSettings().nuvioPerformanceModeEnabled)
+        assertTrue(PlayerSettings().autoSpeedupEnabled)
+        withStore((3.8 * gb).toLong()) { store ->
+            val s = store.playerSettings.first()
+            assertTrue(s.nuvioPerformanceModeEnabled)
+            assertTrue(s.autoSpeedupEnabled)
+        }
+    }
+
+    @Test
     fun `managed memory budget is on by default`() {
         assertTrue(PlayerSettings().bufferBudgetManaged)
         withStore((1.9 * gb).toLong()) { store ->
@@ -136,6 +147,7 @@ class BufferPresetDefaultsTest {
 
     @Test
     fun `buffer reset turns managed budget on and keeps the size without native memory`() = withStore((1.9 * gb).toLong()) { store ->
+        store.setNuvioPerformanceModeEnabled(false)
         store.setBufferBudgetManaged(false)
         store.setBufferTargetSizeMb(100)
         store.setBufferBackBufferDurationMs(30_000)
@@ -160,6 +172,7 @@ class BufferPresetDefaultsTest {
 
     @Test
     fun `without native memory connections go up to 8 and old counts stay`() = withStore((3.8 * gb).toLong()) { store ->
+        store.setNuvioPerformanceModeEnabled(false)
         store.setParallelConnectionCount(4)
         assertEquals(4, store.playerSettings.first().parallelConnectionCount)
         store.setParallelConnectionCount(16)
@@ -189,6 +202,7 @@ class BufferPresetDefaultsTest {
 
     @Test
     fun `buffer ahead writes min and max and keeps to its range`() = withStore((1.9 * gb).toLong()) { store ->
+        store.setNuvioPerformanceModeEnabled(false)
         store.setBufferAheadMs(90_000)
         store.playerSettings.first().bufferSettings.let {
             assertEquals(90_000, it.minBufferMs)
