@@ -1227,6 +1227,147 @@ class LocalProxyHttpServerTest {
     }
 
     @Test
+    fun abyssCdnConcurrentMultiLaneRangesNeverEvictOrShortChunk() {
+        val chunkSize = 64 * 1024
+        val numChunks = 32
+        val fdSize = 4 * chunkSize
+        val totalLen = chunkSize * numChunks
+        val md5Id = "55443322"
+        val resId = 5
+        val plain = ByteArray(totalLen) { idx -> ((idx * 29 + 3) and 0xFF).toByte() }
+        "ftypisom".toByteArray(StandardCharsets.US_ASCII).copyInto(plain, destinationOffset = 4)
+
+        val fdFilename = "multilane_test.2097152.5.fd"
+        val fdKey = AbyssCdnCrypto.md5Utf8Hex(fdFilename).toByteArray(StandardCharsets.US_ASCII)
+        val cipher = javax.crypto.Cipher.getInstance("AES/CTR/NoPadding")
+        cipher.init(
+            javax.crypto.Cipher.ENCRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(fdKey, "AES"),
+            javax.crypto.spec.IvParameterSpec(fdKey.copyOfRange(0, 16))
+        )
+        val fdData = plain.copyOfRange(0, fdSize)
+        cipher.doFinal(fdData.copyOfRange(0, AbyssCdnCrypto.HEAD_ENCRYPT_BYTES))
+            .copyInto(fdData, destinationOffset = 0)
+
+        val expectedChunkPaths = (0 until numChunks).associate { pIdx ->
+            val enc = AbyssCdnCrypto.encryptSoraPath(
+                "/mp4/$md5Id/$resId/$totalLen/$chunkSize/$pIdx",
+                totalLen.toLong()
+            )
+            "/sora/$totalLen/$enc" to plain.copyOfRange(pIdx * chunkSize, (pIdx + 1) * chunkSize)
+        }
+
+        upstream.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val p = request.path.orEmpty()
+                if (p == "/fd/$fdFilename") {
+                    return serveRangedBytes(request, fdData, "application/octet-stream")
+                }
+                val chunkBytes = expectedChunkPaths[p] ?: return MockResponse().setResponseCode(404)
+                return MockResponse()
+                    .setResponseCode(200)
+                    .setHeadersDelay(60, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    .addHeader("Content-Type", "application/octet-stream")
+                    .setBody(Buffer().write(chunkBytes))
+            }
+        }
+
+        val origin = upstream.url("/").toString().trimEnd('/')
+        val session = server.registerSession(
+            originalUrl = upstream.url("/fallback/multilane").toString(),
+            targetUrl = upstream.url("/fallback/multilane").toString(),
+            mode = LocalProxyMode.ABYSS_CDN,
+            headers = mapOf("Referer" to "https://abysscdn.com/"),
+            hints = LocalProxyHints(
+                enabled = true,
+                mode = "abyss-cdn",
+                abyssType = "chunk",
+                totalSize = totalLen.toLong(),
+                partSize = chunkSize.toLong(),
+                baseUrl = origin,
+                abyssMd5Id = md5Id,
+                abyssResId = resId,
+                firstDataUrl = "$origin/fd/$fdFilename",
+                firstDataSize = fdSize.toLong(),
+                contentType = "video/mp4"
+            )
+        )
+        val mediaUrl = server.buildSessionEntryUrl(session, "media")
+
+        // 3 concurrent wide Range requests spanning 24 chunks simultaneously (chunks 4..27)
+        val ranges = listOf(
+            (4 * chunkSize) to (12 * chunkSize - 1),
+            (12 * chunkSize) to (20 * chunkSize - 1),
+            (20 * chunkSize) to (28 * chunkSize - 1)
+        )
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(3)
+        try {
+            val futures = ranges.map { (start, end) ->
+                pool.submit<Pair<Int, ByteArray>> {
+                    client.newCall(
+                        Request.Builder().url(mediaUrl).addHeader("Range", "bytes=$start-$end").get().build()
+                    ).execute().use { resp ->
+                        resp.code to (resp.body?.bytes() ?: ByteArray(0))
+                    }
+                }
+            }
+            ranges.forEachIndexed { idx, (start, end) ->
+                val (code, body) = futures[idx].get(15, java.util.concurrent.TimeUnit.SECONDS)
+                assertEquals("Lane $idx expected HTTP 206", 206, code)
+                val expectedLen = end - start + 1
+                assertEquals("Lane $idx exact byte length", expectedLen, body.size)
+                assertArrayEquals("Lane $idx bit-identical payload", plain.copyOfRange(start, end + 1), body)
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun abyssChunkPrefetcherPinsActiveReadersUnderTightCacheCap() {
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+        try {
+            val prefetcher = AbyssChunkPrefetcher(
+                totalChunks = 32L,
+                prefetchAhead = 4,
+                maxTotalConcurrent = 6,
+                maxPrefetchConcurrent = 2,
+                maxCachedChunks = 4
+            )
+            val gate = java.util.concurrent.CountDownLatch(1)
+            val laneAReady = java.util.concurrent.CountDownLatch(1)
+
+            val laneAFuture = pool.submit<ByteArray?> {
+                prefetcher.getChunk(2L, pool) { p ->
+                    if (p == 2L) {
+                        laneAReady.countDown()
+                        gate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    } else {
+                        Thread.sleep(30L)
+                    }
+                    byteArrayOf(p.toByte())
+                }
+            }
+
+            assertTrue("Lane A started chunk 2", laneAReady.await(3, java.util.concurrent.TimeUnit.SECONDS))
+
+            // Lane B fetches far ahead (chunk 12) + triggers eviction well past maxCachedChunks=4
+            val laneBBytes = prefetcher.getChunk(12L, pool) { p ->
+                Thread.sleep(20L)
+                byteArrayOf(p.toByte())
+            }
+            assertArrayEquals(byteArrayOf(12.toByte()), laneBBytes)
+
+            // Release Lane A: must complete intact without cancellation or null!
+            gate.countDown()
+            val laneABytes = laneAFuture.get(5, java.util.concurrent.TimeUnit.SECONDS)
+            assertArrayEquals("Pinned active reader chunk 2 must never be evicted", byteArrayOf(2.toByte()), laneABytes)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
     fun disguisedFmp4SeekSlicesCleanlyEvenWhenUpstreamIgnoresRangeAndHas0x47TailPairs() {
         val pngHeader = byteArrayOf(
             0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,

@@ -66,6 +66,7 @@ data class ProxySession(
     val abyssHeadLock = Any()
     @Volatile var cachedAbyssHead64k: ByteArray? = null
     @Volatile internal var abyssPrefetcher: AbyssChunkPrefetcher? = null
+    val abyssWarmStarted = AtomicBoolean(false)
 
     fun validCdnTarget(nowMs: Long = System.currentTimeMillis()): Pair<String, Map<String, String>>? {
         val cdn = cachedCdnUrl ?: return null
@@ -727,13 +728,13 @@ class LocalProxyHttpServer(
 
                 // Serve head bytes [0..fdSize-1] from fristDatas CDN when available; fall back seamlessly to Chunk2MB on error
                 if (fdUrl != null && fdSize > 0L && pos < fdSize) {
-                    // Proactively warm-prefetch the chunks immediately after fristDatas in parallel while FD plays!
+                    // Proactively warm-prefetch the first 6 chunks right after fristDatas once playback moves past the initial 256KB probe
                     val pool = laneExecutor
-                    if (pool != null && fdSize < totalSize) {
+                    if (pool != null && fdSize < totalSize && end >= 262_144L && session.abyssWarmStarted.compareAndSet(false, true)) {
                         val firstPostFdPart = fdSize / chunkSize
                         prefetcher.warmAhead(
                             startPart = firstPostFdPart,
-                            count = AbyssChunkPrefetcher.DEFAULT_PREFETCH_AHEAD,
+                            count = AbyssChunkPrefetcher.DEFAULT_MAX_PREFETCH_CONCURRENT,
                             executor = pool,
                             fetcher = { p -> fetchFullChunk(p) }
                         )
@@ -781,10 +782,14 @@ class LocalProxyHttpServer(
                     val relStart = (pos - partStartByte).toInt()
                     val expectedLen = (segEnd - pos + 1L).toInt()
 
-                    val chunkBytes = if (workerPool != null) {
+                    var chunkBytes = if (workerPool != null) {
                         prefetcher.getChunk(partIdx, workerPool) { p -> fetchFullChunk(p) }
                     } else {
                         fetchFullChunk(partIdx)
+                    }
+                    if (chunkBytes == null && workerPool != null) {
+                        // Last-chance direct fetch so an active HTTP 206 response is never cut short on transient cancellation
+                        chunkBytes = fetchFullChunk(partIdx)
                     }
                     if (chunkBytes == null || relStart >= chunkBytes.size) {
                         if (!headersWritten) {
@@ -1926,7 +1931,7 @@ class LocalProxyHttpServer(
                 .followSslRedirects(false)
                 .retryOnConnectionFailure(true)
                 .connectTimeout(12, TimeUnit.SECONDS)
-                .readTimeout(25, TimeUnit.SECONDS)
+                .readTimeout(35, TimeUnit.SECONDS)
                 .writeTimeout(25, TimeUnit.SECONDS)
                 .callTimeout(0, TimeUnit.MILLISECONDS)
                 .build()

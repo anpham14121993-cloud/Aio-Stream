@@ -2,10 +2,12 @@ package com.nuvio.tv.core.proxy
 
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Semaphore
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -128,28 +130,33 @@ internal object AbyssCdnCrypto {
 }
 
 /**
- * Parallel sliding-window prefetcher & bounded LRU cache for AbyssCDN 2 MB Edge-CDN chunks.
+ * Parallel sliding-window prefetcher & bounded cache for AbyssCDN 2 MB Edge-CDN chunks.
  *
- * Non-R2 AbyssCDN origins throttle single connections to ~150-220 KB/s on cold Cloudflare MISS,
- * while scaling linearly with concurrent chunk fetches (10 parallel lanes => 1.5-2.0 MB/s).
- * This prefetcher deduplicates overlapping Range requests across 2 MB boundaries, keeps up to
- * [prefetchAhead] chunks downloading concurrently ahead of playback, and caps memory strictly
- * to [maxCachedChunks] chunks (~28 MB max per active session).
+ * Designed specifically for concurrent multi-lane Range callers (such as ExoPlayer's
+ * `ParallelRangeDataSource` issuing 2-4 simultaneous 16 MB requests across different offsets):
+ * - **Active-reader pinning:** chunks with active readers (`activeWaiters > 0`) or inside the
+ *   span `[minActive - 1 .. maxActive + prefetchAhead + 2]` are NEVER cancelled or evicted,
+ *   eliminating cross-lane cancellation livelocks and premature EOF (`Short chunk`) stalls.
+ * - **Priority separation:** background prefetches acquire [prefetchGate] via `tryAcquire()`
+ *   BEFORE inserting a future into [chunks], guaranteeing prefetches never park stub futures
+ *   or starve foreground demand chunks waiting on [totalGate].
  */
 internal class AbyssChunkPrefetcher(
     private val totalChunks: Long,
     private val prefetchAhead: Int = DEFAULT_PREFETCH_AHEAD,
-    private val maxConcurrentFetches: Int = DEFAULT_MAX_CONCURRENT,
+    private val maxTotalConcurrent: Int = DEFAULT_MAX_TOTAL_CONCURRENT,
+    private val maxPrefetchConcurrent: Int = DEFAULT_MAX_PREFETCH_CONCURRENT,
     private val maxCachedChunks: Int = DEFAULT_MAX_CACHED_CHUNKS
 ) {
     private val chunks = ConcurrentHashMap<Long, CompletableFuture<ByteArray?>>()
-    private val concurrencyGate = Semaphore(maxConcurrentFetches)
+    private val activeWaiters = ConcurrentHashMap<Long, AtomicInteger>()
+    private val totalGate = Semaphore(maxTotalConcurrent)
+    private val prefetchGate = Semaphore(maxPrefetchConcurrent.coerceAtMost(maxTotalConcurrent))
     @Volatile private var closed = false
-    @Volatile private var lastAnchorPart: Long = 0L
 
     /**
      * Triggers background prefetching of `[startPart .. min(totalChunks - 1, startPart + count - 1)]`
-     * without blocking the caller.
+     * without blocking the caller or evicting active readers.
      */
     fun warmAhead(
         startPart: Long,
@@ -157,20 +164,20 @@ internal class AbyssChunkPrefetcher(
         executor: ExecutorService,
         fetcher: (Long) -> ByteArray?
     ) {
-        if (closed || totalChunks <= 0L) return
+        if (closed || totalChunks <= 0L || count <= 0) return
         val clampedStart = startPart.coerceAtLeast(0L)
         if (clampedStart >= totalChunks) return
-        lastAnchorPart = clampedStart
         val endPart = minOf(totalChunks - 1L, clampedStart + count.toLong() - 1L)
         for (p in clampedStart..endPart) {
-            ensureScheduled(p, executor, fetcher)
+            ensureScheduled(p, isDemand = false, executor = executor, fetcher = fetcher)
         }
-        evictOutsideWindow(clampedStart)
+        evictSafely(clampedStart)
     }
 
     /**
-     * Returns the full bytes of chunk [partIdx], deduplicating in-flight downloads and
-     * automatically scheduling up to [prefetchAhead] upcoming chunks in parallel.
+     * Returns the full bytes of chunk [partIdx], pinning it against eviction while awaited,
+     * deduplicating in-flight downloads, and scheduling up to [prefetchAhead] upcoming chunks
+     * concurrently in the background.
      */
     fun getChunk(
         partIdx: Long,
@@ -178,99 +185,174 @@ internal class AbyssChunkPrefetcher(
         fetcher: (Long) -> ByteArray?
     ): ByteArray? {
         if (closed || partIdx < 0L || partIdx >= totalChunks) return null
-        lastAnchorPart = partIdx
-        val targetFuture = ensureScheduled(partIdx, executor, fetcher)
-        val lookaheadEnd = minOf(totalChunks - 1L, partIdx + prefetchAhead.toLong())
-        for (p in (partIdx + 1L)..lookaheadEnd) {
-            ensureScheduled(p, executor, fetcher)
-        }
-        evictOutsideWindow(partIdx)
-        return try {
-            val data = targetFuture.get()
-            if (data == null) {
-                chunks.remove(partIdx, targetFuture)
+        val counter = activeWaiters.computeIfAbsent(partIdx) { AtomicInteger(0) }
+        counter.incrementAndGet()
+        try {
+            // Schedule upcoming chunks in background (non-blocking tryAcquire prevents backlog starvation)
+            val lookaheadEnd = minOf(totalChunks - 1L, partIdx + prefetchAhead.toLong())
+            for (p in (partIdx + 1L)..lookaheadEnd) {
+                ensureScheduled(p, isDemand = false, executor = executor, fetcher = fetcher)
             }
-            data
-        } catch (_: Exception) {
-            chunks.remove(partIdx, targetFuture)
-            null
+
+            // Up to 2 attempts in case a stale pre-pin future was cancelled right before pinning
+            for (attempt in 1..2) {
+                if (closed) return null
+                val targetFuture = ensureScheduled(partIdx, isDemand = true, executor = executor, fetcher = fetcher)
+                    ?: return null
+                evictSafely(partIdx)
+                try {
+                    val data = targetFuture.get()
+                    if (data != null && data.isNotEmpty()) {
+                        return data
+                    }
+                    chunks.remove(partIdx, targetFuture)
+                } catch (_: CancellationException) {
+                    chunks.remove(partIdx, targetFuture)
+                    if (closed) return null
+                } catch (_: Exception) {
+                    chunks.remove(partIdx, targetFuture)
+                    return null
+                }
+            }
+            return null
+        } finally {
+            if (counter.decrementAndGet() <= 0) {
+                activeWaiters.remove(partIdx, counter)
+            }
         }
     }
 
     private fun ensureScheduled(
         partIdx: Long,
+        isDemand: Boolean,
         executor: ExecutorService,
         fetcher: (Long) -> ByteArray?
-    ): CompletableFuture<ByteArray?> {
-        chunks[partIdx]?.let { existing ->
-            if (!existing.isCancelled && !(existing.isDone && existing.getNow(null) == null)) {
-                return existing
-            }
-            chunks.remove(partIdx, existing)
-        }
-        val created = CompletableFuture<ByteArray?>()
-        val prev = chunks.putIfAbsent(partIdx, created)
-        if (prev != null) return prev
-
+    ): CompletableFuture<ByteArray?>? {
+        var heldPrefetchPermit = false
         try {
-            executor.execute {
-                if (closed || created.isCancelled) {
-                    created.complete(null)
-                    chunks.remove(partIdx, created)
-                    return@execute
-                }
-                var acquired = false
-                try {
-                    concurrencyGate.acquire()
-                    acquired = true
-                    if (closed || created.isCancelled || !chunks.containsKey(partIdx)) {
-                        created.complete(null)
-                        chunks.remove(partIdx, created)
-                        return@execute
+            for (raceTry in 1..2) {
+                chunks[partIdx]?.let { existing ->
+                    if (!existing.isCancelled && !(existing.isDone && existing.getNow(null) == null)) {
+                        return existing
                     }
-                    val bytes = fetcher(partIdx)
-                    if (bytes != null && bytes.isNotEmpty() && !closed) {
-                        created.complete(bytes)
-                    } else {
-                        created.complete(null)
-                        chunks.remove(partIdx, created)
+                    chunks.remove(partIdx, existing)
+                }
+
+                if (!isDemand && !heldPrefetchPermit) {
+                    if (!prefetchGate.tryAcquire()) return null
+                    heldPrefetchPermit = true
+                }
+
+                val created = CompletableFuture<ByteArray?>()
+                val prev = chunks.putIfAbsent(partIdx, created)
+                if (prev != null) {
+                    if (!prev.isCancelled && !(prev.isDone && prev.getNow(null) == null)) {
+                        return prev
+                    }
+                    chunks.remove(partIdx, prev)
+                    continue
+                }
+
+                val ownsPrefetchPermit = heldPrefetchPermit
+                heldPrefetchPermit = false // Ownership transfers to worker task below
+                try {
+                    executor.execute {
+                        if (closed || created.isCancelled) {
+                            created.complete(null)
+                            chunks.remove(partIdx, created)
+                            if (ownsPrefetchPermit) prefetchGate.release()
+                            return@execute
+                        }
+                        var acquiredTotal = false
+                        try {
+                            totalGate.acquire()
+                            acquiredTotal = true
+                            if (closed || created.isCancelled || !chunks.containsKey(partIdx)) {
+                                created.complete(null)
+                                chunks.remove(partIdx, created)
+                                return@execute
+                            }
+                            val bytes = fetcher(partIdx)
+                            if (bytes != null && bytes.isNotEmpty() && !closed) {
+                                created.complete(bytes)
+                            } else {
+                                created.complete(null)
+                                chunks.remove(partIdx, created)
+                            }
+                        } catch (_: Throwable) {
+                            created.complete(null)
+                            chunks.remove(partIdx, created)
+                        } finally {
+                            if (acquiredTotal) totalGate.release()
+                            if (ownsPrefetchPermit) prefetchGate.release()
+                        }
                     }
                 } catch (_: Throwable) {
                     created.complete(null)
                     chunks.remove(partIdx, created)
-                } finally {
-                    if (acquired) concurrencyGate.release()
+                    if (ownsPrefetchPermit) prefetchGate.release()
+                    return null
                 }
+                return created
             }
-        } catch (_: Throwable) {
-            // Executor rejected (e.g. shutting down) -> clean up
-            created.complete(null)
-            chunks.remove(partIdx, created)
+            return null
+        } finally {
+            if (heldPrefetchPermit) {
+                prefetchGate.release()
+            }
         }
-        return created
     }
 
-    private fun evictOutsideWindow(anchorPart: Long) {
+    /**
+     * Evicts only unpinned completed chunks (or far-away unpinned prefetches on large seeks)
+     * so concurrent `ParallelRangeDataSource` lanes NEVER cancel each other's active chunks.
+     */
+    private fun evictSafely(fallbackAnchor: Long) {
         if (chunks.size <= maxCachedChunks) return
-        val minKeep = (anchorPart - 1L).coerceAtLeast(0L)
-        val maxKeep = anchorPart + prefetchAhead.toLong() + 2L
+
+        var minActive = fallbackAnchor
+        var maxActive = fallbackAnchor
+        for ((part, count) in activeWaiters) {
+            if (count.get() > 0) {
+                if (part < minActive) minActive = part
+                if (part > maxActive) maxActive = part
+            }
+        }
+
+        val minKeep = (minActive - 1L).coerceAtLeast(0L)
+        val maxKeep = maxActive + prefetchAhead.toLong() + 2L
+
+        fun isPinned(part: Long): Boolean = (activeWaiters[part]?.get() ?: 0) > 0
+
+        // Pass 1: evict completed, unpinned chunks outside [minKeep .. maxKeep]
         for ((k, fut) in chunks) {
-            if (k < minKeep || k > maxKeep) {
+            if (chunks.size <= maxCachedChunks) return
+            if (fut.isDone && !isPinned(k) && (k < minKeep || k > maxKeep)) {
+                chunks.remove(k, fut)
+            }
+        }
+
+        // Pass 2: evict far-away unpinned prefetches (e.g., after a large user seek)
+        val farBefore = (minActive - 4L).coerceAtLeast(0L)
+        val farAfter = maxActive + prefetchAhead.toLong() + 8L
+        for ((k, fut) in chunks) {
+            if (chunks.size <= maxCachedChunks) return
+            if (!isPinned(k) && (k < farBefore || k > farAfter)) {
                 if (chunks.remove(k, fut)) {
                     fut.cancel(false)
                 }
             }
         }
-        // Hard cap fallback if window still exceeds maxCachedChunks
+
+        // Pass 3: if still above cap, drop oldest completed unpinned chunks (prefer behind minActive)
         if (chunks.size > maxCachedChunks) {
-            val victims = chunks.keys
-                .filter { it != anchorPart }
-                .sortedByDescending { kotlin.math.abs(it - anchorPart) }
+            val completedUnpinned = chunks.entries
+                .filter { (k, fut) -> fut.isDone && !isPinned(k) }
+                .sortedBy { (k, _) -> if (k < minActive) k - 1_000_000L else -kotlin.math.abs(k - minActive) }
             var toDrop = chunks.size - maxCachedChunks
-            for (k in victims) {
+            for ((k, fut) in completedUnpinned) {
                 if (toDrop <= 0) break
-                chunks.remove(k)?.cancel(false)
-                toDrop--
+                if (chunks.remove(k, fut)) toDrop--
             }
         }
     }
@@ -281,11 +363,13 @@ internal class AbyssChunkPrefetcher(
             fut.cancel(false)
         }
         chunks.clear()
+        activeWaiters.clear()
     }
 
     companion object {
-        const val DEFAULT_PREFETCH_AHEAD = 10
-        const val DEFAULT_MAX_CONCURRENT = 10
-        const val DEFAULT_MAX_CACHED_CHUNKS = 14
+        const val DEFAULT_PREFETCH_AHEAD = 8
+        const val DEFAULT_MAX_TOTAL_CONCURRENT = 12
+        const val DEFAULT_MAX_PREFETCH_CONCURRENT = 6
+        const val DEFAULT_MAX_CACHED_CHUNKS = 28
     }
 }
