@@ -263,7 +263,27 @@ internal val adminSyncablePlayerProfileSettingsKeys = setOf(
     "subtitle_hdr_text_color",
     "subtitle_hdr_brightness",
     "subtitle_hdr_dim_player_controls",
-    "use_libass"
+    "use_libass",
+    "nuvio_performance_mode_enabled",
+    "buffer_engine_enabled",
+    "min_buffer_ms",
+    "max_buffer_ms",
+    "buffer_for_playback_ms",
+    "buffer_for_playback_after_rebuffer_ms",
+    "back_buffer_duration_ms",
+    "retain_back_buffer_from_keyframe",
+    "buffer_budget_managed",
+    "target_buffer_size_mb",
+    "allow_large_target_buffer",
+    "vod_cache_enabled",
+    "vod_cache_size_mode",
+    "vod_cache_size_mb",
+    "auto_speedup_enabled",
+    "parallel_network_enabled",
+    "use_parallel_connections",
+    "parallel_connection_count",
+    "parallel_chunk_size_kb",
+    "enable_http2"
 )
 
 internal fun shouldExcludePreferenceFromProfileSettingsSync(feature: String, keyName: String): Boolean {

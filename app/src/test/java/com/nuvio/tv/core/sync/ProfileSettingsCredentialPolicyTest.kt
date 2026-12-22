@@ -129,7 +129,27 @@ class ProfileSettingsCredentialPolicyTest {
             "downmix_enabled",
             "audio_output_channels",
             "maintain_original_audio_on_downmix",
-            "remember_audio_delay_per_device"
+            "remember_audio_delay_per_device",
+            "nuvio_performance_mode_enabled",
+            "buffer_engine_enabled",
+            "min_buffer_ms",
+            "max_buffer_ms",
+            "buffer_for_playback_ms",
+            "buffer_for_playback_after_rebuffer_ms",
+            "back_buffer_duration_ms",
+            "retain_back_buffer_from_keyframe",
+            "buffer_budget_managed",
+            "target_buffer_size_mb",
+            "allow_large_target_buffer",
+            "vod_cache_enabled",
+            "vod_cache_size_mode",
+            "vod_cache_size_mb",
+            "auto_speedup_enabled",
+            "parallel_network_enabled",
+            "use_parallel_connections",
+            "parallel_connection_count",
+            "parallel_chunk_size_kb",
+            "enable_http2"
         ).forEach { key ->
             assertFalse(key, shouldExcludePreferenceFromProfileSettingsSync("player_settings", key))
         }
@@ -141,6 +161,8 @@ class ProfileSettingsCredentialPolicyTest {
             "libass_render_mode",
             "libass_render_scale",
             "external_player_forward_subtitles",
+            "last_playback_diagnostics_json",
+            "enable_buffer_logs",
             "subtitle_any_future_key"
         ).forEach { key ->
             assertTrue(key, shouldExcludePreferenceFromProfileSettingsSync("player_settings", key))
