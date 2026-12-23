@@ -76,6 +76,15 @@ object BufferSizing {
         else -> BUFFER_8GB_BOX_MB
     }
 
+    /** Adaptive forward buffer ahead (60s–120s) for Native Memory ExoPlayer by device RAM tier. */
+    fun nativeBufferAheadMsForRam(totalMem: Long): Int = when {
+        totalMem <= 0L -> 60_000
+        totalMem < 2.3 * GB -> 60_000
+        totalMem < 3.2 * GB -> 80_000
+        totalMem < 4.8 * GB -> 100_000
+        else -> 120_000
+    }
+
     fun addressSpaceUsedMbOn32Bit(): Long? {
         if (android.os.Process.is64Bit()) return null
         return runCatching {

@@ -56,7 +56,9 @@ object NuvioExoPlayerPerformanceHelper {
     const val DEFAULT_NUVIO_TARGET_BUFFER_BYTES = DEFAULT_NUVIO_TARGET_BUFFER_MB * 1024 * 1024
     const val DEFAULT_NUVIO_MIN_BUFFER_MS = 15_000
     const val DEFAULT_NUVIO_MAX_BUFFER_MS = 45_000
-    const val DEFAULT_NUVIO_BACK_BUFFER_MS = 1_500
+    const val DEFAULT_NUVIO_BUFFER_FOR_PLAYBACK_MS = 1_000
+    const val DEFAULT_NUVIO_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 1_000
+    const val DEFAULT_NUVIO_BACK_BUFFER_MS = 15_000
     const val DEFAULT_NUVIO_INITIAL_BITRATE_ESTIMATE = 50_000_000L     // 50 Mbps
     const val DEFAULT_NUVIO_CONNECTION_POOL_SIZE = 8
     // Parallel chunk fetching keeps more sockets alive than the old cap of 8, which was evicting
@@ -75,10 +77,10 @@ object NuvioExoPlayerPerformanceHelper {
     var backBufferReferenceMs: Int = DEFAULT_NUVIO_MIN_BUFFER_MS
 
     @Volatile
-    var bufferForPlaybackMs: Int = 3_000
+    var bufferForPlaybackMs: Int = DEFAULT_NUVIO_BUFFER_FOR_PLAYBACK_MS
 
     @Volatile
-    var bufferForPlaybackAfterRebufferMs: Int = 3_000
+    var bufferForPlaybackAfterRebufferMs: Int = DEFAULT_NUVIO_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
 
     @Volatile
     var backBufferMs: Int = DEFAULT_NUVIO_BACK_BUFFER_MS
@@ -116,8 +118,8 @@ object NuvioExoPlayerPerformanceHelper {
         val customBuffers = settings.bufferEngineEnabled
         val bufferSettings = settings.bufferSettings
         
-        bufferForPlaybackMs = if (customBuffers) bufferSettings.bufferForPlaybackMs else 3_000
-        bufferForPlaybackAfterRebufferMs = if (customBuffers) bufferSettings.bufferForPlaybackAfterRebufferMs else 3_000
+        bufferForPlaybackMs = if (customBuffers) bufferSettings.bufferForPlaybackMs else DEFAULT_NUVIO_BUFFER_FOR_PLAYBACK_MS
+        bufferForPlaybackAfterRebufferMs = if (customBuffers) bufferSettings.bufferForPlaybackAfterRebufferMs else DEFAULT_NUVIO_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
         if (customBuffers) {
             val durations = com.nuvio.tv.core.player.BufferAhead.durations(
                 bufferSettings.bufferAheadMs, bufferForPlaybackMs, bufferForPlaybackAfterRebufferMs
@@ -126,9 +128,13 @@ object NuvioExoPlayerPerformanceHelper {
             maxBufferMs = durations.maxBufferMs
             backBufferReferenceMs = durations.maxBufferMs
         } else {
-            minBufferMs = DEFAULT_NUVIO_MIN_BUFFER_MS
-            maxBufferMs = DEFAULT_NUVIO_MAX_BUFFER_MS
-            backBufferReferenceMs = DEFAULT_NUVIO_MIN_BUFFER_MS
+            val adaptiveAheadMs = getAdaptiveNativeBufferAheadMs(context)
+            val durations = com.nuvio.tv.core.player.BufferAhead.durations(
+                adaptiveAheadMs, bufferForPlaybackMs, bufferForPlaybackAfterRebufferMs
+            )
+            minBufferMs = durations.minBufferMs
+            maxBufferMs = durations.maxBufferMs
+            backBufferReferenceMs = durations.maxBufferMs
         }
         backBufferMs = if (customBuffers) bufferSettings.backBufferDurationMs else DEFAULT_NUVIO_BACK_BUFFER_MS
 
@@ -314,6 +320,10 @@ object NuvioExoPlayerPerformanceHelper {
     /** The automatic buffer for this box: what the app uses unless the user sets a size. */
     fun getAutoBufferMb(context: Context): Int =
         com.nuvio.tv.core.player.BufferSizing.autoBufferMbForRam(getDevicePhysicalRamBytes(context))
+
+    /** Adaptive forward buffer ahead (60s–120s) for this device in native memory mode. */
+    fun getAdaptiveNativeBufferAheadMs(context: Context): Int =
+        com.nuvio.tv.core.player.BufferSizing.nativeBufferAheadMsForRam(getDevicePhysicalRamBytes(context))
 
     /** Lowers an automatic target to what the box has free; returns the sizing line for the log. */
     fun sizeTargetFromFreeMemory(

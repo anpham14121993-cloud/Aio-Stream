@@ -1125,6 +1125,7 @@ class PlayerSettingsDataStore @Inject constructor(
     private val migrationBufferBudgetManagedExoDoneKey = booleanPreferencesKey("migration_buffer_budget_managed_exo_done")
     private val migrationVodCacheBackBufferZeroedDoneKey = booleanPreferencesKey("migration_vod_cache_back_buffer_zeroed_done")
     private val migrationAioNativeMemoryDefaultOnDoneKey = booleanPreferencesKey("migration_aio_native_memory_default_on_done")
+    private val migrationAioNativeBufferPresetV2DoneKey = booleanPreferencesKey("migration_aio_native_buffer_preset_v2_done")
     init {
         com.nuvio.tv.core.stream.StreamPrefetchCache.bindProfile { profileManager.activeProfileId.value }
         ioScope.launch {
@@ -1298,6 +1299,19 @@ class PlayerSettingsDataStore @Inject constructor(
                     }
                     prefs[autoSpeedupEnabledKey] = true
                     prefs[migrationAioNativeMemoryDefaultOnDoneKey] = true
+                }
+                if (prefs.typed(migrationAioNativeBufferPresetV2DoneKey) != true) {
+                    if (isNativeMemoryActive(prefs)) {
+                        val adaptiveAheadMs = BufferSizing.nativeBufferAheadMsForRam(
+                            NuvioExoPlayerPerformanceHelper.getDevicePhysicalRamBytes(context)
+                        )
+                        prefs[minBufferMsKey] = adaptiveAheadMs
+                        prefs[maxBufferMsKey] = adaptiveAheadMs
+                        prefs[bufferForPlaybackMsKey] = NuvioExoPlayerPerformanceHelper.DEFAULT_NUVIO_BUFFER_FOR_PLAYBACK_MS
+                        prefs[bufferForPlaybackAfterRebufferMsKey] = NuvioExoPlayerPerformanceHelper.DEFAULT_NUVIO_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+                        prefs[backBufferDurationMsKey] = NuvioExoPlayerPerformanceHelper.DEFAULT_NUVIO_BACK_BUFFER_MS
+                    }
+                    prefs[migrationAioNativeBufferPresetV2DoneKey] = true
                 }
                 // The HDR subtitle style started out as part of "Dim controls in HDR": it is copied once, then set apart.
                 if (prefs.typed(subtitleHdrStyleEnabledKey) == null) {
@@ -2954,15 +2968,21 @@ class PlayerSettingsDataStore @Inject constructor(
             // Native exo installs its own buffer profile when it is turned on, so resetting to the
             // exo custom values here would leave the mode running on settings it never chose.
             val nativeEnabled = isNativeMemoryActive(prefs)
-            prefs[minBufferMsKey] = BufferSettings.DEFAULT_MIN_BUFFER_MS
-            prefs[maxBufferMsKey] = BufferSettings.DEFAULT_MAX_BUFFER_MS
-            prefs[bufferForPlaybackMsKey] = BufferSettings.DEFAULT_BUFFER_FOR_PLAYBACK_MS
-            prefs[bufferForPlaybackAfterRebufferMsKey] = BufferSettings.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
-            // The app sizes the buffer again; a Target buffer size set earlier stays for when Managed is turned off.
-            prefs[backBufferDurationMsKey] = if (nativeEnabled) {
-                NuvioExoPlayerPerformanceHelper.DEFAULT_NUVIO_BACK_BUFFER_MS
+            if (nativeEnabled) {
+                val adaptiveAheadMs = BufferSizing.nativeBufferAheadMsForRam(
+                    NuvioExoPlayerPerformanceHelper.getDevicePhysicalRamBytes(context)
+                )
+                prefs[minBufferMsKey] = adaptiveAheadMs
+                prefs[maxBufferMsKey] = adaptiveAheadMs
+                prefs[bufferForPlaybackMsKey] = NuvioExoPlayerPerformanceHelper.DEFAULT_NUVIO_BUFFER_FOR_PLAYBACK_MS
+                prefs[bufferForPlaybackAfterRebufferMsKey] = NuvioExoPlayerPerformanceHelper.DEFAULT_NUVIO_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+                prefs[backBufferDurationMsKey] = NuvioExoPlayerPerformanceHelper.DEFAULT_NUVIO_BACK_BUFFER_MS
             } else {
-                BufferSettings.DEFAULT_BACK_BUFFER_DURATION_MS
+                prefs[minBufferMsKey] = BufferSettings.DEFAULT_MIN_BUFFER_MS
+                prefs[maxBufferMsKey] = BufferSettings.DEFAULT_MAX_BUFFER_MS
+                prefs[bufferForPlaybackMsKey] = BufferSettings.DEFAULT_BUFFER_FOR_PLAYBACK_MS
+                prefs[bufferForPlaybackAfterRebufferMsKey] = BufferSettings.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+                prefs[backBufferDurationMsKey] = BufferSettings.DEFAULT_BACK_BUFFER_DURATION_MS
             }
             prefs[allowLargeTargetBufferKey] = false
             capTargetToStandardRange(prefs)
@@ -3143,16 +3163,18 @@ class PlayerSettingsDataStore @Inject constructor(
         store(profileId).edit { prefs ->
             prefs[nuvioPerformanceModeEnabledKey] = actualEnabled
             if (actualEnabled) {
+                val deviceRamBytes = NuvioExoPlayerPerformanceHelper.getDevicePhysicalRamBytes(context)
+                val adaptiveAheadMs = BufferSizing.nativeBufferAheadMsForRam(deviceRamBytes)
                 val presetConnections = BufferSizing.defaultConnectionCount(
-                    NuvioExoPlayerPerformanceHelper.getDevicePhysicalRamBytes(context),
+                    deviceRamBytes,
                     nativeMemory = true,
                     fallback = PlayerSettings.DEFAULT_PARALLEL_CONNECTION_COUNT
                 )
-                prefs[minBufferMsKey] = 200_000
-                prefs[maxBufferMsKey] = 280_000
-                prefs[bufferForPlaybackMsKey] = 1_500
-                prefs[bufferForPlaybackAfterRebufferMsKey] = 1_500
-                prefs[backBufferDurationMsKey] = 12_000
+                prefs[minBufferMsKey] = adaptiveAheadMs
+                prefs[maxBufferMsKey] = adaptiveAheadMs
+                prefs[bufferForPlaybackMsKey] = NuvioExoPlayerPerformanceHelper.DEFAULT_NUVIO_BUFFER_FOR_PLAYBACK_MS
+                prefs[bufferForPlaybackAfterRebufferMsKey] = NuvioExoPlayerPerformanceHelper.DEFAULT_NUVIO_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS
+                prefs[backBufferDurationMsKey] = NuvioExoPlayerPerformanceHelper.DEFAULT_NUVIO_BACK_BUFFER_MS
                 prefs[useParallelConnectionsKey] = true
                 prefs[parallelConnectionCountKey] = presetConnections
                 prefs[parallelChunkSizeKbKey] = 16 * 1024

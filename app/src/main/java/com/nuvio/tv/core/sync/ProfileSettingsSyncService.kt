@@ -197,6 +197,7 @@ internal val localOnlyPlayerProfileSettingsKeys = setOf(
     "audio_rejection_reset_token",
     "migration_back_buffer_budget_done",
     "migration_aio_native_memory_default_on_done",
+    "migration_aio_native_buffer_preset_v2_done",
     "inject_hdr10_metadata_on_strip"
 )
 

@@ -105,7 +105,10 @@ class BufferPresetDefaultsTest {
         assertFalse(s.allowLargeTargetBuffer)
         assertEquals(200, s.bufferSettings.targetBufferSizeMb)
         assertEquals(2, s.parallelConnectionCount)
-        assertEquals(12_000, s.bufferSettings.backBufferDurationMs)
+        assertEquals(60_000, s.bufferSettings.bufferAheadMs)
+        assertEquals(1_000, s.bufferSettings.bufferForPlaybackMs)
+        assertEquals(1_000, s.bufferSettings.bufferForPlaybackAfterRebufferMs)
+        assertEquals(15_000, s.bufferSettings.backBufferDurationMs)
     }
 
     @Test
@@ -142,6 +145,9 @@ class BufferPresetDefaultsTest {
         assertTrue(s.bufferBudgetManaged)
         assertFalse(s.allowLargeTargetBuffer)
         assertEquals(700, s.bufferSettings.targetBufferSizeMb)
+        assertEquals(100_000, s.bufferSettings.bufferAheadMs)
+        assertEquals(1_000, s.bufferSettings.bufferForPlaybackMs)
+        assertEquals(1_000, s.bufferSettings.bufferForPlaybackAfterRebufferMs)
         assertEquals(NuvioExoPlayerPerformanceHelper.DEFAULT_NUVIO_BACK_BUFFER_MS, s.bufferSettings.backBufferDurationMs)
     }
 
@@ -216,10 +222,24 @@ class BufferPresetDefaultsTest {
     }
 
     @Test
-    fun `with native memory buffer ahead goes up to 600 s and the preset keeps its 280 s`() =
+    fun `native memory buffer ahead adapts across RAM tiers from 60 s to 120 s`() {
+        assertEquals(60_000, com.nuvio.tv.core.player.BufferSizing.nativeBufferAheadMsForRam(0L))
+        assertEquals(60_000, com.nuvio.tv.core.player.BufferSizing.nativeBufferAheadMsForRam((1.9 * gb).toLong()))
+        assertEquals(80_000, com.nuvio.tv.core.player.BufferSizing.nativeBufferAheadMsForRam((2.8 * gb).toLong()))
+        assertEquals(100_000, com.nuvio.tv.core.player.BufferSizing.nativeBufferAheadMsForRam((3.8 * gb).toLong()))
+        assertEquals(120_000, com.nuvio.tv.core.player.BufferSizing.nativeBufferAheadMsForRam((5.8 * gb).toLong()))
+        assertEquals(120_000, com.nuvio.tv.core.player.BufferSizing.nativeBufferAheadMsForRam((7.8 * gb).toLong()))
+    }
+
+    @Test
+    fun `with native memory buffer ahead goes up to 600 s and the preset adapts 60 s to 120 s by RAM`() =
         withStore((3.8 * gb).toLong()) { store ->
             store.setNuvioPerformanceModeEnabled(true)
-            assertEquals(280_000, store.playerSettings.first().bufferSettings.bufferAheadMs)
+            val s = store.playerSettings.first()
+            assertEquals(100_000, s.bufferSettings.bufferAheadMs)
+            assertEquals(1_000, s.bufferSettings.bufferForPlaybackMs)
+            assertEquals(1_000, s.bufferSettings.bufferForPlaybackAfterRebufferMs)
+            assertEquals(15_000, s.bufferSettings.backBufferDurationMs)
             store.setBufferAheadMs(300_000)
             assertEquals(300_000, store.playerSettings.first().bufferSettings.bufferAheadMs)
             store.setBufferAheadMs(1_200_000)
