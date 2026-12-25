@@ -2,6 +2,7 @@ package com.nuvio.tv.core.tts
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.nuvio.tv.BuildConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,7 +19,9 @@ data class TtsSettingsState(
     val movieVolumePercent: Int = 70,
     val hideSubtitlesOnTts: Boolean = true,
     val preserveTvPassthrough: Boolean = false,
-    val expressiveVoiceEnabled: Boolean = true
+    val expressiveVoiceEnabled: Boolean = true,
+    val vieNeuServerUrl: String = BuildConfig.VIENEU_VPS_URL,
+    val vieNeuApiKey: String = BuildConfig.VIENEU_VPS_API_KEY
 )
 
 /**
@@ -90,6 +93,14 @@ class TtsPreferencesStore(context: Context) {
         it.copy(expressiveVoiceEnabled = enabled)
     }
 
+    fun setVieNeuServerUrl(url: String) = update {
+        it.copy(vieNeuServerUrl = url.trim().trimEnd('/'))
+    }
+
+    fun setVieNeuApiKey(apiKey: String) = update {
+        it.copy(vieNeuApiKey = apiKey.trim())
+    }
+
     private inline fun update(transform: (TtsSettingsState) -> TtsSettingsState) {
         var nextState = _state.value
         _state.update { current ->
@@ -118,7 +129,11 @@ class TtsPreferencesStore(context: Context) {
         movieVolumePercent = prefs.getInt(KEY_MOVIE_VOLUME, 70).coerceIn(0, 100),
         hideSubtitlesOnTts = prefs.getBoolean(KEY_HIDE_SUBS, true),
         preserveTvPassthrough = prefs.getBoolean(KEY_PRESERVE_PASSTHROUGH, false),
-        expressiveVoiceEnabled = prefs.getBoolean(KEY_EXPRESSIVE_VOICE, true)
+        expressiveVoiceEnabled = prefs.getBoolean(KEY_EXPRESSIVE_VOICE, true),
+        vieNeuServerUrl = prefs.getString(KEY_VIENEU_URL, null)?.takeIf { it.isNotBlank() }
+            ?: BuildConfig.VIENEU_VPS_URL,
+        vieNeuApiKey = prefs.getString(KEY_VIENEU_API_KEY, null)?.takeIf { it.isNotBlank() }
+            ?: BuildConfig.VIENEU_VPS_API_KEY
     )
 
     private fun sanitizeVoiceId(raw: String?, fallback: String): String {
@@ -126,7 +141,11 @@ class TtsPreferencesStore(context: Context) {
         if (candidate == LEGACY_SYSTEM_VOICE_ID || candidate.startsWith("edge_")) {
             return TtsVoiceCatalog.GOOGLE_VOICE_ID
         }
-        return candidate
+        return if (TtsVoiceCatalog.voices.any { it.id == candidate }) {
+            candidate
+        } else {
+            fallback
+        }
     }
 
     private fun writeState(state: TtsSettingsState) {
@@ -142,6 +161,8 @@ class TtsPreferencesStore(context: Context) {
             .putBoolean(KEY_HIDE_SUBS, state.hideSubtitlesOnTts)
             .putBoolean(KEY_PRESERVE_PASSTHROUGH, state.preserveTvPassthrough)
             .putBoolean(KEY_EXPRESSIVE_VOICE, state.expressiveVoiceEnabled)
+            .putString(KEY_VIENEU_URL, state.vieNeuServerUrl)
+            .putString(KEY_VIENEU_API_KEY, state.vieNeuApiKey)
             .putInt(KEY_PREFS_VERSION, CURRENT_PREFS_VERSION)
             .apply()
     }
@@ -162,7 +183,9 @@ class TtsPreferencesStore(context: Context) {
         private const val KEY_HIDE_SUBS = "tts_hide_subtitles"
         private const val KEY_PRESERVE_PASSTHROUGH = "tts_preserve_tv_passthrough"
         private const val KEY_EXPRESSIVE_VOICE = "tts_expressive_voice"
+        private const val KEY_VIENEU_URL = "tts_vieneu_server_url"
+        private const val KEY_VIENEU_API_KEY = "tts_vieneu_api_key"
         private const val KEY_PREFS_VERSION = "tts_prefs_version"
-        private const val CURRENT_PREFS_VERSION = 2
+        private const val CURRENT_PREFS_VERSION = 3
     }
 }

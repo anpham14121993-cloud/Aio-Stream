@@ -261,6 +261,8 @@ android {
             buildConfigField("String", "PLAYBACK_REPORTS_BASE_URL", buildConfigString(resolveProperty(devProperties, localProperties, "PLAYBACK_REPORTS_BASE_URL")))
             buildConfigField("String", "REPORTS_SIGNING_KEY", buildConfigString(resolveProperty(devProperties, localProperties, "REPORTS_SIGNING_KEY")))
             buildConfigField("String", "SPONSOR_NAMES", buildConfigString(sponsorNames))
+            buildConfigField("String", "VIENEU_VPS_URL", buildConfigString(env("VIENEU_VPS_URL") ?: localProperties.getProperty("VIENEU_VPS_URL", "https://tts.129.221.156.239.sslip.io")))
+            buildConfigField("String", "VIENEU_VPS_API_KEY", buildConfigString(env("VIENEU_VPS_API_KEY") ?: localProperties.getProperty("VIENEU_VPS_API_KEY", "")))
         }
         release {
             isMinifyEnabled = true
@@ -295,6 +297,8 @@ android {
             buildConfigField("String", "PLAYBACK_REPORTS_BASE_URL", buildConfigString(localProperties.getProperty("PLAYBACK_REPORTS_BASE_URL", "")))
             buildConfigField("String", "REPORTS_SIGNING_KEY", buildConfigString(localProperties.getProperty("REPORTS_SIGNING_KEY", "")))
             buildConfigField("String", "SPONSOR_NAMES", buildConfigString(sponsorNames))
+            buildConfigField("String", "VIENEU_VPS_URL", buildConfigString(env("VIENEU_VPS_URL") ?: localProperties.getProperty("VIENEU_VPS_URL", "https://tts.129.221.156.239.sslip.io")))
+            buildConfigField("String", "VIENEU_VPS_API_KEY", buildConfigString(env("VIENEU_VPS_API_KEY") ?: localProperties.getProperty("VIENEU_VPS_API_KEY", "")))
         }
         create("benchmark") {
             initWith(buildTypes.getByName("release"))
@@ -557,7 +561,6 @@ dependencies {
     implementation("androidx.annotation:annotation-experimental:1.5.1")
     // Local nextlib-mediainfo fork (static FFmpeg; no libav*.so in final AAR)
     implementation(files("libs/nextlib-mediainfo-local.aar"))
-    implementation(libs.onnxruntime.android)
     implementation("dev.chrisbanes.haze:haze-android:1.7.2") {
         exclude(group = "org.jetbrains.compose.ui")
         exclude(group = "org.jetbrains.compose.foundation")

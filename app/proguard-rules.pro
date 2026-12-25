@@ -117,6 +117,3 @@
 # Keep line numbers for crash reports
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
-
-# ── ONNX Runtime (Piper TTS) ──────────────────────────────────────────────────
--keep class ai.onnxruntime.** { *; }

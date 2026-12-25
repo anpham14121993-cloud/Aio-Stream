@@ -219,7 +219,7 @@ class TtsAudioPlayerQueue(
                 else -> next.postPauseMs
             }
 
-            // Prefer persistent 48 kHz stereo AudioTrack for BOTH PCM WAV (Piper) and MP3 (Google Online)
+            // Prefer persistent 48 kHz stereo AudioTrack for BOTH PCM WAV and MP3 (Google Online)
             // to eliminate per-sentence MediaPlayer.prepare() IPC overhead and OEM TV HAL track-reopen mutes;
             // fall back to MediaPlayer only if MediaCodec/AudioTrack init fails.
             val lowerName = next.audioFile.name.lowercase()

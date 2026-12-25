@@ -58,10 +58,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.nuvio.tv.R
 import com.nuvio.tv.core.tts.SpeakerGender
-import com.nuvio.tv.core.tts.TtsBackendType
 import com.nuvio.tv.core.tts.TtsDiagnosticsState
-import com.nuvio.tv.core.tts.TtsDownloadState
-import com.nuvio.tv.core.tts.TtsModelManager
 import com.nuvio.tv.core.tts.TtsSettingsState
 import com.nuvio.tv.core.tts.TtsVoiceCatalog
 import com.nuvio.tv.core.tts.TtsVoicePreviewPlayer
@@ -167,8 +164,6 @@ internal fun TtsSettingsPanel(
 ) {
     val context = LocalContext.current
     val tvFocusMode = com.nuvio.tv.ui.monolith.isTvFocusMode()
-    val installedIds by TtsModelManager.installedIds.collectAsState()
-    val downloadStates by TtsModelManager.downloadStates.collectAsState()
     val previewState by TtsVoicePreviewPlayer.state.collectAsState()
     val runtimeStatus by TtsDiagnosticsState.statusMessage.collectAsState()
 
@@ -190,10 +185,6 @@ internal fun TtsSettingsPanel(
     BackHandler(enabled = activePicker != null) {
         pendingRestoreFromPicker = true
         activePicker = null
-    }
-
-    LaunchedEffect(Unit) {
-        TtsModelManager.refreshInstalled(context)
     }
 
     DisposableEffect(activePicker) {
@@ -275,7 +266,7 @@ internal fun TtsSettingsPanel(
             item(key = "tts_picker_back") {
                 PlayerPanelRow(
                     title = title,
-                    subtitle = "Bấm 'Nghe thử' trước khi tải về máy",
+                    subtitle = "Bấm 'Nghe thử' để nghe giọng mẫu",
                     selected = false,
                     onClick = closePicker,
                     focusRequester = pickerBackFocusRequester
@@ -292,14 +283,6 @@ internal fun TtsSettingsPanel(
                 }
             }
             items(items = sortedPickerVoices, key = { "voice_${it.id}" }) { voice ->
-                val isDownloaded = voice.backend != TtsBackendType.PIPER_ONNX || voice.id in installedIds
-                val dlState: TtsDownloadState? = downloadStates[voice.id]
-                val statusLabel = when {
-                    dlState?.isDownloading == true -> "Đang tải ${dlState.progressPercent}%"
-                    voice.backend != TtsBackendType.PIPER_ONNX -> voice.regionLabel
-                    isDownloaded -> "${voice.regionLabel} • Đã tải"
-                    else -> "${voice.regionLabel} • ${voice.sizeMb} MB"
-                }
                 val isSelected = selectedVoiceId == voice.id
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -309,21 +292,13 @@ internal fun TtsSettingsPanel(
                     Box(modifier = Modifier.weight(1f)) {
                         PlayerPanelRow(
                             title = voice.displayName,
-                            subtitle = dlState?.errorMessage ?: statusLabel,
-                            titleEnd = if (isSelected) "Đang chọn" else if (!isDownloaded) "Tải về" else null,
+                            subtitle = voice.regionLabel,
+                            titleEnd = if (isSelected) "Đang chọn" else null,
                             selected = isSelected,
                             focusRequester = if (isSelected) pickerSelectedFocusRequester else null,
                             onClick = {
-                                if (isDownloaded) {
-                                    applySelectedVoice(voice.id)
-                                    closePicker()
-                                } else if (dlState?.isDownloading != true) {
-                                    TtsModelManager.startDownload(context, voice.id) { ok ->
-                                        if (ok) {
-                                            applySelectedVoice(voice.id)
-                                        }
-                                    }
-                                }
+                                applySelectedVoice(voice.id)
+                                closePicker()
                             }
                         )
                     }
@@ -337,20 +312,6 @@ internal fun TtsSettingsPanel(
                                 voiceId = voice.id,
                                 speechSpeed = ttsSettings.speechSpeed
                             )
-                        }
-                    )
-                }
-            }
-            // Allow deleting downloaded Piper model when selected voice is an installed Piper voice
-            val removableVoice = TtsVoiceCatalog.findVoice(selectedVoiceId)
-            if (removableVoice.backend == TtsBackendType.PIPER_ONNX && removableVoice.id in installedIds) {
-                item(key = "tts_delete_model") {
-                    PlayerPanelRow(
-                        title = "Xóa model ${removableVoice.displayName}",
-                        subtitle = "Giải phóng ${removableVoice.sizeMb} MB bộ nhớ trong",
-                        selected = false,
-                        onClick = {
-                            TtsModelManager.deleteVoice(context, removableVoice.id)
                         }
                     )
                 }
@@ -397,7 +358,6 @@ internal fun TtsSettingsPanel(
 
             if (!ttsSettings.dualVoiceEnabled) {
                 val primary = TtsVoiceCatalog.findVoice(ttsSettings.primaryVoiceId)
-                val ready = primary.backend != TtsBackendType.PIPER_ONNX || primary.id in installedIds
                 item(key = "tts_primary_voice") {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -407,7 +367,7 @@ internal fun TtsSettingsPanel(
                         Box(modifier = Modifier.weight(1f)) {
                             PlayerPanelRow(
                                 title = "Giọng đọc chính",
-                                subtitle = if (ready) primary.displayName else "${primary.displayName} (Chưa tải - chạm để tải)",
+                                subtitle = primary.displayName,
                                 titleEnd = "Chọn ›",
                                 selected = false,
                                 focusRequester = primaryRowFocusRequester,
@@ -431,8 +391,6 @@ internal fun TtsSettingsPanel(
             } else {
                 val male = TtsVoiceCatalog.findVoice(ttsSettings.maleVoiceId)
                 val female = TtsVoiceCatalog.findVoice(ttsSettings.femaleVoiceId)
-                val maleReady = male.backend != TtsBackendType.PIPER_ONNX || male.id in installedIds
-                val femaleReady = female.backend != TtsBackendType.PIPER_ONNX || female.id in installedIds
                 item(key = "tts_male_voice") {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -442,7 +400,7 @@ internal fun TtsSettingsPanel(
                         Box(modifier = Modifier.weight(1f)) {
                             PlayerPanelRow(
                                 title = "Giọng Nam",
-                                subtitle = if (maleReady) male.displayName else "${male.displayName} (Chưa tải)",
+                                subtitle = male.displayName,
                                 titleEnd = "Chọn ›",
                                 selected = false,
                                 focusRequester = maleRowFocusRequester,
@@ -472,7 +430,7 @@ internal fun TtsSettingsPanel(
                         Box(modifier = Modifier.weight(1f)) {
                             PlayerPanelRow(
                                 title = "Giọng Nữ",
-                                subtitle = if (femaleReady) female.displayName else "${female.displayName} (Chưa tải)",
+                                subtitle = female.displayName,
                                 titleEnd = "Chọn ›",
                                 selected = false,
                                 focusRequester = femaleRowFocusRequester,

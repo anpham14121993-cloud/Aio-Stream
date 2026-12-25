@@ -18,7 +18,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -30,14 +29,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 /**
- * Orchestrates VAX-parity subtitle dubbing (`Lz26` + `Ls26` + `Lxa4`):
- * - Timeline mode (55 ms tick + immediate event-driven refill, Piper 60 s lookahead or Google Online rolling sliding-window prefetch)
- * - Live-cue fallback (for embedded ExoPlayer / MPV tracks without advance cue lists, with rolling Google pre-warming)
+ * Orchestrates subtitle dubbing:
+ * - Timeline mode (55 ms tick + immediate event-driven refill, rolling sliding-window prefetch)
+ * - Live-cue fallback (for embedded ExoPlayer / MPV tracks without advance cue lists, with rolling pre-warming)
  * - Asymmetric movie audio ducking (180 ms duck down, 900 ms smooth restore)
- * - Shared single-flight synthesis (`inFlightPrefetches`) + multi-backend fallback (`Piper -> Google`).
+ * - Shared single-flight synthesis (`inFlightPrefetches`).
  */
 class TtsSubtitleCoordinator(
     context: Context,
@@ -55,12 +53,8 @@ class TtsSubtitleCoordinator(
     val pitchAnalyzer = VoicePitchAnalyzer()
     val audioTapProcessor = TtsAudioTapProcessor(pitchAnalyzer, positionProviderMs)
 
-    private val piperEngine = PiperOnnxEngine(appContext)
+    private val vieNeuEngine = VieNeuVpsTtsEngine(appContext)
     private val googleEngine = GoogleTranslateTtsEngine(appContext)
-
-    private val wavCacheDir: File by lazy {
-        File(appContext.cacheDir, "tts_cache").apply { mkdirs() }
-    }
 
     private val _runtimeStatus = MutableStateFlow<String?>(null)
     val runtimeStatus: StateFlow<String?> = _runtimeStatus.asStateFlow()
@@ -121,7 +115,6 @@ class TtsSubtitleCoordinator(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ParsedSubtitleCueText>?): Boolean =
             size > MAX_PARSED_CUE_CACHE
     }
-    private val piperWavWriteCounter = AtomicInteger(0)
     private val liveQueueLock = Any()
     private val livePendingQueue = ArrayDeque<PendingLiveCue>()
     private val streamingTimelineBuffer = ArrayList<SubtitleSyncCue>(256)
@@ -147,9 +140,6 @@ class TtsSubtitleCoordinator(
     private var lastSynthesisSignature: String? = null
 
     @Volatile
-    private var lastPrewarmedSignature: String? = null
-
-    @Volatile
     private var isPlayerPlaying = false
 
     @Volatile
@@ -160,19 +150,15 @@ class TtsSubtitleCoordinator(
 
     private var lookaheadJob: Job? = null
     private var liveWorkerJob: Job? = null
-    private var warmupJob: Job? = null
     private var duckAnimJob: Job? = null
     private var currentDuckFactor = 1.0f
 
     @Volatile
-    private var emaPiperSynthMs: Long = 0L
-
-    @Volatile
     private var lastPlaybackPathTag: String? = null
 
-    private val urgentSynthWaiters = java.util.concurrent.atomic.AtomicInteger(0)
-    private val playedCount = java.util.concurrent.atomic.AtomicInteger(0)
-    private val skippedLateCount = java.util.concurrent.atomic.AtomicInteger(0)
+    private val urgentSynthWaiters = AtomicInteger(0)
+    private val playedCount = AtomicInteger(0)
+    private val skippedLateCount = AtomicInteger(0)
 
     private val playerQueue = TtsAudioPlayerQueue(
         context = appContext,
@@ -195,25 +181,14 @@ class TtsSubtitleCoordinator(
         onPlaybackPathResolved = { pathTag ->
             lastPlaybackPathTag = pathTag
             val currentSettings = effectiveSettings()
-            if (currentSettings.enabled && isGoogleOnlineActive(currentSettings)) {
-                publishGoogleStatus(
-                    voice = TtsVoiceCatalog.findVoice(resolveVoiceId(currentSettings, SpeakerGender.UNSPECIFIED)),
-                    piperFailedReason = null
-                )
-            }
-        }
-    )
-
-    init {
-        TtsModelManager.refreshInstalled(appContext)
-        scope.launch {
-            TtsModelManager.installedIds.drop(1).collect {
-                if (!released.get() && effectiveSettings().enabled) {
-                    onSettingsUpdated(preferences.current)
+            if (currentSettings.enabled) {
+                val activeVoice = TtsVoiceCatalog.findVoice(resolveVoiceId(currentSettings, SpeakerGender.UNSPECIFIED))
+                if (activeVoice.backend == TtsBackendType.GOOGLE_TRANSLATE) {
+                    publishGoogleStatus(voice = activeVoice)
                 }
             }
         }
-    }
+    )
 
     private fun effectiveSettings(base: TtsSettingsState = preferences.current): TtsSettingsState =
         if (suppressedByVietnameseAudio && base.enabled) base.copy(enabled = false) else base
@@ -233,9 +208,6 @@ class TtsSubtitleCoordinator(
         playerQueue.updateVolumePercent(settings.ttsVolumePercent)
 
         if (!settings.enabled) {
-            warmupJob?.cancel()
-            warmupJob = null
-            lastPrewarmedSignature = null
             clearLiveQueue()
             stopLookahead()
             playerQueue.clearAndStop()
@@ -259,14 +231,13 @@ class TtsSubtitleCoordinator(
                 lastLiveCueText = null
                 lastLiveRawText = null
             }
-            schedulePiperWarmup(settings, sig)
             ensureLookaheadRunningIfNeeded()
             requestRollingRefill()
-            if (isGoogleOnlineActive(settings)) {
-                publishGoogleStatus(
-                    voice = TtsVoiceCatalog.findVoice(resolveVoiceId(settings, SpeakerGender.UNSPECIFIED)),
-                    piperFailedReason = null
-                )
+            val activeVoice = TtsVoiceCatalog.findVoice(resolveVoiceId(settings, SpeakerGender.UNSPECIFIED))
+            if (isVieNeuActive(settings)) {
+                publishVieNeuStatus(activeVoice)
+            } else {
+                publishGoogleStatus(voice = activeVoice)
             }
         }
         scheduleDuckTransition()
@@ -289,63 +260,18 @@ class TtsSubtitleCoordinator(
         }
     }
 
-    private fun isVoicePiperReady(voiceId: String): Boolean {
-        val voice = TtsVoiceCatalog.findVoice(voiceId)
-        return voice.backend == TtsBackendType.PIPER_ONNX &&
-            voice.id in TtsModelManager.installedIds.value
+    private fun isVieNeuActive(settings: TtsSettingsState): Boolean {
+        if (settings.vieNeuServerUrl.isBlank()) return false
+        val primary = TtsVoiceCatalog.findVoice(settings.primaryVoiceId).backend == TtsBackendType.VIENEU_VPS
+        if (!settings.dualVoiceEnabled) return primary
+        return primary ||
+            TtsVoiceCatalog.findVoice(settings.maleVoiceId).backend == TtsBackendType.VIENEU_VPS ||
+            TtsVoiceCatalog.findVoice(settings.femaleVoiceId).backend == TtsBackendType.VIENEU_VPS
     }
 
-    private fun isGoogleOnlineActive(settings: TtsSettingsState): Boolean {
-        if (!settings.dualVoiceEnabled) {
-            return !isVoicePiperReady(settings.primaryVoiceId)
-        }
-        return !isVoicePiperReady(settings.primaryVoiceId) &&
-            !isVoicePiperReady(settings.maleVoiceId) &&
-            !isVoicePiperReady(settings.femaleVoiceId)
-    }
-
-    private fun synthesisSignatureFor(settings: TtsSettingsState): String {
-        val candidateVoiceId = resolveVoiceId(settings, SpeakerGender.UNSPECIFIED)
-        val primaryReady = TtsVoiceCatalog.isVoiceReady(appContext, candidateVoiceId)
-        val maleReady = TtsVoiceCatalog.isVoiceReady(appContext, settings.maleVoiceId)
-        val femaleReady = TtsVoiceCatalog.isVoiceReady(appContext, settings.femaleVoiceId)
-        // Google Online MP3 files are speed-independent (speed is applied dynamically at playback),
-        // so changing reading speed does not invalidate or wipe the rolling prefetch buffer.
-        val speedSig = if (isGoogleOnlineActive(settings)) "mp3" else settings.speechSpeed.toString()
-        return "${settings.dualVoiceEnabled}|${settings.primaryVoiceId}:$primaryReady|" +
-            "${settings.maleVoiceId}:$maleReady|${settings.femaleVoiceId}:$femaleReady|$speedSig"
-    }
-
-    private fun schedulePiperWarmup(settings: TtsSettingsState, signature: String) {
-        if (released.get() || !settings.enabled || lastPrewarmedSignature == signature) return
-        val candidateVoiceId = resolveVoiceId(settings, SpeakerGender.UNSPECIFIED)
-        val candidateVoice = TtsVoiceCatalog.findVoice(candidateVoiceId)
-        if (candidateVoice.backend != TtsBackendType.PIPER_ONNX ||
-            !TtsVoiceCatalog.isVoiceReady(appContext, candidateVoice.id)
-        ) {
-            lastPrewarmedSignature = signature
-            return
-        }
-
-        lastPrewarmedSignature = signature
-        warmupJob?.cancel()
-        warmupJob = scope.launch {
-            if (_runtimeStatus.value.isNullOrBlank() ||
-                _runtimeStatus.value?.startsWith("Đang chờ") == true ||
-                _runtimeStatus.value?.startsWith("Sẵn sàng") == true
-            ) {
-                publishRuntimeStatus("Đang nạp giọng offline • ${candidateVoice.displayName}...")
-            }
-            val loaded = piperEngine.warmUp(candidateVoice.id)
-            if (released.get() || !effectiveSettings().enabled) return@launch
-            if (!loaded) {
-                val err = piperEngine.lastErrorMessage()
-                publishRuntimeStatus(err ?: "Không nạp được giọng Piper ${candidateVoice.displayName}")
-            } else if (_runtimeStatus.value?.startsWith("Đang nạp giọng offline") == true) {
-                publishRuntimeStatus("Sẵn sàng đọc offline • ${candidateVoice.displayName}")
-            }
-        }
-    }
+    private fun synthesisSignatureFor(settings: TtsSettingsState): String =
+        "${settings.dualVoiceEnabled}|${settings.primaryVoiceId}|${settings.maleVoiceId}|${settings.femaleVoiceId}|" +
+            "${settings.vieNeuServerUrl}|${settings.vieNeuApiKey.hashCode()}"
 
     fun updateTimelineCues(cues: List<SubtitleSyncCue>) {
         if (released.get()) return
@@ -524,14 +450,20 @@ class TtsSubtitleCoordinator(
         val targetGender = resolveGenderForSpan(settings, parsed.tagGender, positionMs - 800L, positionMs + 800L)
         val voiceId = resolveVoiceId(settings, targetGender)
 
-        val onlinePrefetch = if (isGoogleOnlineActive(settings)) {
-            scope.async {
+        val voiceOption = TtsVoiceCatalog.findVoice(voiceId)
+        val onlinePrefetch = scope.async {
+            if (voiceOption.backend == TtsBackendType.VIENEU_VPS && settings.vieNeuServerUrl.isNotBlank()) {
+                vieNeuEngine.synthesizeToWav(
+                    text = parsed.rawCleanedText,
+                    remoteVoiceId = voiceOption.remoteVoiceId ?: voiceOption.id,
+                    serverUrl = settings.vieNeuServerUrl,
+                    apiKey = settings.vieNeuApiKey
+                )?.let { SynthesizedClipResult(it, TtsBackendType.VIENEU_VPS) }
+            } else {
                 googleEngine.synthesizeToMp3(parsed.phrasedText)?.let {
                     SynthesizedClipResult(it, TtsBackendType.GOOGLE_TRANSLATE)
                 }
             }
-        } else {
-            null
         }
 
         val item = PendingLiveCue(
@@ -584,25 +516,13 @@ class TtsSubtitleCoordinator(
                         runCatching { deferred.await() }.getOrNull()
                     }
                     val result = if (prewarmedOnline != null && prewarmedOnline.file.exists() && prewarmedOnline.file.length() > 64L) {
-                        publishGoogleStatus(
-                            voice = TtsVoiceCatalog.findVoice(nextItem.voiceId),
-                            piperFailedReason = null
-                        )
+                        val activeVoice = TtsVoiceCatalog.findVoice(nextItem.voiceId)
+                        when (prewarmedOnline.backend) {
+                            TtsBackendType.VIENEU_VPS -> publishVieNeuStatus(activeVoice)
+                            TtsBackendType.GOOGLE_TRANSLATE -> publishGoogleStatus(voice = activeVoice)
+                        }
                         prewarmedOnline
                     } else {
-                        val livePendingRemaining = synchronized(liveQueueLock) { livePendingQueue.size }
-                        val backlogDepth = livePendingRemaining + playerQueue.queueDepth()
-                        val nowPosMs = (positionProviderMs() + subtitleOffsetMsProvider()).coerceAtLeast(0L)
-                        val lagMs = (nowPosMs - nextItem.positionMs).coerceAtLeast(0L)
-                        val nativeBoost = computeNativeSpeedBoost(
-                            slotMs = null,
-                            textLength = nextItem.text.length,
-                            lagMs = lagMs,
-                            leadRemainingMs = -lagMs,
-                            emaSynthMs = emaPiperSynthMs,
-                            backlogDepth = backlogDepth
-                        )
-
                         synthesizeClipWithFallback(
                             cueKey = nextItem.cueKey,
                             text = nextItem.text,
@@ -611,7 +531,6 @@ class TtsSubtitleCoordinator(
                             speechSpeed = nextItem.speechSpeed,
                             ttsVolumePercent = nextItem.ttsVolumePercent,
                             targetWindowMs = null,
-                            nativeSpeedBoost = nativeBoost,
                             shouldAbort = {
                                 released.get() ||
                                     !effectiveSettings().enabled ||
@@ -761,24 +680,22 @@ class TtsSubtitleCoordinator(
         }
 
         // 2. Rolling prefetch ("tải trước cuốn chiếu"):
-        //    - Google Online uses a sliding window of upcoming cues with bounded concurrent HTTP downloads
-        //      and does NOT pause behind urgentSynthWaiters so consecutive cues stay warm with zero gaps.
-        //    - Piper ONNX yields while urgent dialogue awaits the single-session native ONNX mutex.
-        val googleRolling = isGoogleOnlineActive(settings)
-        if (!googleRolling && urgentSynthWaiters.get() > 0) {
+        //    - VieNeu VPS uses strict single-lane prefetch (1p x 4t measured +60% faster than 2 concurrent).
+        //    - Google Online uses bounded concurrent HTTP downloads.
+        val vieNeuMode = isVieNeuActive(settings)
+        if (vieNeuMode && urgentSynthWaiters.get() > 0) {
             return
         }
-
-        val activePrefetchCap = if (googleRolling) GOOGLE_MAX_CONCURRENT_PREFETCHES else MAX_ACTIVE_PREFETCHES
-        val maxWindowCues = if (googleRolling) GOOGLE_ROLLING_WINDOW_CUES else MAX_PREFETCH_CACHE_CLIPS
-        val lookaheadMs = if (googleRolling) GOOGLE_ROLLING_LOOKAHEAD_MS else PREFETCH_LOOKAHEAD_MS
+        val activePrefetchCap = if (vieNeuMode) VIENEU_MAX_CONCURRENT_PREFETCHES else GOOGLE_MAX_CONCURRENT_PREFETCHES
+        val maxWindowCues = if (vieNeuMode) VIENEU_ROLLING_WINDOW_CUES else GOOGLE_ROLLING_WINDOW_CUES
+        val lookaheadMs = if (vieNeuMode) VIENEU_ROLLING_LOOKAHEAD_MS else GOOGLE_ROLLING_LOOKAHEAD_MS
 
         // Dual-voice pitch correction: if an already-prefetched clip's gender flipped before playback, invalidate & re-fetch it.
         if (settings.dualVoiceEnabled) {
             val horizonMs = posMs + lookaheadMs
             val firstScanIdx = findWindowStartIndexIn(cues, posMs)
             for (i in firstScanIdx until cues.size) {
-                if (!googleRolling && urgentSynthWaiters.get() > 0) return
+                if (vieNeuMode && urgentSynthWaiters.get() > 0) return
                 if (inFlightPrefetches.size >= activePrefetchCap) break
                 val cue = cues[i]
                 if (cue.startTimeMs > horizonMs) break
@@ -796,7 +713,7 @@ class TtsSubtitleCoordinator(
                 ) {
                     prefetchedClips.remove(key)
                     val nextCueStartMs = cues.getOrNull(i + 1)?.startTimeMs
-                    getOrStartPrefetch(cue, key, parsed.speakableText, desiredVoiceId, desiredGender, nextCueStartMs, parsed.emotion, parsed.hasEllipsis, settings, parsed.phrasedText)
+                    getOrStartPrefetch(cue, key, parsed.speakableText, desiredVoiceId, desiredGender, nextCueStartMs, parsed.emotion, parsed.hasEllipsis, settings, parsed.phrasedText, parsed.rawCleanedText)
                 }
             }
         }
@@ -819,7 +736,7 @@ class TtsSubtitleCoordinator(
         )
 
         for (idx in toLaunch) {
-            if (!googleRolling && urgentSynthWaiters.get() > 0) break
+            if (vieNeuMode && urgentSynthWaiters.get() > 0) break
             val cue = cues[idx]
             val key = cueKey(cue, idx)
             val parsed = parseCueCached(cue.text)
@@ -827,7 +744,7 @@ class TtsSubtitleCoordinator(
             val desiredGender = resolveGenderForSpan(settings, parsed.tagGender, cue.startTimeMs, cue.endTimeMs)
             val desiredVoiceId = resolveVoiceId(settings, desiredGender)
             val nextCueStartMs = cues.getOrNull(idx + 1)?.startTimeMs
-            getOrStartPrefetch(cue, key, parsed.speakableText, desiredVoiceId, desiredGender, nextCueStartMs, parsed.emotion, parsed.hasEllipsis, settings, parsed.phrasedText)
+            getOrStartPrefetch(cue, key, parsed.speakableText, desiredVoiceId, desiredGender, nextCueStartMs, parsed.emotion, parsed.hasEllipsis, settings, parsed.phrasedText, parsed.rawCleanedText)
         }
     }
 
@@ -862,19 +779,15 @@ class TtsSubtitleCoordinator(
         val gender = resolveGenderForSpan(settings, parsed.tagGender, cue.startTimeMs, cue.endTimeMs)
         val voiceId = resolveVoiceId(settings, gender)
 
-        val trackUrgentForPiper = !isGoogleOnlineActive(settings)
-        if (trackUrgentForPiper) {
-            urgentSynthWaiters.incrementAndGet()
-        }
-        val deferred = getOrStartPrefetch(cue, key, parsed.speakableText, voiceId, gender, nextCueStartMs, parsed.emotion, parsed.hasEllipsis, settings, parsed.phrasedText)
+        val trackUrgent = isVieNeuActive(settings)
+        if (trackUrgent) urgentSynthWaiters.incrementAndGet()
+        val deferred = getOrStartPrefetch(cue, key, parsed.speakableText, voiceId, gender, nextCueStartMs, parsed.emotion, parsed.hasEllipsis, settings, parsed.phrasedText, parsed.rawCleanedText)
 
         scope.launch {
             val result = try {
                 deferred.await()
             } finally {
-                if (trackUrgentForPiper) {
-                    urgentSynthWaiters.decrementAndGet()
-                }
+                if (trackUrgent) urgentSynthWaiters.decrementAndGet()
             } ?: return@launch
             prefetchedClips.remove(key)
             requestRollingRefill()
@@ -922,6 +835,16 @@ class TtsSubtitleCoordinator(
     ): TtsPlaybackItem {
         val base = playbackBaseSpeedFor(backend, settings.speechSpeed)
         return when (backend) {
+            TtsBackendType.VIENEU_VPS -> TtsPlaybackItem(
+                cueKey = cueKey,
+                audioFile = audioFile,
+                baseSpeed = base,
+                cueStartMs = cueStartMs,
+                cueEndMs = cueEndMs,
+                pitchShiftRatio = 1.0f,
+                applyWarmVoiceEq = false,
+                postPauseMs = 48
+            )
             TtsBackendType.GOOGLE_TRANSLATE -> {
                 val expressive = settings.expressiveVoiceEnabled
                 val activeProsody = TtsCueProsodyAnalyzer.analyze(
@@ -958,13 +881,6 @@ class TtsSubtitleCoordinator(
                     headSoftAttackMs = if (expressive) activeProsody.headSoftAttackMs else 0
                 )
             }
-            TtsBackendType.PIPER_ONNX -> TtsPlaybackItem(
-                cueKey = cueKey,
-                audioFile = audioFile,
-                baseSpeed = base,
-                cueStartMs = cueStartMs,
-                cueEndMs = cueEndMs
-            )
         }
     }
 
@@ -978,7 +894,8 @@ class TtsSubtitleCoordinator(
         emotionTag: String?,
         hasEllipsis: Boolean,
         settings: TtsSettingsState,
-        googlePhrasedText: String = text
+        googlePhrasedText: String = text,
+        rawCleanedText: String = text
     ): Deferred<SynthesizedClipResult?> {
         inFlightPrefetches[key]?.let { existing ->
             if (existing.isActive || existing.isCompleted) return existing
@@ -994,16 +911,7 @@ class TtsSubtitleCoordinator(
                 }
                 if (shouldAbortPrefetch()) return@async null
 
-                val nowPos = (positionProviderMs() + subtitleOffsetMsProvider()).coerceAtLeast(0L)
                 val slotMs = computeTimelineSlotWindowMs(cue, nextCueStartMs)
-                val nativeBoost = computeNativeSpeedBoost(
-                    slotMs = slotMs,
-                    textLength = text.length,
-                    lagMs = (nowPos - cue.startTimeMs).coerceAtLeast(0L),
-                    leadRemainingMs = cue.startTimeMs - nowPos,
-                    emaSynthMs = emaPiperSynthMs,
-                    backlogDepth = playerQueue.queueDepth()
-                )
                 val result = synthesizeClipWithFallback(
                     cueKey = key,
                     text = text,
@@ -1012,9 +920,9 @@ class TtsSubtitleCoordinator(
                     speechSpeed = settings.speechSpeed,
                     ttsVolumePercent = settings.ttsVolumePercent,
                     targetWindowMs = slotMs,
-                    nativeSpeedBoost = nativeBoost,
                     shouldAbort = shouldAbortPrefetch,
-                    googleText = googlePhrasedText
+                    googleText = googlePhrasedText,
+                    rawCleanedText = rawCleanedText
                 )
                 if (result != null) {
                     prefetchFailures.remove(key)
@@ -1080,85 +988,68 @@ class TtsSubtitleCoordinator(
         speechSpeed: Float,
         ttsVolumePercent: Int,
         targetWindowMs: Long?,
-        nativeSpeedBoost: Float = 1.0f,
         shouldAbort: () -> Boolean = { false },
-        googleText: String = text
+        googleText: String = text,
+        rawCleanedText: String = text
     ): SynthesizedClipResult? {
         if (shouldAbort()) return null
+        val settings = effectiveSettings()
         val voice = TtsVoiceCatalog.findVoice(voiceId)
-        val piperReady = isVoicePiperReady(voice.id)
-        val primaryBackend = if (piperReady) TtsBackendType.PIPER_ONNX else TtsBackendType.GOOGLE_TRANSLATE
+        val attempts: List<TtsBackendType> =
+            if (voice.backend == TtsBackendType.VIENEU_VPS && settings.vieNeuServerUrl.isNotBlank()) {
+                listOf(TtsBackendType.VIENEU_VPS, TtsBackendType.GOOGLE_TRANSLATE)
+            } else {
+                listOf(TtsBackendType.GOOGLE_TRANSLATE)
+            }
 
-        val attempts: List<TtsBackendType> = when (primaryBackend) {
-            TtsBackendType.PIPER_ONNX -> listOf(
-                TtsBackendType.PIPER_ONNX,
-                TtsBackendType.GOOGLE_TRANSLATE
-            )
-            TtsBackendType.GOOGLE_TRANSLATE -> listOf(
-                TtsBackendType.GOOGLE_TRANSLATE
-            )
-        }
-
-        var piperFailureReason: String? = null
+        var vieNeuErr: String? = null
         for (backend in attempts) {
             if (shouldAbort()) return null
+            val backendText = when (backend) {
+                TtsBackendType.VIENEU_VPS -> rawCleanedText
+                TtsBackendType.GOOGLE_TRANSLATE -> googleText
+            }
             val result = synthesizeWithBackend(
                 backend = backend,
                 voice = voice,
-                text = if (backend == TtsBackendType.GOOGLE_TRANSLATE) googleText else text,
-                speechSpeed = speechSpeed,
-                ttsVolumePercent = ttsVolumePercent,
-                targetWindowMs = targetWindowMs,
-                nativeSpeedBoost = nativeSpeedBoost,
-                shouldAbort = shouldAbort
+                text = backendText,
+                settings = settings
             )
             if (result != null && result.exists() && result.length() > 64L) {
                 when (backend) {
-                    TtsBackendType.PIPER_ONNX -> {
-                        val tlCount = timelineCues.size
-                        val modeTag = if (tlCount > 0) "TL:$tlCount" else "Live"
-                        val statsSuffix = if (emaPiperSynthMs > 0L || playedCount.get() > 0 || skippedLateCount.get() > 0) {
-                            " • $modeTag • ${emaPiperSynthMs}ms • Đọc:${playedCount.get()} Bỏ:${skippedLateCount.get()}"
-                        } else {
-                            ""
-                        }
-                        publishRuntimeStatus("Đang đọc offline • ${voice.displayName}$statsSuffix")
-                    }
-                    TtsBackendType.GOOGLE_TRANSLATE -> {
-                        publishGoogleStatus(
-                            voice = voice,
-                            piperFailedReason = if (piperReady) piperFailureReason else null
-                        )
-                    }
+                    TtsBackendType.VIENEU_VPS -> publishVieNeuStatus(voice)
+                    TtsBackendType.GOOGLE_TRANSLATE -> publishGoogleStatus(voice = voice, fallbackError = vieNeuErr)
                 }
                 return SynthesizedClipResult(result, backend)
             }
-            if (backend == TtsBackendType.PIPER_ONNX && piperReady && !shouldAbort()) {
-                piperFailureReason = piperEngine.lastErrorMessage()
+            if (backend == TtsBackendType.VIENEU_VPS && !shouldAbort()) {
+                vieNeuErr = vieNeuEngine.lastErrorMessage()
             }
         }
 
         if (!shouldAbort()) {
-            publishRuntimeStatus(
-                piperFailureReason
-                    ?: "Không tạo được giọng đọc (kiểm tra mạng hoặc tải model Piper)"
-            )
+            publishRuntimeStatus(vieNeuErr ?: "Không tạo được giọng đọc (kiểm tra kết nối mạng)")
         }
         return null
     }
 
-    private fun publishGoogleStatus(
-        voice: TtsVoiceOption,
-        piperFailedReason: String?
-    ) {
+    private fun publishVieNeuStatus(voice: TtsVoiceOption) {
+        val bufferedCount = prefetchedClips.size + inFlightPrefetches.size
+        val statusMsg = if (bufferedCount > 0) {
+            "Đang đọc • ${voice.displayName} (VPS 48kHz) • Đệm:$bufferedCount • Đọc:${playedCount.get()}"
+        } else {
+            "Đang đọc • ${voice.displayName} (VPS 48kHz)"
+        }
+        publishRuntimeStatus(statusMsg)
+    }
+
+    private fun publishGoogleStatus(voice: TtsVoiceOption, fallbackError: String? = null) {
         val bufferedCount = prefetchedClips.size + inFlightPrefetches.size
         val warmTag = if (effectiveSettings().expressiveVoiceEnabled) "Ấm+EQ" else "Online"
         val pathSuffix = lastPlaybackPathTag?.let { " • $it" }.orEmpty()
         val statusMsg = when {
-            piperFailedReason != null ->
-                "Piper lỗi ($piperFailedReason) • Dùng Google Dịch$pathSuffix"
-            voice.backend == TtsBackendType.PIPER_ONNX ->
-                "Đang đọc bằng Google Dịch (${voice.displayName} chưa tải)$pathSuffix"
+            fallbackError != null ->
+                "VieNeu VPS lỗi ($fallbackError) • Dùng Google Dịch$pathSuffix"
             bufferedCount > 0 ->
                 "Đang đọc • Google Dịch ($warmTag$pathSuffix) • Đệm:$bufferedCount • Đọc:${playedCount.get()}"
             else ->
@@ -1171,69 +1062,16 @@ class TtsSubtitleCoordinator(
         backend: TtsBackendType,
         voice: TtsVoiceOption,
         text: String,
-        speechSpeed: Float,
-        ttsVolumePercent: Int,
-        targetWindowMs: Long?,
-        nativeSpeedBoost: Float,
-        shouldAbort: () -> Boolean
+        settings: TtsSettingsState
     ): File? {
         return try {
             when (backend) {
-                TtsBackendType.PIPER_ONNX -> {
-                    val piperSpeechSpeed = (speechSpeed * nativeSpeedBoost).coerceIn(0.6f, 2.0f)
-                    val speedBucket = (piperSpeechSpeed * 20f).roundToInt()
-                    val windowBucket = targetWindowMs?.let { ((it + 125L) / 250L) * 250L }
-                    val hash = sha256Short("v2|${voice.id}|$backend|$speedBucket|$ttsVolumePercent|$windowBucket|$text")
-                    val outWav = File(wavCacheDir, "piper_$hash.wav")
-                    if (outWav.exists() && outWav.length() > 256L) {
-                        runCatching { outWav.setLastModified(System.currentTimeMillis()) }
-                        return outWav
-                    }
-
-                    val synthStartedNs = System.nanoTime()
-                    val synth = piperEngine.synthesize(
-                        voiceId = voice.id,
-                        normalizedText = text,
-                        speechSpeed = piperSpeechSpeed,
-                        shouldAbort = shouldAbort
-                    ) ?: return null
-                    val synthElapsedMs = ((System.nanoTime() - synthStartedNs) / 1_000_000L).coerceAtLeast(1L)
-                    emaPiperSynthMs = if (emaPiperSynthMs <= 0L) {
-                        synthElapsedMs
-                    } else {
-                        (emaPiperSynthMs * 3L + synthElapsedMs) / 4L
-                    }
-                    if (shouldAbort()) return null
-                    val trimmed = TtsAudioPostProcessor.trimSilence(synth.samples, synth.sampleRate)
-
-                    val stretched = if (targetWindowMs != null && targetWindowMs >= 420L) {
-                        val audioDurationMs = (trimmed.size * 1000.0) / synth.sampleRate.toDouble()
-                        val availableMs = targetWindowMs.toDouble() + 80.0
-                        if (audioDurationMs > availableMs) {
-                            val fitRatio = (audioDurationMs / availableMs).toFloat().coerceIn(0.8f, 1.85f)
-                            WsolaTimeStretcher.timeStretch(trimmed, synth.sampleRate, fitRatio)
-                        } else {
-                            trimmed
-                        }
-                    } else {
-                        trimmed
-                    }
-
-                    val written = TtsAudioPostProcessor.writeNormalizedWav(
-                        samples = stretched,
-                        sampleRate = synth.sampleRate,
-                        ttsVolumePercent = ttsVolumePercent,
-                        outFile = outWav
-                    )
-                    if (written) {
-                        if (piperWavWriteCounter.incrementAndGet() % PIPER_PRUNE_INTERVAL_WRITES == 0) {
-                            scope.launch(Dispatchers.IO) { prunePiperWavCache() }
-                        }
-                        outWav
-                    } else {
-                        null
-                    }
-                }
+                TtsBackendType.VIENEU_VPS -> vieNeuEngine.synthesizeToWav(
+                    text = text,
+                    remoteVoiceId = voice.remoteVoiceId ?: voice.id,
+                    serverUrl = settings.vieNeuServerUrl,
+                    apiKey = settings.vieNeuApiKey
+                )
                 TtsBackendType.GOOGLE_TRANSLATE -> {
                     // Cache purely by normalized Vietnamese text so speed/volume/prosody adjustments hit disk cache immediately.
                     googleEngine.synthesizeToMp3(text)
@@ -1314,41 +1152,6 @@ class TtsSubtitleCoordinator(
         prefetchFailures.clear()
     }
 
-    private fun prunePiperWavCache() {
-        runCatching {
-            val now = System.currentTimeMillis()
-            val files = wavCacheDir.listFiles() ?: return
-            val wavFiles = ArrayList<File>()
-            var totalBytes = 0L
-            for (file in files) {
-                val name = file.name
-                if (name.startsWith("piper_") && name.endsWith(".tmp")) {
-                    if (now - file.lastModified() > 60_000L) {
-                        file.delete()
-                    }
-                } else if (name.startsWith("piper_") && name.endsWith(".wav")) {
-                    wavFiles.add(file)
-                    totalBytes += file.length()
-                }
-            }
-            if (wavFiles.size <= PIPER_MAX_CACHED_FILES && totalBytes <= PIPER_MAX_CACHE_BYTES) return
-
-            wavFiles.sortBy { it.lastModified() }
-            var remainingCount = wavFiles.size
-            var remainingBytes = totalBytes
-            val targetCount = (PIPER_MAX_CACHED_FILES * 3) / 4
-            val targetBytes = (PIPER_MAX_CACHE_BYTES * 3L) / 4L
-            for (file in wavFiles) {
-                if (remainingCount <= targetCount && remainingBytes <= targetBytes) break
-                val len = file.length()
-                if (file.delete()) {
-                    remainingCount--
-                    remainingBytes -= len
-                }
-            }
-        }
-    }
-
     private fun sha256Short(input: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())
         val hex = CharArray(24)
@@ -1362,8 +1165,6 @@ class TtsSubtitleCoordinator(
 
     fun release() {
         if (!released.compareAndSet(false, true)) return
-        warmupJob?.cancel()
-        warmupJob = null
         clearLiveQueue()
         stopLookahead()
         refillSignal.close()
@@ -1372,7 +1173,6 @@ class TtsSubtitleCoordinator(
         clearTriggeredKeys()
         clearParsedCueCache()
         playerQueue.release()
-        piperEngine.release()
         publishRuntimeStatus(null)
         runCatching { onDuckVolumeChanged(1.0f) }
         scope.cancel()
@@ -1380,9 +1180,9 @@ class TtsSubtitleCoordinator(
 
     companion object {
         private const val LOOKAHEAD_TICK_MS = 55L
-        private const val PREFETCH_LOOKAHEAD_MS = 60_000L
-        private const val MAX_ACTIVE_PREFETCHES = 1
-        private const val MAX_PREFETCH_CACHE_CLIPS = 45
+        private const val VIENEU_ROLLING_LOOKAHEAD_MS = 50_000L
+        private const val VIENEU_ROLLING_WINDOW_CUES = 14
+        private const val VIENEU_MAX_CONCURRENT_PREFETCHES = 1
         private const val GOOGLE_ROLLING_LOOKAHEAD_MS = 45_000L
         private const val GOOGLE_ROLLING_WINDOW_CUES = 12
         private const val GOOGLE_MAX_CONCURRENT_PREFETCHES = 3
@@ -1401,9 +1201,6 @@ class TtsSubtitleCoordinator(
         private const val DUCK_RESTORE_MS = 900L
         private const val MAX_STREAMING_TIMELINE_CUES = 12_000
         private const val MAX_PARSED_CUE_CACHE = 512
-        private const val PIPER_PRUNE_INTERVAL_WRITES = 25
-        private const val PIPER_MAX_CACHED_FILES = 120
-        private const val PIPER_MAX_CACHE_BYTES = 24L * 1024L * 1024L
         private val HEX_CHARS = charArrayOf(
             '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'
         )
@@ -1416,13 +1213,12 @@ class TtsSubtitleCoordinator(
             "${cue.startTimeMs}_${cue.text.hashCode()}"
 
         /**
-         * Piper ONNX already synthesizes WAV files at the user's [speechSpeed], so playback queue
-         * starts at 1.0x (only applying catch-up speedup when behind). Google Online MP3 files are 1.0x,
-         * so playback queue scales them directly to [speechSpeed].
+         * Both VieNeu VPS WAVs and Google Online MP3s are synthesized at 1.0x so changing reading speed
+         * on the device never invalidates the disk cache; playback queue scales dynamically to [speechSpeed].
          */
         internal fun playbackBaseSpeedFor(backend: TtsBackendType, speechSpeed: Float): Float =
             when (backend) {
-                TtsBackendType.PIPER_ONNX -> 1.0f
+                TtsBackendType.VIENEU_VPS,
                 TtsBackendType.GOOGLE_TRANSLATE -> speechSpeed.coerceIn(0.7f, 2.0f)
             }
 
@@ -1510,23 +1306,6 @@ class TtsSubtitleCoordinator(
                 }
             }
             return lo
-        }
-
-        internal fun computeNativeSpeedBoost(
-            slotMs: Long?,
-            textLength: Int,
-            lagMs: Long,
-            leadRemainingMs: Long,
-            emaSynthMs: Long,
-            backlogDepth: Int
-        ): Float {
-            return when {
-                lagMs > 1200L || backlogDepth >= 2 -> 1.24f
-                backlogDepth >= 1 || lagMs > 400L -> 1.15f
-                emaSynthMs > 1100L -> 1.12f
-                slotMs != null && slotMs < 2100L && textLength > 34 -> 1.12f
-                else -> 1.0f
-            }
         }
 
         internal fun extractDeltaLiveText(

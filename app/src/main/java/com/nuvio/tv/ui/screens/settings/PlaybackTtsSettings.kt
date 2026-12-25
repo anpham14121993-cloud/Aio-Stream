@@ -2,6 +2,7 @@
 
 package com.nuvio.tv.ui.screens.settings
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,12 +13,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Stop
@@ -28,6 +31,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +39,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,12 +49,12 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.nuvio.tv.core.tts.SpeakerGender
-import com.nuvio.tv.core.tts.TtsBackendType
-import com.nuvio.tv.core.tts.TtsModelManager
 import com.nuvio.tv.core.tts.TtsPreferencesStore
 import com.nuvio.tv.core.tts.TtsVoiceCatalog
 import com.nuvio.tv.core.tts.TtsVoicePreviewPlayer
 import com.nuvio.tv.core.tts.TtsVoicePreviewState
+import com.nuvio.tv.core.tts.VieNeuVpsTtsEngine
+import kotlinx.coroutines.launch
 import com.nuvio.tv.ui.components.NuvioDialog
 import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
 import com.nuvio.tv.ui.theme.NuvioTheme
@@ -61,8 +66,7 @@ import kotlin.math.roundToInt
 private enum class PlaybackTtsVoiceTarget {
     PRIMARY,
     MALE,
-    FEMALE,
-    MANAGE_ONLY
+    FEMALE
 }
 
 @Composable
@@ -70,15 +74,10 @@ internal fun PlaybackTtsSection() {
     val context = LocalContext.current
     val prefs = remember(context) { TtsPreferencesStore(context) }
     val ttsSettings by prefs.state.collectAsState()
-    val installedIds by TtsModelManager.installedIds.collectAsState()
-    val downloadStates by TtsModelManager.downloadStates.collectAsState()
     val previewState by TtsVoicePreviewPlayer.state.collectAsState()
     var activeDialogTarget by remember { mutableStateOf<PlaybackTtsVoiceTarget?>(null) }
+    var showVieNeuDialog by remember { mutableStateOf(false) }
     var advancedTtsExpanded by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        TtsModelManager.refreshInstalled(context)
-    }
 
     DisposableEffect(activeDialogTarget) {
         onDispose { TtsVoicePreviewPlayer.stop() }
@@ -103,7 +102,6 @@ internal fun PlaybackTtsSection() {
 
     if (!ttsSettings.dualVoiceEnabled) {
         val primary = TtsVoiceCatalog.findVoice(ttsSettings.primaryVoiceId)
-        val ready = primary.backend != TtsBackendType.PIPER_ONNX || primary.id in installedIds
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -112,7 +110,7 @@ internal fun PlaybackTtsSection() {
             Box(modifier = Modifier.weight(1f)) {
                 SettingsActionRow(
                     title = "Giọng đọc chính",
-                    subtitle = if (ready) primary.regionLabel else "${primary.regionLabel} • Chưa tải (chọn để tải)",
+                    subtitle = primary.regionLabel,
                     value = primary.displayName,
                     onClick = { activeDialogTarget = PlaybackTtsVoiceTarget.PRIMARY }
                 )
@@ -238,10 +236,17 @@ internal fun PlaybackTtsSection() {
 
     SettingsCollapsibleSection(
         title = "Cài đặt giọng đọc nâng cao",
-        description = "2 giọng Nam/Nữ, giữ HDMI Passthrough & tải gói giọng Piper",
+        description = "Máy chủ VieNeu VPS, 2 giọng Nam/Nữ & giữ HDMI Passthrough",
         expanded = advancedTtsExpanded,
         onToggle = { advancedTtsExpanded = !advancedTtsExpanded }
     ) {
+        val keyStatus = if (ttsSettings.vieNeuApiKey.isNotBlank()) "Đã cấu hình API Key" else "Chưa nhập API Key"
+        SettingsActionRow(
+            title = "Máy chủ VieNeu VPS (48 kHz WAV)",
+            subtitle = "${ttsSettings.vieNeuServerUrl.ifBlank { "Chưa nhập URL" }} • $keyStatus",
+            value = "Cấu hình",
+            onClick = { showVieNeuDialog = true }
+        )
         SettingsToggleRow(
             title = "Lồng tiếng 2 giọng (Nam / Nữ)",
             subtitle = "Tự phân tích cao độ giọng gốc trong phim & thẻ [M]/[F]",
@@ -258,12 +263,121 @@ internal fun PlaybackTtsSection() {
             checked = ttsSettings.preserveTvPassthrough,
             onToggle = { prefs.setPreserveTvPassthrough(!ttsSettings.preserveTvPassthrough) }
         )
-        SettingsActionRow(
-            title = "Quản lý giọng đọc Offline (Piper ONNX)",
-            subtitle = "Nghe thử, tải hoặc xóa các gói giọng đọc AI tiếng Việt (~63.5 MB / giọng)",
-            value = "Đã tải ${installedIds.size}/${TtsVoiceCatalog.piperVoices.size}",
-            onClick = { activeDialogTarget = PlaybackTtsVoiceTarget.MANAGE_ONLY }
-        )
+    }
+
+    if (showVieNeuDialog) {
+        val scope = rememberCoroutineScope()
+        var urlDraft by remember(ttsSettings.vieNeuServerUrl) { mutableStateOf(ttsSettings.vieNeuServerUrl) }
+        var keyDraft by remember(ttsSettings.vieNeuApiKey) { mutableStateOf(ttsSettings.vieNeuApiKey) }
+        var testStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+        var isTesting by remember { mutableStateOf(false) }
+        val inputShape = RoundedCornerShape(10.dp)
+
+        NuvioDialog(
+            onDismiss = { showVieNeuDialog = false },
+            title = "Cấu hình VieNeu VPS",
+            subtitle = "Giọng AI tiếng Việt 48 kHz WAV qua VPS cá nhân",
+            width = 620.dp
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Địa chỉ server (HTTPS URL)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = NuvioTheme.colors.TextSecondary
+                )
+                BasicTextField(
+                    value = urlDraft,
+                    onValueChange = { urlDraft = it },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                    cursorBrush = SolidColor(Color.White),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(NuvioTheme.colors.BackgroundCard, inputShape)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                )
+                Text(
+                    text = "API Key (Bearer token)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = NuvioTheme.colors.TextSecondary
+                )
+                BasicTextField(
+                    value = keyDraft,
+                    onValueChange = { keyDraft = it },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = Color.White),
+                    cursorBrush = SolidColor(Color.White),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(NuvioTheme.colors.BackgroundCard, inputShape)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                )
+                testStatus?.let { (ok, msg) ->
+                    SettingsNote(
+                        text = msg,
+                        tone = if (ok) SettingsNoteTone.Info else SettingsNoteTone.Warning
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Button(
+                        onClick = {
+                            if (isTesting) return@Button
+                            isTesting = true
+                            testStatus = null
+                            scope.launch {
+                                val res = VieNeuVpsTtsEngine(context).checkHealth(urlDraft, keyDraft)
+                                testStatus = res
+                                isTesting = false
+                            }
+                        },
+                        enabled = !isTesting,
+                        shape = ButtonDefaults.shape(shape = inputShape),
+                        colors = ButtonDefaults.colors(
+                            containerColor = NuvioTheme.colors.BackgroundCard,
+                            contentColor = NuvioTheme.colors.TextPrimary,
+                            focusedContainerColor = Color.White,
+                            focusedContentColor = Color.Black
+                        )
+                    ) {
+                        Text(if (isTesting) "Đang kiểm tra..." else "Kiểm tra kết nối")
+                    }
+                    Button(
+                        onClick = {
+                            prefs.setVieNeuServerUrl(urlDraft)
+                            prefs.setVieNeuApiKey(keyDraft)
+                            showVieNeuDialog = false
+                        },
+                        shape = ButtonDefaults.shape(shape = inputShape),
+                        colors = ButtonDefaults.colors(
+                            containerColor = NuvioTheme.colors.Secondary.copy(alpha = 0.85f),
+                            contentColor = Color.White,
+                            focusedContainerColor = Color.White,
+                            focusedContentColor = Color.Black
+                        )
+                    ) {
+                        Text("Lưu")
+                    }
+                    Button(
+                        onClick = { showVieNeuDialog = false },
+                        shape = ButtonDefaults.shape(shape = inputShape),
+                        colors = ButtonDefaults.colors(
+                            containerColor = NuvioTheme.colors.BackgroundCard,
+                            contentColor = NuvioTheme.colors.TextPrimary,
+                            focusedContainerColor = Color.White,
+                            focusedContentColor = Color.Black
+                        )
+                    ) {
+                        Text("Đóng")
+                    }
+                }
+            }
+        }
     }
 
     activeDialogTarget?.let { target ->
@@ -271,13 +385,11 @@ internal fun PlaybackTtsSection() {
             PlaybackTtsVoiceTarget.PRIMARY -> "Chọn giọng đọc chính"
             PlaybackTtsVoiceTarget.MALE -> "Chọn giọng Nam"
             PlaybackTtsVoiceTarget.FEMALE -> "Chọn giọng Nữ"
-            PlaybackTtsVoiceTarget.MANAGE_ONLY -> "Quản lý giọng Offline (Piper ONNX)"
         }
         val selectedVoiceId = when (target) {
             PlaybackTtsVoiceTarget.PRIMARY -> ttsSettings.primaryVoiceId
             PlaybackTtsVoiceTarget.MALE -> ttsSettings.maleVoiceId
             PlaybackTtsVoiceTarget.FEMALE -> ttsSettings.femaleVoiceId
-            PlaybackTtsVoiceTarget.MANAGE_ONLY -> null
         }
         val voicesList = remember(target) {
             when (target) {
@@ -288,7 +400,6 @@ internal fun PlaybackTtsSection() {
                     it.gender == SpeakerGender.FEMALE
                 }
                 PlaybackTtsVoiceTarget.PRIMARY -> TtsVoiceCatalog.voices
-                PlaybackTtsVoiceTarget.MANAGE_ONLY -> TtsVoiceCatalog.piperVoices
             }
         }
         val tvFocusMode = com.nuvio.tv.ui.monolith.isTvFocusMode()
@@ -307,7 +418,7 @@ internal fun PlaybackTtsSection() {
         NuvioDialog(
             onDismiss = { activeDialogTarget = null },
             title = dialogTitle,
-            subtitle = "Bấm 'Nghe thử' để nghe giọng mẫu trước khi tải • Chạm vào dòng giọng để tải hoặc chọn",
+            subtitle = "Bấm 'Nghe thử' để nghe giọng mẫu • Chạm vào dòng giọng để chọn",
             width = 680.dp
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -323,29 +434,13 @@ internal fun PlaybackTtsSection() {
                         .heightIn(max = 380.dp)
                 ) {
                     items(items = voicesList, key = { it.id }) { voice ->
-                        val isPiper = voice.backend == TtsBackendType.PIPER_ONNX
-                        val isDownloaded = !isPiper || voice.id in installedIds
-                        val dl = downloadStates[voice.id]
                         val isInitialFocus = voicesList.getOrNull(selectedIndex)?.id == voice.id
-                        val subtitleText = dl?.errorMessage ?: when {
-                            dl?.isDownloading == true -> "Đang tải về ${dl.progressPercent}%..."
-                            !isPiper -> voice.regionLabel
-                            isDownloaded -> "${voice.regionLabel} • Đã tải (${voice.sizeMb} MB)"
-                            else -> "${voice.regionLabel} • Chưa tải (${voice.sizeMb} MB)"
-                        }
-                        val valueBadge = when {
-                            dl?.isDownloading == true -> "${dl.progressPercent}%"
-                            selectedVoiceId == voice.id -> "Đang dùng"
-                            target == PlaybackTtsVoiceTarget.MANAGE_ONLY && isDownloaded -> "Xóa"
-                            !isDownloaded -> "Tải về"
-                            else -> "Chọn"
-                        }
+                        val valueBadge = if (selectedVoiceId == voice.id) "Đang dùng" else "Chọn"
                         val applyTargetVoice: () -> Unit = {
                             when (target) {
                                 PlaybackTtsVoiceTarget.PRIMARY -> prefs.setPrimaryVoiceId(voice.id)
                                 PlaybackTtsVoiceTarget.MALE -> prefs.setMaleVoiceId(voice.id)
                                 PlaybackTtsVoiceTarget.FEMALE -> prefs.setFemaleVoiceId(voice.id)
-                                PlaybackTtsVoiceTarget.MANAGE_ONLY -> Unit
                             }
                         }
                         Row(
@@ -356,28 +451,13 @@ internal fun PlaybackTtsSection() {
                             Box(modifier = Modifier.weight(1f)) {
                                 SettingsActionRow(
                                     title = voice.displayName,
-                                    subtitle = subtitleText,
+                                    subtitle = voice.regionLabel,
                                     value = valueBadge,
                                     jumpAnchor = false,
                                     modifier = if (isInitialFocus) Modifier.focusRequester(dialogFocusRequester) else Modifier,
                                     onClick = {
-                                        if (target == PlaybackTtsVoiceTarget.MANAGE_ONLY) {
-                                            if (isDownloaded) {
-                                                TtsModelManager.deleteVoice(context, voice.id)
-                                            } else if (dl?.isDownloading != true) {
-                                                TtsModelManager.startDownload(context, voice.id)
-                                            }
-                                            return@SettingsActionRow
-                                        }
-
-                                        if (isDownloaded) {
-                                            applyTargetVoice()
-                                            activeDialogTarget = null
-                                        } else if (dl?.isDownloading != true) {
-                                            TtsModelManager.startDownload(context, voice.id) { ok ->
-                                                if (ok) applyTargetVoice()
-                                            }
-                                        }
+                                        applyTargetVoice()
+                                        activeDialogTarget = null
                                     }
                                 )
                             }

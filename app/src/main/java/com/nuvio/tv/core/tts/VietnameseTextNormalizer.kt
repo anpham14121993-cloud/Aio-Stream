@@ -8,7 +8,8 @@ data class ParsedSubtitleCueText(
     val delayMs: Long = 0L,
     val emotion: String? = null,
     val hasEllipsis: Boolean = false,
-    val phrasedText: String = speakableText
+    val phrasedText: String = speakableText,
+    val rawCleanedText: String = speakableText
 )
 
 /**
@@ -115,7 +116,8 @@ object VietnameseTextNormalizer {
             delayMs = delayMs,
             emotion = emotion,
             hasEllipsis = hadEllipsis,
-            phrasedText = phrased.ifBlank { normalized }
+            phrasedText = phrased.ifBlank { normalized },
+            rawCleanedText = cleaned.ifBlank { normalized }
         )
     }
 

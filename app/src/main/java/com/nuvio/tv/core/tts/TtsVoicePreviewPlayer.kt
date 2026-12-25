@@ -7,8 +7,6 @@ import android.media.PlaybackParams
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
-import com.nuvio.tv.core.network.IPv4FirstDns
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,11 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
-import java.io.FileOutputStream
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 data class TtsVoicePreviewState(
@@ -33,12 +27,7 @@ data class TtsVoicePreviewState(
 )
 
 /**
- * Plays a short voice sample when user taps "Nghe thử" BEFORE or AFTER downloading a voice model.
- * Priority:
- * 1) Downloaded local Piper model (synthesizes live with user speed)
- * 2) Built-in backend (Google Translate Online)
- * 3) Bundled APK sample clip (`assets/tts_samples/<voiceId>.m4a`)
- * 4) Remote lightweight preview clip (cached in `cacheDir/tts_preview_cache/`)
+ * Plays a short voice sample when user taps "Nghe thử".
  */
 object TtsVoicePreviewPlayer {
     const val DEFAULT_PREVIEW_TEXT = "Xin chào, đây là giọng đọc thử của tôi."
@@ -50,15 +39,6 @@ object TtsVoicePreviewPlayer {
         _state.value = TtsVoicePreviewState(errorMessage = "Không thể phát mẫu giọng đọc")
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + errorHandler)
-
-    private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .dns(IPv4FirstDns())
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .build()
-    }
 
     private val handlerThread: HandlerThread by lazy {
         HandlerThread("TtsVoicePreviewPlayer", Process.THREAD_PRIORITY_AUDIO).apply { start() }
@@ -168,114 +148,32 @@ object TtsVoicePreviewPlayer {
         previewText: String
     ): PreviewResolveResult {
         val option = TtsVoiceCatalog.findVoice(voiceId)
-        val previewCacheDir = File(appContext.cacheDir, "tts_preview_cache").apply { mkdirs() }
 
-        when (option.backend) {
+        return when (option.backend) {
+            TtsBackendType.VIENEU_VPS -> {
+                val prefs = TtsPreferencesStore(appContext).current
+                val engine = VieNeuVpsTtsEngine(appContext)
+                val file = engine.synthesizeToWav(
+                    text = previewText,
+                    remoteVoiceId = option.remoteVoiceId ?: option.id,
+                    serverUrl = prefs.vieNeuServerUrl,
+                    apiKey = prefs.vieNeuApiKey,
+                    targetCacheKey = "preview_${option.id}"
+                )
+                PreviewResolveResult(
+                    file = file,
+                    errorMessage = if (file == null) engine.lastErrorMessage() else null,
+                    applyWarmVoiceEq = false
+                )
+            }
             TtsBackendType.GOOGLE_TRANSLATE -> {
                 val google = GoogleTranslateTtsEngine(appContext)
                 val warmEq = TtsPreferencesStore(appContext).current.expressiveVoiceEnabled
-                return PreviewResolveResult(
+                PreviewResolveResult(
                     file = google.synthesizeToMp3(previewText, "preview_${option.id}"),
                     applyWarmVoiceEq = warmEq
                 )
             }
-            TtsBackendType.PIPER_ONNX -> {
-                if (TtsVoiceCatalog.isVoiceReady(appContext, option.id)) {
-                    val clamped = speechSpeed.coerceIn(0.7f, 2.0f)
-                    val outWav = File(previewCacheDir, "live_${option.id}_${(clamped * 100).toInt()}.wav")
-                    if (outWav.exists() && outWav.length() > 256L) {
-                        return PreviewResolveResult(outWav, alreadySpeedScaled = true)
-                    }
-                    val piper = PiperOnnxEngine(appContext)
-                    try {
-                        val speakable = VietnameseTextNormalizer.parseAndCleanCue(previewText).speakableText
-                        val synth = piper.synthesize(option.id, speakable, clamped)
-                        if (synth != null) {
-                            val trimmed = TtsAudioPostProcessor.trimSilence(synth.samples, synth.sampleRate)
-                            if (TtsAudioPostProcessor.writeNormalizedWav(trimmed, synth.sampleRate, 100, outWav)) {
-                                return PreviewResolveResult(outWav, alreadySpeedScaled = true)
-                            }
-                            return PreviewResolveResult(null, "Không ghi được file WAV nghe thử Piper")
-                        }
-                        return PreviewResolveResult(
-                            null,
-                            piper.lastErrorMessage() ?: "Piper không tổng hợp được giọng ${option.displayName}"
-                        )
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } finally {
-                        piper.release()
-                    }
-                }
-
-                // Voice NOT downloaded yet: play lightweight bundled sample or remote mirror clip
-                val cachedSample = File(previewCacheDir, "sample_${option.id}.m4a")
-                if (cachedSample.exists() && cachedSample.length() > 512L) {
-                    return PreviewResolveResult(cachedSample)
-                }
-
-                extractBundledSample(appContext, option.id, cachedSample)?.let { return PreviewResolveResult(it) }
-                downloadRemoteSample(option.id, cachedSample)?.let { return PreviewResolveResult(it) }
-                return PreviewResolveResult(null)
-            }
-        }
-    }
-
-    private fun extractBundledSample(appContext: Context, voiceId: String, target: File): File? {
-        val assetPath = TtsVoiceCatalog.samplePreviewAssetPath(voiceId)
-        val tmp = File(target.parentFile, "${target.name}.tmp")
-        return try {
-            appContext.assets.open(assetPath).use { input ->
-                FileOutputStream(tmp).use { output ->
-                    input.copyTo(output)
-                }
-            }
-            if (tmp.length() <= 512L) {
-                tmp.delete()
-                return null
-            }
-            if (target.exists()) target.delete()
-            if (!tmp.renameTo(target)) {
-                tmp.delete()
-                return null
-            }
-            target
-        } catch (_: Throwable) {
-            tmp.delete()
-            null
-        }
-    }
-
-    private fun downloadRemoteSample(voiceId: String, target: File): File? {
-        val url = TtsVoiceCatalog.samplePreviewRemoteUrl(voiceId) ?: return null
-        val tmp = File(target.parentFile, "${target.name}.tmp")
-        return try {
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", "AioStream/1.0")
-                .build()
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return null
-                val body = response.body ?: return null
-                body.byteStream().use { input ->
-                    FileOutputStream(tmp).use { output ->
-                        input.copyTo(output)
-                    }
-                }
-            }
-            if (tmp.length() <= 512L) {
-                tmp.delete()
-                return null
-            }
-            if (target.exists()) target.delete()
-            if (!tmp.renameTo(target)) {
-                tmp.delete()
-                return null
-            }
-            target
-        } catch (_: Throwable) {
-            tmp.delete()
-            null
         }
     }
 
@@ -292,10 +190,9 @@ object TtsVoicePreviewPlayer {
 
             val clampedSpeed = speechSpeed.coerceIn(0.7f, 2.0f)
             // Use the same persistent 48 kHz stereo PCM AudioTrack path as in-movie TTS playback for
-            // .wav (Piper), .mp3 (Google Online), and .m4a (bundled samples) so Chinese projector /
-            // Android TV OEM ROMs with broken MediaPlayer/22050Hz mono HALs never throw IllegalStateException.
+            // .wav and .mp3 so OEM Android TV ROMs with broken MediaPlayer HALs never fail.
             val lowerName = file.name.lowercase()
-            if (lowerName.endsWith(".wav") || lowerName.endsWith(".mp3") || lowerName.endsWith(".m4a")) {
+            if (lowerName.endsWith(".wav") || lowerName.endsWith(".mp3")) {
                 val pcmToken = Any()
                 activePcmToken = pcmToken
                 val accepted = previewPcmStream.submitAudioFile(

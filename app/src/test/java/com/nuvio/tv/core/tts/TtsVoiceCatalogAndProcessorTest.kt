@@ -15,25 +15,6 @@ import java.nio.ByteOrder
 class TtsVoiceCatalogAndProcessorTest {
 
     @Test
-    fun allPiperVoicesHaveBundledSamplePaths() {
-        assertEquals(17, TtsVoiceCatalog.piperVoices.size)
-        for (voice in TtsVoiceCatalog.piperVoices) {
-            val assetPath = TtsVoiceCatalog.samplePreviewAssetPath(voice.id)
-            assertTrue(assetPath.startsWith("tts_samples/"))
-            assertTrue(assetPath.endsWith(".m4a"))
-            assertTrue(TtsVoiceCatalog.onnxDownloadUrl(voice.id).endsWith("${voice.id}.onnx"))
-        }
-    }
-
-    @Test
-    fun remoteSampleMirrorsResolveWithoutCrash() {
-        assertNotNull(TtsVoiceCatalog.samplePreviewRemoteUrl("ngoc_huyen_new"))
-        assertNotNull(TtsVoiceCatalog.samplePreviewRemoteUrl("ban_mai"))
-        assertNotNull(TtsVoiceCatalog.samplePreviewRemoteUrl("ngoc_ngan"))
-        assertNull(TtsVoiceCatalog.samplePreviewRemoteUrl("google_online"))
-    }
-
-    @Test
     fun audioTapProcessorIsInactiveUntilDualVoiceTapEnabled() {
         val processor = TtsAudioTapProcessor(VoicePitchAnalyzer()) { 0L }
         assertFalse(processor.isTapActive)
@@ -84,7 +65,7 @@ class TtsVoiceCatalogAndProcessorTest {
     fun androidIcuSafeRegexesAndNormalizationWork() {
         // Reflectively inspect all Regex patterns on TTS singletons so an accidental unescaped '}'
         // (valid on OpenJDK JVM, fatal PatternSyntaxException on Android ICU4C) fails CI immediately.
-        val singletons = listOf<Any>(AssDialogueParser, VietnameseTextNormalizer, VietnameseG2P, ForeignWordTransliterator, VietnameseAudioTrackDetector)
+        val singletons = listOf<Any>(AssDialogueParser, VietnameseTextNormalizer, VietnameseAudioTrackDetector)
         val regexes = mutableListOf<Regex>()
         for (target in singletons) {
             for (field in target::class.java.declaredFields) {
@@ -120,48 +101,6 @@ class TtsVoiceCatalogAndProcessorTest {
         assertEquals(SpeakerGender.FEMALE, normalizer.tagGender)
         assertEquals(100L, normalizer.delayMs)
         assertEquals("Xin chào", normalizer.speakableText)
-    }
-
-    @Test
-    fun piperChunkingAndHardwareBudgetProtectLowRam32BitTv() {
-        val budget32MultiCore = PiperOnnxEngine.computeBudget(
-            is64Bit = false,
-            totalMemMb = 2048L,
-            isLowRamDevice = false,
-            cpuCores = 4
-        )
-        assertTrue(budget32MultiCore.isConstrainedHardware)
-        assertEquals(1, budget32MultiCore.maxCachedSessions)
-        assertEquals(2, budget32MultiCore.intraOpThreads)
-        assertTrue(budget32MultiCore.enableMemoryArena)
-
-        val budgetVeryLowRam = PiperOnnxEngine.computeBudget(
-            is64Bit = false,
-            totalMemMb = 1024L,
-            isLowRamDevice = true,
-            cpuCores = 4
-        )
-        assertTrue(budgetVeryLowRam.isConstrainedHardware)
-        assertEquals(1, budgetVeryLowRam.maxCachedSessions)
-        assertEquals(1, budgetVeryLowRam.intraOpThreads)
-        assertFalse(budgetVeryLowRam.enableMemoryArena)
-
-        val budget64 = PiperOnnxEngine.computeBudget(
-            is64Bit = true,
-            totalMemMb = 6144L,
-            isLowRamDevice = false,
-            cpuCores = 8
-        )
-        assertFalse(budget64.isConstrainedHardware)
-        assertEquals(2, budget64.maxCachedSessions)
-        assertEquals(3, budget64.intraOpThreads)
-        assertTrue(budget64.enableMemoryArena)
-
-        val longCue = "Đây là một đoạn phụ đề rất dài để kiểm tra việc chia nhỏ câu thoại trước khi chạy mô hình Piper ONNX. " +
-            "Khi chia câu tại dấu câu hoặc khoảng trắng thì thiết bị TV cấu hình thấp không bị tràn bộ nhớ."
-        val chunks = PiperOnnxEngine.splitIntoSpeakableChunks(longCue, maxChars = 90)
-        assertTrue(chunks.size >= 2)
-        assertTrue(chunks.all { it.isNotBlank() && it.length <= 90 })
     }
 
     @Test
@@ -313,28 +252,6 @@ class TtsVoiceCatalogAndProcessorTest {
         assertNotNull(decodedFast)
         assertTrue(decodedFast!!.size < decodedNormal.size)
 
-        // Catch-up boosts native Piper speed moderately without starving or double-multiplying
-        assertEquals(
-            1.0f,
-            TtsSubtitleCoordinator.computeNativeSpeedBoost(
-                slotMs = 3000L,
-                textLength = 20,
-                lagMs = 0L,
-                leadRemainingMs = 5000L,
-                emaSynthMs = 800L,
-                backlogDepth = 0
-            )
-        )
-        val lagBoost = TtsSubtitleCoordinator.computeNativeSpeedBoost(
-            slotMs = 3000L,
-            textLength = 35,
-            lagMs = 950L,
-            leadRemainingMs = 0L,
-            emaSynthMs = 2500L,
-            backlogDepth = 2
-        )
-        assertTrue(lagBoost in 1.15f..1.25f)
-
         // Embedded MatroskaExtractor SUBRIP_PREFIX ("1\n00:00:00,000 --> 00:00:03,500\n...") strips index & timing and extracts duration
         val mkvSrt = "1\n00:00:00,000 --> 00:00:03,500\n<i>Xin chào</i>\nHẹn gặp lại!".toByteArray(Charsets.UTF_8)
         val srtCue = TtsSubtitleTextDecoder.decodeRawSample(
@@ -434,12 +351,72 @@ class TtsVoiceCatalogAndProcessorTest {
             TtsVoiceCatalog.GOOGLE_VOICE_ID,
             TtsVoiceCatalog.findVoice("system_tts").id
         )
+        assertEquals(
+            TtsVoiceCatalog.GOOGLE_VOICE_ID,
+            TtsVoiceCatalog.findVoice("ngoc_huyen_new").id
+        )
+        assertEquals(TtsBackendType.VIENEU_VPS, TtsVoiceCatalog.findVoice("vps_lac_phi_s2").backend)
+        assertEquals("lac_phi_s2", TtsVoiceCatalog.findVoice("vps_lac_phi_s2").remoteVoiceId)
+        assertEquals(TtsBackendType.VIENEU_VPS, TtsVoiceCatalog.findVoice("vps_truc_ly").backend)
+        assertEquals("truc_ly", TtsVoiceCatalog.findVoice("vps_truc_ly").remoteVoiceId)
+        assertEquals(TtsBackendType.VIENEU_VPS, TtsVoiceCatalog.findVoice("vps_hai_dang").backend)
+        assertEquals("hai_dang", TtsVoiceCatalog.findVoice("vps_hai_dang").remoteVoiceId)
         assertEquals(0.7f, TtsPreferencesStore.MIN_SPEECH_SPEED, 0.001f)
         assertEquals(2.0f, TtsPreferencesStore.MAX_SPEECH_SPEED, 0.001f)
 
-        // Piper WAVs already bake user speed into synthesis, whereas Google MP3s play at user speed.
-        assertEquals(1.0f, TtsSubtitleCoordinator.playbackBaseSpeedFor(TtsBackendType.PIPER_ONNX, 2.0f), 0.001f)
+        // Both VieNeu VPS WAVs and Google MP3s play at user speed.
+        assertEquals(1.5f, TtsSubtitleCoordinator.playbackBaseSpeedFor(TtsBackendType.VIENEU_VPS, 1.5f), 0.001f)
         assertEquals(2.0f, TtsSubtitleCoordinator.playbackBaseSpeedFor(TtsBackendType.GOOGLE_TRANSLATE, 2.0f), 0.001f)
+
+        // VieNeu rawCleanedText keeps English names, acronyms, times and punctuation for sea-g2p.
+        val mixedCue = VietnameseTextNormalizer.parseAndCleanCue("[M]{\\an8}<i>Tony Stark</i> gặp FBI lúc 21:45!")
+        assertEquals(SpeakerGender.MALE, mixedCue.tagGender)
+        assertTrue(mixedCue.rawCleanedText.contains("Tony Stark"))
+        assertTrue(mixedCue.rawCleanedText.contains("FBI"))
+        assertTrue(mixedCue.rawCleanedText.contains("21:45"))
+        assertTrue(mixedCue.rawCleanedText.contains("!"))
+        assertFalse(mixedCue.rawCleanedText.contains("<i>"))
+        assertFalse(mixedCue.rawCleanedText.contains("\\an8"))
+
+        // Single-lane prefetch planner picks strictly 1 cue at a time for VieNeu VPS.
+        val vnCues = listOf(
+            SubtitleSyncCue(1_000L, 2_500L, "Câu 1"),
+            SubtitleSyncCue(3_000L, 4_500L, "Câu 2")
+        )
+        assertEquals(
+            listOf(0),
+            TtsSubtitleCoordinator.selectRollingPrefetchIndices(
+                cues = vnCues,
+                posMs = 0L,
+                nowElapsedMs = 1_000L,
+                lookaheadMs = 50_000L,
+                maxWindowCues = 14,
+                maxConcurrentPrefetches = 1,
+                currentInFlightCount = 0,
+                isSpeakable = { true },
+                isReady = { false },
+                isInFlight = { false },
+                isTriggered = { false },
+                retryAfterElapsedMs = { null }
+            )
+        )
+        assertEquals(
+            emptyList<Int>(),
+            TtsSubtitleCoordinator.selectRollingPrefetchIndices(
+                cues = vnCues,
+                posMs = 0L,
+                nowElapsedMs = 1_000L,
+                lookaheadMs = 50_000L,
+                maxWindowCues = 14,
+                maxConcurrentPrefetches = 1,
+                currentInFlightCount = 1,
+                isSpeakable = { true },
+                isReady = { false },
+                isInFlight = { true },
+                isTriggered = { false },
+                retryAfterElapsedMs = { null }
+            )
+        )
 
         assertEquals(
             2.0f,
