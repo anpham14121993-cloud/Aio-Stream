@@ -560,6 +560,7 @@ class PlayerRuntimeController(
     internal var activeAiSubtitleJobId: String? = null
     internal var aiSubtitleLastPrioritizeAtMs: Long = 0L
     internal var aiSubtitleAudioTapActive: Boolean = false
+    internal val aiSubtitleTapSeekReset = java.util.concurrent.atomic.AtomicBoolean(false)
     internal var aiSubtitleTapCollector: com.nuvio.tv.core.tts.AiSubtitleAudioTapCollector? = null
     internal val aiSubtitleClient by lazy { com.nuvio.tv.core.tts.AiSubtitleVpsClient() }
     private var suppressSidecarTtsReset: Boolean = false

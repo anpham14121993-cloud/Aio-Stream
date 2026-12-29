@@ -249,6 +249,7 @@ private fun PlayerRuntimeController.startAiAudioTapFallback(
     }
     val receivedPcmFrames = AtomicLong(0L)
     aiSubtitleTapCollector = collector
+    aiSubtitleTapSeekReset.set(false)
     aiSubtitleAudioTapActive = true
     updateTtsPlaybackClock(
         mediaMs = currentPlaybackPositionMs()?.coerceAtLeast(0L) ?: 0L,
@@ -335,8 +336,20 @@ private fun PlayerRuntimeController.startAiAudioTapFallback(
                 }
                 if (data.cues.isEmpty()) continue
 
-                val nowPosMs = currentPlaybackPositionMs()?.coerceAtLeast(0L) ?: chunk.startMediaMs
-                val displayCues = scheduleLiveTapDisplayCues(data.cues, nowPosMs, lastDisplayEndMs)
+                val effectiveNowMs = if (_exoPlayer != null) {
+                    effectiveSidecarPositionMs()
+                } else {
+                    chunk.startMediaMs.coerceAtLeast(0L)
+                }
+                if (aiSubtitleTapSeekReset.getAndSet(false) || lastDisplayEndMs > effectiveNowMs + 6_000L) {
+                    retainedCues.clear()
+                    lastDisplayEndMs = 0L
+                }
+                val displayCues = scheduleLiveTapDisplayCues(
+                    rawCues = data.cues,
+                    nowPosMs = (effectiveNowMs - 80L).coerceAtLeast(0L),
+                    previousEndMs = lastDisplayEndMs
+                )
                 lastDisplayEndMs = displayCues.lastOrNull()?.endTimeMs ?: lastDisplayEndMs
 
                 retainedCues.addAll(displayCues)
@@ -357,7 +370,7 @@ private fun PlayerRuntimeController.startAiAudioTapFallback(
                 if (prefsNow.enabled && !_uiState.value.ttsSuppressedByVietnameseAudio) {
                     val spoken = displayCues.joinToString(" ") { it.text.replace('\n', ' ').trim() }.trim()
                     if (spoken.isNotEmpty()) {
-                        ttsCoordinator.onLiveCueText(spoken, nowPosMs, force = true)
+                        ttsCoordinator.onLiveCueText(spoken, effectiveNowMs, force = true)
                     }
                 }
             }
@@ -393,6 +406,7 @@ internal fun PlayerRuntimeController.cancelAiVietnameseSubtitle(cancelRemote: Bo
 
     if (aiSubtitleAudioTapActive) {
         aiSubtitleAudioTapActive = false
+        aiSubtitleTapSeekReset.set(false)
         playbackSpeedAwareAudioSink?.aiSubtitlePcmTapListener = null
         ttsCoordinator.audioTapProcessor.isAiSubtitleTapActive = false
         ttsCoordinator.audioTapProcessor.aiSubtitleTapListener = null
@@ -425,6 +439,7 @@ internal fun PlayerRuntimeController.cancelAiVietnameseSubtitle(cancelRemote: Bo
 internal fun PlayerRuntimeController.notifyAiSubtitleSeek(positionMs: Long) {
     if (aiSubtitleAudioTapActive) {
         aiSubtitleTapCollector?.reset()
+        aiSubtitleTapSeekReset.set(true)
         return
     }
     val state = _uiState.value

@@ -324,12 +324,7 @@ internal fun PlayerRuntimeController.applyLiveAiTapCues(
         activeSidecarGeneration = ++sidecarGenerationCounter
     }
     val committedGeneration = activeSidecarGeneration
-    val timedCues = cues.map { sc ->
-        val startUs = sc.startTimeMs.coerceAtLeast(0L) * 1_000L
-        val endUs = sc.endTimeMs.coerceAtLeast(sc.startTimeMs + 400L) * 1_000L
-        val cueObj = Cue.Builder().setText(sc.text).build()
-        CuesWithTiming(listOf(cueObj), startUs, endUs - startUs)
-    }
+    val timedCues = buildSortedLiveAiTapTimedCues(cues)
     setSidecarTimedCuesVisualOnly(timedCues)
     lastSidecarCueSignature = null
     postToSubtitleView { view ->
@@ -349,6 +344,21 @@ internal fun PlayerRuntimeController.applyLiveAiTapCues(
             }
         }
     }
+}
+
+internal fun buildSortedLiveAiTapTimedCues(cues: List<SubtitleSyncCue>): List<CuesWithTiming> {
+    if (cues.isEmpty()) return emptyList()
+    return cues.map { sc ->
+        val startUs = sc.startTimeMs.coerceAtLeast(0L) * 1_000L
+        val endUs = sc.endTimeMs.coerceAtLeast(sc.startTimeMs + 400L) * 1_000L
+        val cueObj = Cue.Builder().setText(sc.text).build()
+        CuesWithTiming(listOf(cueObj), startUs, endUs - startUs)
+    }.sortedBy { it.startTimeUs }
+}
+
+internal fun PlayerRuntimeController.effectiveSidecarPositionMs(): Long {
+    val playerPosMs = _exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+    return (playerPosMs * 1_000L + audioDelayUs.get() - subtitleDelayUs.get()).coerceAtLeast(0L) / 1_000L
 }
 
 internal fun PlayerRuntimeController.renderSidecarCuesAtCurrentPosition() {

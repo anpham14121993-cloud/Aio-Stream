@@ -724,4 +724,19 @@ class TtsVoiceCatalogAndProcessorTest {
         assertEquals(21_200L, bounded[0].startTimeMs)
         assertEquals(23_700L, bounded[0].endTimeMs)
     }
+
+    @Test
+    fun buildSortedLiveAiTapTimedCuesKeepsBackwardSeekCuesVisible() {
+        val outOfOrder = listOf(
+            SubtitleSyncCue(474_000L, 476_500L, "Câu cũ trước khi tua"),
+            SubtitleSyncCue(152_500L, 155_000L, "Câu mới sau khi tua lùi")
+        )
+        val timed = com.nuvio.tv.ui.screens.player.buildSortedLiveAiTapTimedCues(outOfOrder)
+        assertEquals(2, timed.size)
+        assertEquals(152_500_000L, timed[0].startTimeUs)
+        assertEquals(474_000_000L, timed[1].startTimeUs)
+
+        val activeAtNewPos = com.nuvio.tv.ui.screens.player.collectActiveSidecarCues(timed, 153_000_000L)
+        assertEquals(listOf("Câu mới sau khi tua lùi"), activeAtNewPos.map { it.text?.toString() })
+    }
 }
