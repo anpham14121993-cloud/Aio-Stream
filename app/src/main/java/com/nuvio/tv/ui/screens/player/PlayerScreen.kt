@@ -2753,7 +2753,6 @@ fun PlayerScreen(
                 aiSubtitleGenerating = uiState.aiSubtitleGenerating,
                 aiSubtitleStatus = uiState.aiSubtitleStatus,
                 aiSubtitleError = uiState.aiSubtitleError,
-                aiSubtitleSourceLang = uiState.aiSubtitleSourceLang,
                 onInternalTrackSelected = { viewModel.onEvent(PlayerEvent.OnSelectSubtitleTrack(it)) },
                 onAddonSubtitleSelected = { viewModel.onEvent(PlayerEvent.OnSelectAddonSubtitle(it)) },
                 onDisableSubtitles = { viewModel.onEvent(PlayerEvent.OnDisableSubtitles) },
@@ -2772,10 +2771,6 @@ fun PlayerScreen(
                 visible = uiState.showTtsOverlay,
                 ttsSettings = uiState.ttsSettings,
                 ttsSuppressedByVietnameseAudio = uiState.ttsSuppressedByVietnameseAudio,
-                aiSubtitleGenerating = uiState.aiSubtitleGenerating,
-                aiSubtitleStatus = uiState.aiSubtitleStatus,
-                aiSubtitleError = uiState.aiSubtitleError,
-                aiSubtitleSourceLang = uiState.aiSubtitleSourceLang,
                 onEvent = { viewModel.onEvent(it) },
                 onDismiss = { viewModel.onEvent(PlayerEvent.OnDismissTtsOverlay) },
                 onBackgroundDismiss = {
@@ -3725,7 +3720,6 @@ private fun PlayerControlsOverlay(
         ) {
             val skipIntroVisible = uiState.activeSkipInterval != null
             val hasEpisodeContext = uiState.currentSeason != null && uiState.currentEpisode != null
-            val hasSubtitleControl = uiState.subtitleTracks.isNotEmpty() || uiState.addonSubtitles.isNotEmpty()
             val hasAudioControl = uiState.audioTracks.isNotEmpty()
             val showNextEpisodeButton = uiState.nextEpisode?.hasAired == true &&
                 (uiState.postPlayMode as? PostPlayMode.AutoPlay)?.let {
@@ -3778,7 +3772,6 @@ private fun PlayerControlsOverlay(
                             onFocused = onResetHideTimer
                         )
                         }
-                        if (hasSubtitleControl) {
                         ControlButton(
                             icon = Icons.Default.Chat,
                             contentDescription = stringResource(R.string.cd_subtitles),
@@ -3787,7 +3780,6 @@ private fun PlayerControlsOverlay(
                             onUpKey = onHideControls,
                             onFocused = onResetHideTimer
                         )
-                        }
                         ControlButton(
                             icon = Icons.Default.RecordVoiceOver,
                             contentDescription = stringResource(R.string.cd_tts_dubbing),

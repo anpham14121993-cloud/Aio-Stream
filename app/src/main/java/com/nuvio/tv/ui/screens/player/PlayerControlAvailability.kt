@@ -12,8 +12,8 @@ internal fun playerControlAvailability(
     reportsAvailable: Boolean = IssueReports.available
 ): Set<PlayerControlAction> = buildSet {
     addAll(listOf(PlayerControlAction.PLAY_PAUSE, PlayerControlAction.STATS,
-        PlayerControlAction.TTS, PlayerControlAction.SOURCES, PlayerControlAction.MORE,
-        PlayerControlAction.VS10,
+        PlayerControlAction.SUBTITLES, PlayerControlAction.TTS, PlayerControlAction.SOURCES,
+        PlayerControlAction.MORE, PlayerControlAction.VS10,
         PlayerControlAction.INFO, PlayerControlAction.SPEED))
     if (!timeline.isLive && timeline.duration > 0L) add(PlayerControlAction.RESTART)
     if (state.currentSeason != null && state.currentEpisode != null) add(PlayerControlAction.EPISODES)
@@ -21,6 +21,5 @@ internal fun playerControlAvailability(
         !it.searching && it.countdownSec == null
     } != false) add(PlayerControlAction.NEXT_EPISODE)
     if (state.audioTracks.isNotEmpty()) add(PlayerControlAction.AUDIO)
-    if (state.subtitleTracks.isNotEmpty() || state.addonSubtitles.isNotEmpty()) add(PlayerControlAction.SUBTITLES)
     if (!state.tunnelingEnabled && !appliedTunneling) add(PlayerControlAction.ASPECT)
 }

@@ -57,7 +57,6 @@ import androidx.tv.material3.IconButtonDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.nuvio.tv.R
-import com.nuvio.tv.core.tts.AiSubtitleSourceLang
 import com.nuvio.tv.core.tts.SpeakerGender
 import com.nuvio.tv.core.tts.TtsDiagnosticsState
 import com.nuvio.tv.core.tts.TtsSettingsState
@@ -91,10 +90,6 @@ internal fun TtsPlayerOverlay(
     visible: Boolean,
     ttsSettings: TtsSettingsState,
     ttsSuppressedByVietnameseAudio: Boolean = false,
-    aiSubtitleGenerating: Boolean = false,
-    aiSubtitleStatus: String? = null,
-    aiSubtitleError: String? = null,
-    aiSubtitleSourceLang: String = "auto",
     onEvent: (PlayerEvent) -> Unit,
     onDismiss: () -> Unit,
     onBackgroundDismiss: () -> Unit = onDismiss,
@@ -149,10 +144,6 @@ internal fun TtsPlayerOverlay(
             TtsSettingsPanel(
                 ttsSettings = ttsSettings,
                 ttsSuppressedByVietnameseAudio = ttsSuppressedByVietnameseAudio,
-                aiSubtitleGenerating = aiSubtitleGenerating,
-                aiSubtitleStatus = aiSubtitleStatus,
-                aiSubtitleError = aiSubtitleError,
-                aiSubtitleSourceLang = aiSubtitleSourceLang,
                 onEvent = onEvent,
                 initialFocusRequester = if (tvFocusMode) panelFocusRequester else null
             )
@@ -167,10 +158,6 @@ internal fun TtsPlayerOverlay(
 internal fun TtsSettingsPanel(
     ttsSettings: TtsSettingsState,
     ttsSuppressedByVietnameseAudio: Boolean = false,
-    aiSubtitleGenerating: Boolean = false,
-    aiSubtitleStatus: String? = null,
-    aiSubtitleError: String? = null,
-    aiSubtitleSourceLang: String = "auto",
     onEvent: (PlayerEvent) -> Unit,
     initialFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier
@@ -181,7 +168,6 @@ internal fun TtsSettingsPanel(
     val runtimeStatus by TtsDiagnosticsState.statusMessage.collectAsState()
 
     var activePicker by remember { mutableStateOf<VoicePickerTarget?>(null) }
-    var aiLangPickerOpen by remember { mutableStateOf(false) }
     var lastOpenedPicker by remember { mutableStateOf<VoicePickerTarget?>(null) }
     var pendingRestoreFromPicker by remember { mutableStateOf(false) }
 
@@ -196,13 +182,9 @@ internal fun TtsSettingsPanel(
     val mainListState = rememberLazyListState()
     val pickerListState = rememberLazyListState()
 
-    BackHandler(enabled = activePicker != null || aiLangPickerOpen) {
-        if (aiLangPickerOpen) {
-            aiLangPickerOpen = false
-        } else {
-            pendingRestoreFromPicker = true
-            activePicker = null
-        }
+    BackHandler(enabled = activePicker != null) {
+        pendingRestoreFromPicker = true
+        activePicker = null
     }
 
     DisposableEffect(activePicker) {
@@ -249,40 +231,6 @@ internal fun TtsSettingsPanel(
                 enableRowFocusRequester.requestFocusAfterFrames()
             }
         }
-    }
-
-    if (aiLangPickerOpen) {
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(top = NuvioTheme.spacing.sm, bottom = NuvioTheme.spacing.sm),
-            modifier = modifier
-                .heightIn(max = 460.dp)
-                .fillMaxWidth()
-                .focusGroup()
-        ) {
-            item(key = "ai_sub_lang_back") {
-                PlayerPanelRow(
-                    title = "‹ Quay lại · Ngôn ngữ phim gốc",
-                    subtitle = "TinyASR tạo phụ đề tiếng Việt cuốn chiếu & đọc thuyết minh",
-                    selected = false,
-                    onClick = { aiLangPickerOpen = false }
-                )
-            }
-            items(items = AiSubtitleSourceLang.entries, key = { "ai_lang_${it.code}" }) { lang ->
-                val isSelected = aiSubtitleSourceLang == lang.code
-                PlayerPanelRow(
-                    title = lang.label,
-                    subtitle = if (lang == AiSubtitleSourceLang.AUTO) "Tự nhận diện qua tinylid" else "Mã: ${lang.code}",
-                    titleEnd = if (isSelected) "Đang chọn" else null,
-                    selected = isSelected,
-                    onClick = {
-                        aiLangPickerOpen = false
-                        onEvent(PlayerEvent.OnStartAiVietnameseSubtitle(lang.code))
-                    }
-                )
-            }
-        }
-        return
     }
 
     if (currentTarget != null) {
@@ -381,27 +329,6 @@ internal fun TtsSettingsPanel(
             .fillMaxWidth()
             .focusGroup()
     ) {
-        item(key = "tts_ai_subtitle_generator") {
-            val subtitleText = when {
-                !aiSubtitleError.isNullOrBlank() -> aiSubtitleError
-                !aiSubtitleStatus.isNullOrBlank() -> aiSubtitleStatus
-                else -> "Phim chưa có sub: tạo phụ đề Việt cuốn chiếu rồi đọc VieNeu"
-            }
-            PlayerPanelRow(
-                title = if (aiSubtitleGenerating) "Hủy tạo phụ đề Việt AI" else "Tạo phụ đề Việt AI (TinyASR)",
-                subtitle = subtitleText,
-                titleEnd = if (aiSubtitleGenerating) "Đang tạo" else "Chọn ngôn ngữ ›",
-                selected = aiSubtitleGenerating,
-                onClick = {
-                    if (aiSubtitleGenerating) {
-                        onEvent(PlayerEvent.OnCancelAiVietnameseSubtitle)
-                    } else {
-                        aiLangPickerOpen = true
-                    }
-                }
-            )
-        }
-
         item(key = "tts_toggle_enable") {
             PlayerPanelRow(
                 title = "Thuyết minh phụ đề",

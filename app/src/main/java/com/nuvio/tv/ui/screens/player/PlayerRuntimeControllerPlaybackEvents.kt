@@ -2381,7 +2381,7 @@ fun PlayerRuntimeController.onEvent(
             ttsPreferences.setExpressiveVoiceEnabled(event.enabled)
         }
         is PlayerEvent.OnStartAiVietnameseSubtitle -> {
-            startAiVietnameseSubtitle(event.sourceLang)
+            startAiVietnameseSubtitle("auto")
         }
         PlayerEvent.OnCancelAiVietnameseSubtitle -> {
             cancelAiVietnameseSubtitle(cancelRemote = true)

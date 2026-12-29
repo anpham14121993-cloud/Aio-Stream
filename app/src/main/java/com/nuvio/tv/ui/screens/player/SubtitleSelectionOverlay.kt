@@ -123,7 +123,6 @@ internal fun SubtitleSelectionOverlay(
     aiSubtitleGenerating: Boolean = false,
     aiSubtitleStatus: String? = null,
     aiSubtitleError: String? = null,
-    aiSubtitleSourceLang: String = "auto",
     onInternalTrackSelected: (Int) -> Unit,
     onAddonSubtitleSelected: (Subtitle) -> Unit,
     onDisableSubtitles: () -> Unit,
@@ -376,16 +375,21 @@ internal fun SubtitleSelectionOverlay(
             }
 
             if (!editorOpen && !ttsOpen) {
-                PanelActionRow(
-                    label = when {
-                        aiSubtitleGenerating -> aiSubtitleStatus ?: "Đang tạo phụ đề Việt AI... (Bấm để hủy)"
-                        else -> "Tạo phụ đề Việt AI (TinyASR)"
-                    },
+                val aiSubtitleDesc = when {
+                    !aiSubtitleError.isNullOrBlank() -> aiSubtitleError
+                    !aiSubtitleStatus.isNullOrBlank() -> aiSubtitleStatus
+                    else -> "Tự nhận diện ngôn ngữ phim & dịch tiếng Việt"
+                }
+                PlayerPanelRow(
+                    title = if (aiSubtitleGenerating) "Hủy tạo phụ đề Việt AI" else "Tạo phụ đề Việt AI (TinyASR)",
+                    subtitle = aiSubtitleDesc,
+                    titleEnd = if (aiSubtitleGenerating) "Đang tạo" else "Tự động",
+                    selected = aiSubtitleGenerating,
                     onClick = {
                         if (aiSubtitleGenerating) {
                             onEvent(PlayerEvent.OnCancelAiVietnameseSubtitle)
                         } else {
-                            onEvent(PlayerEvent.OnStartAiVietnameseSubtitle(aiSubtitleSourceLang))
+                            onEvent(PlayerEvent.OnStartAiVietnameseSubtitle("auto"))
                         }
                     }
                 )
@@ -396,10 +400,6 @@ internal fun SubtitleSelectionOverlay(
                 TtsSettingsPanel(
                     ttsSettings = ttsSettings,
                     ttsSuppressedByVietnameseAudio = ttsSuppressedByVietnameseAudio,
-                    aiSubtitleGenerating = aiSubtitleGenerating,
-                    aiSubtitleStatus = aiSubtitleStatus,
-                    aiSubtitleError = aiSubtitleError,
-                    aiSubtitleSourceLang = aiSubtitleSourceLang,
                     onEvent = onEvent,
                     initialFocusRequester = if (tvFocusMode) listFocusRequester else null
                 )
