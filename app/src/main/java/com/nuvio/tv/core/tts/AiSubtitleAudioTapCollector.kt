@@ -101,6 +101,12 @@ class AiSubtitleAudioTapCollector(
                         trailingSilenceSamples = 0
                     } else {
                         trailingSilenceSamples += RMS_WINDOW_SAMPLES
+                        if (!chunkHasSpeech && outCount >= SILENCE_DROP_SAMPLES) {
+                            outCount = 0
+                            trailingSilenceSamples = 0
+                            chunkStartMediaMs = mediaPositionMs.coerceAtLeast(0L) +
+                                ((frameIdx.toLong() * 1000L) / sampleRate)
+                        }
                     }
                 }
 
@@ -166,6 +172,7 @@ class AiSubtitleAudioTapCollector(
         const val TARGET_SAMPLE_RATE = 16_000
         private const val RMS_WINDOW_SAMPLES = 1_600 // 100 ms
         private const val SPEECH_RMS_THRESHOLD = 0.008
+        private const val SILENCE_DROP_SAMPLES = 16_000 // 1.0 s
         private const val PAUSE_CUT_MIN_SAMPLES = 41_600 // 2.6 s
         private const val TRAILING_SILENCE_SAMPLES = 4_480 // 280 ms
         private const val HARD_CAP_SAMPLES = 83_200 // 5.2 s
