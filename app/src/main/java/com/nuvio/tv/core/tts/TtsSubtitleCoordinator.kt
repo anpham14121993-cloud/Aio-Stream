@@ -290,6 +290,22 @@ class TtsSubtitleCoordinator(
     }
 
     /**
+     * Incrementally replaces the timeline cue list as progressive AI subtitles arrive
+     * without resetting triggered keys, parsed cache, or in-flight VieNeu TTS prefetches.
+     */
+    fun mergeProgressiveTimelineCues(cues: List<SubtitleSyncCue>) {
+        if (released.get()) return
+        val merged = AssDialogueParser.mergeSimultaneousCues(cues)
+        synchronized(timelineLock) {
+            streamingTimelineBuffer.clear()
+            streamingTimelineDirty = false
+            timelineCues = merged
+        }
+        ensureLookaheadRunningIfNeeded()
+        requestRollingRefill()
+    }
+
+    /**
      * Incrementally ingests ASS/SSA cues extracted on-the-fly from MKV containers when `useLibass = true`.
      * Bounded and O(1) amortized under [timelineLock]; snapshot sorting/copying happens lazily on read.
      */

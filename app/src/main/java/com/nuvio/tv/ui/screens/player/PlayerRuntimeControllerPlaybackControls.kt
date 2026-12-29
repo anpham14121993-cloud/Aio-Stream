@@ -124,6 +124,7 @@ internal fun PlayerRuntimeController.seekPlaybackTo(
 ) {
     updateTtsPlaybackClock(mediaMs = positionMs)
     ttsCoordinator.onSeek(positionMs)
+    notifyAiSubtitleSeek(positionMs)
     _exoPlayer?.let { player ->
         if (NuvioExoPlayerPerformanceHelper.enabled) {
             val currentPos = player.currentPosition

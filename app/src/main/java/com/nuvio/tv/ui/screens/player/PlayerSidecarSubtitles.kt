@@ -259,6 +259,54 @@ internal fun PlayerRuntimeController.commitPreparedSidecarSubtitle(
     return true
 }
 
+/**
+ * Applies a progressive AI-generated SRT chunk to the buffer-preserving sidecar renderer.
+ * Subsequent chunks merge cues into [ttsCoordinator] without cancelling in-flight TTS prefetches.
+ */
+internal suspend fun PlayerRuntimeController.applyProgressiveAiSidecarSrt(
+    subtitle: Subtitle,
+    rawSrt: String,
+    isInitialChunk: Boolean
+): Int {
+    val parseResult = withContext(Dispatchers.Default) {
+        parseSidecarTimedCuesRobust(rawSrt, subtitle.url)
+    }
+    if (parseResult.cues.isEmpty()) return 0
+
+    val subtitleKey = subtitle.url
+    val isNewKey = activeSidecarSubtitleKey != subtitleKey
+    if (isNewKey) {
+        sidecarSubtitleJob?.cancel()
+        activeSidecarSubtitleKey = subtitleKey
+        activeSidecarGeneration = ++sidecarGenerationCounter
+    }
+    val committedGeneration = activeSidecarGeneration
+    if (isInitialChunk || isNewKey) {
+        sidecarTimedCues = parseResult.cues
+    } else {
+        setSidecarTimedCuesProgressive(parseResult.cues)
+    }
+    lastSidecarCueSignature = null
+    postToSubtitleView { view ->
+        view.setTag(R.id.player_view_sidecar_generation_tag, subtitleKey)
+    }
+    renderSidecarCuesAtCurrentPosition()
+
+    if (isNewKey || sidecarSubtitleJob?.isActive != true) {
+        sidecarSubtitleJob = scope.launch {
+            while (
+                isActive &&
+                activeSidecarSubtitleKey == subtitleKey &&
+                activeSidecarGeneration == committedGeneration
+            ) {
+                renderSidecarCuesAtCurrentPosition()
+                delay(SIDECAR_RENDER_INTERVAL_MS)
+            }
+        }
+    }
+    return parseResult.cues.size
+}
+
 internal fun PlayerRuntimeController.renderSidecarCuesAtCurrentPosition() {
     val cues = sidecarTimedCues
     if (cues.isEmpty() || activeSidecarSubtitleKey == null) return

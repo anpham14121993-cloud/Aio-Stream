@@ -589,4 +589,55 @@ class TtsVoiceCatalogAndProcessorTest {
             )
         )
     }
+
+    @Test
+    fun aiSubtitleVpsClientBuildsPayloadAndParsesJobStatus() {
+        assertEquals(AiSubtitleSourceLang.JA, AiSubtitleSourceLang.fromCode("ja"))
+        assertEquals(AiSubtitleSourceLang.AUTO, AiSubtitleSourceLang.fromCode("unknown"))
+
+        val body = AiSubtitleVpsClient.buildCreateJobJson(
+            mediaKey = "tt1234567|S1E2|99",
+            streamUrl = "https://example.com/video.mp4",
+            headers = mapOf(
+                "User-Agent" to "AioStream/1.0",
+                "Referer" to "https://example.com/",
+                "X-Drop-Me" to "ignored"
+            ),
+            sourceLang = "ja",
+            startSec = 125.5,
+            audioStreamIndex = 1,
+            title = "Attack on Titan - Episode 2"
+        )
+        assertTrue(body.contains("\"source_lang\":\"ja\""))
+        assertTrue(body.contains("\"target_lang\":\"vi\""))
+        assertTrue(body.contains("\"audio_stream_index\":1"))
+        assertTrue(body.contains("User-Agent"))
+        assertFalse(body.contains("X-Drop-Me"))
+
+        val parsed = AiSubtitleVpsClient.parseJobStatusJson(
+            """
+            {
+              "job_id": "abc123def456",
+              "status": "running",
+              "detected_lang": "ja",
+              "revision": 2,
+              "cue_count": 48,
+              "ready_from_sec": 180.0,
+              "ready_to_sec": 360.0,
+              "duration_sec": 1440.0,
+              "completed_chunks": 2,
+              "total_chunks": 8,
+              "cached": false,
+              "error": null
+            }
+            """.trimIndent()
+        )
+        assertEquals("abc123def456", parsed.jobId)
+        assertEquals("running", parsed.status)
+        assertEquals("ja", parsed.detectedLang)
+        assertEquals(2, parsed.revision)
+        assertEquals(48, parsed.cueCount)
+        assertFalse(parsed.isTerminal)
+        assertNull(parsed.error)
+    }
 }

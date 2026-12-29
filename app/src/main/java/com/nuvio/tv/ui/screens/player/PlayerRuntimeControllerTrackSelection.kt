@@ -233,6 +233,7 @@ internal fun PlayerRuntimeController.selectSubtitleTrack(trackIndex: Int) {
 
     _exoPlayer?.let { player ->
         Log.d(PlayerRuntimeController.TAG, "Selecting INTERNAL subtitle trackIndex=$trackIndex")
+        cancelAiVietnameseSubtitle(cancelRemote = true)
         stopSidecarAddonSubtitle(clearView = true)
         val tracks = player.currentTracks
         var currentSubIndex = 0
@@ -346,6 +347,7 @@ internal fun subtitleLanguagesAfterPlayerChoice(style: SubtitleStyleSettings, ch
 }
 
 internal fun PlayerRuntimeController.disableSubtitles() {
+    cancelAiVietnameseSubtitle(cancelRemote = true)
     resetSubtitleAutoSyncState()
     ttsEmbeddedCueBridge.selectInternalTrack(null)
     ttsCoordinator.clearStreamingTimelineCues()
@@ -539,6 +541,9 @@ internal fun PlayerRuntimeController.selectAddonSubtitle(
 ) {
     // Any actual selection supersedes a parked auto-restore.
     deferredAutoAddonSubtitle = null
+    if (!subtitle.id.startsWith("ai_vi_")) {
+        cancelAiVietnameseSubtitle(cancelRemote = true)
+    }
     ttsEmbeddedCueBridge.selectInternalTrack(null)
     logSwitchTrace(
         stage = "select-addon-subtitle",

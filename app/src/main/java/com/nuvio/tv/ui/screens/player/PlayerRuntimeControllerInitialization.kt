@@ -2004,6 +2004,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                         val seekedToMs = newPosition.positionMs
                         updateTtsPlaybackClock(mediaMs = seekedToMs)
                         ttsCoordinator.onSeek(seekedToMs)
+                        notifyAiSubtitleSeek(seekedToMs)
                         seekSourceLogJob?.cancel()
                         seekSourceLogJob = scope.launch {
                             delay(SEEK_SOURCE_SETTLE_MS)

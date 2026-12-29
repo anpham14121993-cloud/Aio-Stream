@@ -1,0 +1,285 @@
+package com.nuvio.tv.core.tts
+
+import com.nuvio.tv.core.network.IPv4FirstDns
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.ConnectionPool
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+
+enum class AiSubtitleSourceLang(val code: String, val label: String) {
+    AUTO("auto", "Tự động"),
+    EN("en", "Tiếng Anh"),
+    ZH("zh", "Tiếng Trung"),
+    YUE("yue", "Quảng Đông"),
+    JA("ja", "Tiếng Nhật"),
+    KO("ko", "Tiếng Hàn"),
+    TH("th", "Tiếng Thái"),
+    FR("fr", "Tiếng Pháp"),
+    DE("de", "Tiếng Đức"),
+    RU("ru", "Tiếng Nga"),
+    VI("vi", "Tiếng Việt");
+
+    companion object {
+        fun fromCode(code: String?): AiSubtitleSourceLang {
+            val normalized = code?.trim()?.lowercase().orEmpty()
+            return entries.firstOrNull { it.code == normalized } ?: AUTO
+        }
+    }
+}
+
+data class AiSubtitleJobStatus(
+    val jobId: String,
+    val status: String,
+    val detectedLang: String,
+    val revision: Int,
+    val cueCount: Int,
+    val readyFromSec: Double,
+    val readyToSec: Double,
+    val durationSec: Double,
+    val completedChunks: Int,
+    val totalChunks: Int,
+    val cached: Boolean = false,
+    val error: String? = null
+) {
+    val isTerminal: Boolean
+        get() = status == "completed" || status == "failed" || status == "cancelled"
+}
+
+/**
+ * HTTP client for the self-hosted `tinyasr-sub` progressive AI subtitle service.
+ * Reuses the same HTTPS origin and Bearer API key configured for `VieNeu-TTS` VPS.
+ */
+class AiSubtitleVpsClient {
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dns(IPv4FirstDns())
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(2, 60, TimeUnit.SECONDS))
+            .followRedirects(true)
+            .build()
+    }
+
+    suspend fun createJob(
+        serverUrl: String,
+        apiKey: String,
+        mediaKey: String,
+        streamUrl: String,
+        headers: Map<String, String>,
+        sourceLang: String,
+        startSec: Double,
+        audioStreamIndex: Int,
+        title: String,
+        description: String = ""
+    ): Result<AiSubtitleJobStatus> = withContext(Dispatchers.IO) {
+        val baseUrl = VieNeuVpsTtsEngine.normalizeBaseUrl(serverUrl)
+        if (baseUrl.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Chưa cấu hình máy chủ VPS"))
+        }
+        val bodyStr = buildCreateJobJson(
+            mediaKey = mediaKey,
+            streamUrl = streamUrl,
+            headers = headers,
+            sourceLang = sourceLang,
+            startSec = startSec,
+            audioStreamIndex = audioStreamIndex,
+            title = title,
+            description = description
+        )
+        val req = Request.Builder()
+            .url("$baseUrl/v1/subtitles/jobs")
+            .post(bodyStr.toRequestBody(JSON_MEDIA_TYPE))
+            .header("User-Agent", "AioStream/1.0")
+            .apply {
+                val key = apiKey.trim()
+                if (key.isNotEmpty()) header("Authorization", "Bearer $key")
+            }
+            .build()
+        executeText(req).mapCatching { (code, text) ->
+            if (code !in 200..299) {
+                val detail = runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty()
+                throw IOException(
+                    when (code) {
+                        401, 403 -> "Sai hoặc thiếu API Key VPS (HTTP $code)"
+                        else -> if (detail.isNotBlank()) "HTTP $code: $detail" else "HTTP $code từ máy chủ TinyASR"
+                    }
+                )
+            }
+            parseJobStatusJson(text)
+        }
+    }
+
+    suspend fun getJobStatus(
+        serverUrl: String,
+        apiKey: String,
+        jobId: String
+    ): Result<AiSubtitleJobStatus> = withContext(Dispatchers.IO) {
+        val baseUrl = VieNeuVpsTtsEngine.normalizeBaseUrl(serverUrl)
+        val req = Request.Builder()
+            .url("$baseUrl/v1/subtitles/jobs/$jobId")
+            .get()
+            .header("User-Agent", "AioStream/1.0")
+            .apply {
+                val key = apiKey.trim()
+                if (key.isNotEmpty()) header("Authorization", "Bearer $key")
+            }
+            .build()
+        executeText(req).mapCatching { (code, text) ->
+            if (code !in 200..299) {
+                throw IOException("HTTP $code khi kiểm tra tiến độ TinyASR")
+            }
+            parseJobStatusJson(text)
+        }
+    }
+
+    suspend fun fetchSrt(
+        serverUrl: String,
+        apiKey: String,
+        jobId: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val baseUrl = VieNeuVpsTtsEngine.normalizeBaseUrl(serverUrl)
+        val req = Request.Builder()
+            .url("$baseUrl/v1/subtitles/jobs/$jobId.srt")
+            .get()
+            .header("User-Agent", "AioStream/1.0")
+            .header("Cache-Control", "no-store")
+            .apply {
+                val key = apiKey.trim()
+                if (key.isNotEmpty()) header("Authorization", "Bearer $key")
+            }
+            .build()
+        executeText(req).mapCatching { (code, text) ->
+            if (code !in 200..299) {
+                throw IOException("HTTP $code khi tải phụ đề SRT AI")
+            }
+            text
+        }
+    }
+
+    suspend fun prioritize(
+        serverUrl: String,
+        apiKey: String,
+        jobId: String,
+        atSec: Double
+    ) = withContext(Dispatchers.IO) {
+        val baseUrl = VieNeuVpsTtsEngine.normalizeBaseUrl(serverUrl)
+        if (baseUrl.isEmpty() || jobId.isBlank()) return@withContext
+        val body = JSONObject().put("at_sec", atSec.coerceAtLeast(0.0)).toString()
+        val req = Request.Builder()
+            .url("$baseUrl/v1/subtitles/jobs/$jobId/prioritize")
+            .post(body.toRequestBody(JSON_MEDIA_TYPE))
+            .header("User-Agent", "AioStream/1.0")
+            .apply {
+                val key = apiKey.trim()
+                if (key.isNotEmpty()) header("Authorization", "Bearer $key")
+            }
+            .build()
+        runCatching { executeText(req) }
+    }
+
+    suspend fun cancelJob(
+        serverUrl: String,
+        apiKey: String,
+        jobId: String
+    ) = withContext(Dispatchers.IO) {
+        val baseUrl = VieNeuVpsTtsEngine.normalizeBaseUrl(serverUrl)
+        if (baseUrl.isEmpty() || jobId.isBlank()) return@withContext
+        val req = Request.Builder()
+            .url("$baseUrl/v1/subtitles/jobs/$jobId")
+            .delete()
+            .header("User-Agent", "AioStream/1.0")
+            .apply {
+                val key = apiKey.trim()
+                if (key.isNotEmpty()) header("Authorization", "Bearer $key")
+            }
+            .build()
+        runCatching { executeText(req) }
+    }
+
+    private suspend fun executeText(request: Request): Result<Pair<Int, String>> =
+        suspendCancellableCoroutine { cont ->
+            val call = httpClient.newCall(request)
+            cont.invokeOnCancellation { runCatching { call.cancel() } }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resume(Result.failure(e))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        response.use { resp ->
+                            val text = resp.body?.string().orEmpty()
+                            if (cont.isActive) cont.resume(Result.success(resp.code to text))
+                        }
+                    } catch (e: IOException) {
+                        if (cont.isActive) cont.resume(Result.failure(e))
+                    }
+                }
+            })
+        }
+
+    companion object {
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val FORWARDED_HEADER_KEYS = setOf("user-agent", "referer", "origin", "cookie", "authorization", "accept-language")
+
+        internal fun buildCreateJobJson(
+            mediaKey: String,
+            streamUrl: String,
+            headers: Map<String, String>,
+            sourceLang: String,
+            startSec: Double,
+            audioStreamIndex: Int,
+            title: String,
+            description: String = ""
+        ): String {
+            val safeHeaders = JSONObject()
+            for ((k, v) in headers) {
+                if (k.trim().lowercase() in FORWARDED_HEADER_KEYS && v.isNotBlank()) {
+                    safeHeaders.put(k.trim(), v.trim())
+                }
+            }
+            return JSONObject().apply {
+                put("media_key", mediaKey)
+                put("stream_url", streamUrl)
+                put("headers", safeHeaders)
+                put("source_lang", sourceLang.ifBlank { "auto" })
+                put("target_lang", "vi")
+                put("start_sec", startSec.coerceAtLeast(0.0))
+                put("audio_stream_index", audioStreamIndex.coerceAtLeast(0))
+                put("title", title.take(180))
+                put("description", description.take(400))
+            }.toString()
+        }
+
+        internal fun parseJobStatusJson(rawJson: String): AiSubtitleJobStatus {
+            val obj = JSONObject(rawJson)
+            val errStr = if (obj.isNull("error")) null else obj.optString("error").takeIf { it.isNotBlank() }
+            return AiSubtitleJobStatus(
+                jobId = obj.getString("job_id"),
+                status = obj.optString("status", "queued"),
+                detectedLang = obj.optString("detected_lang", "auto"),
+                revision = obj.optInt("revision", 0),
+                cueCount = obj.optInt("cue_count", 0),
+                readyFromSec = obj.optDouble("ready_from_sec", 0.0),
+                readyToSec = obj.optDouble("ready_to_sec", 0.0),
+                durationSec = obj.optDouble("duration_sec", 0.0),
+                completedChunks = obj.optInt("completed_chunks", 0),
+                totalChunks = obj.optInt("total_chunks", 0),
+                cached = obj.optBoolean("cached", false),
+                error = errStr
+            )
+        }
+    }
+}

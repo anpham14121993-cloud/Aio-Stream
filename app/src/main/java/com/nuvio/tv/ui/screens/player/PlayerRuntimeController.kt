@@ -556,6 +556,11 @@ class PlayerRuntimeController(
     internal var automaticSubtitleSyncJob: Job? = null // AutoSync hook
     /** ExoPlayer sidecar path: external addon cues without setMediaSource (preserves buffer). */
     internal var sidecarSubtitleJob: Job? = null
+    internal var aiSubtitleJob: Job? = null
+    internal var activeAiSubtitleJobId: String? = null
+    internal var aiSubtitleLastPrioritizeAtMs: Long = 0L
+    internal val aiSubtitleClient by lazy { com.nuvio.tv.core.tts.AiSubtitleVpsClient() }
+    private var suppressSidecarTtsReset: Boolean = false
     internal var sidecarGenerationCounter: Long = 0L // AutoSync hook
     internal var activeSidecarGeneration: Long = 0L // AutoSync hook
     internal var activeSidecarSubtitleKey: String? = null
@@ -580,8 +585,21 @@ class PlayerRuntimeController(
                 }
                 SubtitleSyncCue(startTimeMs = startMs, endTimeMs = endMs, text = text)
             }.sortedBy { it.startTimeMs }
-            ttsCoordinator.updateTimelineCues(syncCues)
+            if (suppressSidecarTtsReset) {
+                ttsCoordinator.mergeProgressiveTimelineCues(syncCues)
+            } else {
+                ttsCoordinator.updateTimelineCues(syncCues)
+            }
         }
+
+    internal fun setSidecarTimedCuesProgressive(value: List<androidx.media3.extractor.text.CuesWithTiming>) {
+        suppressSidecarTtsReset = true
+        try {
+            sidecarTimedCues = value
+        } finally {
+            suppressSidecarTtsReset = false
+        }
+    }
     internal val subtitlePresentation = SubtitlePresentation()
     internal var lastSidecarCueSignature: Long? = null
     internal var exoSubtitleViewRef: WeakReference<androidx.media3.ui.SubtitleView>? = null
@@ -1291,6 +1309,7 @@ class PlayerRuntimeController(
     }
 
     fun onCleared() {
+        cancelAiVietnameseSubtitle(cancelRemote = true)
         com.nuvio.tv.core.image.PictureMemoryRelease.cancelDuringFilm()
         ttsCoordinator.release()
         scrubGlideJob?.cancel()

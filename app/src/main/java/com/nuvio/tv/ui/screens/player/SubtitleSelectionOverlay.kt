@@ -120,6 +120,10 @@ internal fun SubtitleSelectionOverlay(
     useLibass: Boolean = false,
     ttsSettings: TtsSettingsState = TtsSettingsState(),
     ttsSuppressedByVietnameseAudio: Boolean = false,
+    aiSubtitleGenerating: Boolean = false,
+    aiSubtitleStatus: String? = null,
+    aiSubtitleError: String? = null,
+    aiSubtitleSourceLang: String = "auto",
     onInternalTrackSelected: (Int) -> Unit,
     onAddonSubtitleSelected: (Subtitle) -> Unit,
     onDisableSubtitles: () -> Unit,
@@ -371,10 +375,31 @@ internal fun SubtitleSelectionOverlay(
                 Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
             }
 
+            if (!editorOpen && !ttsOpen) {
+                PanelActionRow(
+                    label = when {
+                        aiSubtitleGenerating -> aiSubtitleStatus ?: "Đang tạo phụ đề Việt AI... (Bấm để hủy)"
+                        else -> "Tạo phụ đề Việt AI (TinyASR)"
+                    },
+                    onClick = {
+                        if (aiSubtitleGenerating) {
+                            onEvent(PlayerEvent.OnCancelAiVietnameseSubtitle)
+                        } else {
+                            onEvent(PlayerEvent.OnStartAiVietnameseSubtitle(aiSubtitleSourceLang))
+                        }
+                    }
+                )
+                Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
+            }
+
             if (ttsOpen) {
                 TtsSettingsPanel(
                     ttsSettings = ttsSettings,
                     ttsSuppressedByVietnameseAudio = ttsSuppressedByVietnameseAudio,
+                    aiSubtitleGenerating = aiSubtitleGenerating,
+                    aiSubtitleStatus = aiSubtitleStatus,
+                    aiSubtitleError = aiSubtitleError,
+                    aiSubtitleSourceLang = aiSubtitleSourceLang,
                     onEvent = onEvent,
                     initialFocusRequester = if (tvFocusMode) listFocusRequester else null
                 )

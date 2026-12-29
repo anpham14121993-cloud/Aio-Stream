@@ -284,6 +284,11 @@ data class PlayerUiState(
     val playerNotice: String? = null,
     val ttsSettings: TtsSettingsState = TtsSettingsState(),
     val ttsSuppressedByVietnameseAudio: Boolean = false,
+    val aiSubtitleActive: Boolean = false,
+    val aiSubtitleGenerating: Boolean = false,
+    val aiSubtitleStatus: String? = null,
+    val aiSubtitleError: String? = null,
+    val aiSubtitleSourceLang: String = "auto",
     val vs10State: Vs10PlayerState = Vs10PlayerState()
 ) {
     /** True only when TTS is in automatic mode AND the movie has no Vietnamese audio track. */
@@ -529,6 +534,8 @@ sealed class PlayerEvent {
     data class OnSetHideSubtitlesOnTts(val hide: Boolean) : PlayerEvent()
     data class OnSetPreserveTvPassthrough(val preserve: Boolean) : PlayerEvent()
     data class OnSetTtsExpressiveVoiceEnabled(val enabled: Boolean) : PlayerEvent()
+    data class OnStartAiVietnameseSubtitle(val sourceLang: String = "auto") : PlayerEvent()
+    data object OnCancelAiVietnameseSubtitle : PlayerEvent()
 }
 
 data class ParentalWarning(
