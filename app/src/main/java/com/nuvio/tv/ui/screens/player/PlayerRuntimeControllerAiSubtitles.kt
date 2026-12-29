@@ -100,7 +100,8 @@ internal fun PlayerRuntimeController.startAiVietnameseSubtitle(sourceLangCode: S
                 id = "ai_vi_${status.jobId}",
                 url = "$baseUrl/v1/subtitles/jobs/${status.jobId}.srt",
                 lang = "vi",
-                addonName = "TinyASR AI"
+                addonName = "TinyASR AI",
+                addonLogo = null
             )
             var lastRevision = -1
             var appliedInitialChunk = false
