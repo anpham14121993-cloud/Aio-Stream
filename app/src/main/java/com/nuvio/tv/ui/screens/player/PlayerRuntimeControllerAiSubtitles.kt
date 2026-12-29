@@ -250,6 +250,10 @@ private fun PlayerRuntimeController.startAiAudioTapFallback(
     val receivedPcmFrames = AtomicLong(0L)
     aiSubtitleTapCollector = collector
     aiSubtitleAudioTapActive = true
+    updateTtsPlaybackClock(
+        mediaMs = currentPlaybackPositionMs()?.coerceAtLeast(0L) ?: 0L,
+        isPlaying = _exoPlayer?.isPlaying == true
+    )
     ttsCoordinator.clearStreamingTimelineCues()
     ttsCoordinator.audioTapProcessor.isAiSubtitleTapActive = false
     ttsCoordinator.audioTapProcessor.aiSubtitleTapListener = null
@@ -264,7 +268,7 @@ private fun PlayerRuntimeController.startAiAudioTapFallback(
                 )
             }
         }
-        val realPosMs = currentPlaybackPositionMs()?.coerceAtLeast(0L) ?: 0L
+        val realPosMs = currentTtsPlaybackPositionMs().coerceAtLeast(0L)
         collector.ingestPcm(buf, sr, ch, enc, realPosMs)
     }
     applyTtsForcePcm(!ttsPrefs.preserveTvPassthrough)

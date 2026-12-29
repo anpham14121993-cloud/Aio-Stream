@@ -353,6 +353,8 @@ internal class PlaybackSpeedAwareAudioSink(
                             fmt.pcmEncoding,
                             (presentationTimeUs / 1000L).coerceAtLeast(0L)
                         )
+                    }.onFailure { err ->
+                        Log.w(TAG, "AI_TAP_LISTENER_ERROR: ${err.message}")
                     }
                 }
             }
