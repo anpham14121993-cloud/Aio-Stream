@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.net.URI
+import java.util.concurrent.atomic.AtomicLong
 
 private const val AI_SUB_POLL_INTERVAL_MS = 1_500L
 private const val AI_SUB_PRIORITIZE_DEBOUNCE_MS = 3_000L
@@ -246,12 +247,24 @@ private fun PlayerRuntimeController.startAiAudioTapFallback(
     val collector = AiSubtitleAudioTapCollector { chunk ->
         channel.trySend(chunk)
     }
+    val receivedPcmFrames = AtomicLong(0L)
     aiSubtitleTapCollector = collector
     aiSubtitleAudioTapActive = true
-    ttsCoordinator.audioTapProcessor.aiSubtitleTapListener = { buf, sr, ch, enc, posMs ->
+    ttsCoordinator.audioTapProcessor.isAiSubtitleTapActive = false
+    ttsCoordinator.audioTapProcessor.aiSubtitleTapListener = null
+    playbackSpeedAwareAudioSink?.aiSubtitlePcmTapListener = { buf, sr, ch, enc, posMs ->
+        val count = receivedPcmFrames.incrementAndGet()
+        if (count == 1L) {
+            _uiState.update {
+                it.copy(
+                    aiSubtitleGenerating = true,
+                    aiSubtitleError = null,
+                    aiSubtitleStatus = "Đang nghe âm thanh phim (TinyASR)..."
+                )
+            }
+        }
         collector.ingestPcm(buf, sr, ch, enc, posMs)
     }
-    ttsCoordinator.audioTapProcessor.isAiSubtitleTapActive = true
     applyTtsForcePcm(!ttsPrefs.preserveTvPassthrough)
 
     val syntheticSubtitle = Subtitle(
@@ -282,8 +295,19 @@ private fun PlayerRuntimeController.startAiAudioTapFallback(
     }
 
     aiSubtitleJob = scope.launch {
+        val watchdogJob = launch {
+            delay(8_000L)
+            if (isActive && aiSubtitleAudioTapActive && receivedPcmFrames.get() == 0L && _exoPlayer?.isPlaying == true) {
+                _uiState.update {
+                    it.copy(
+                        aiSubtitleStatus = "Không nhận được PCM (hãy tắt 'Giữ Passthrough HDMI' trong Thuyết minh nếu phim đang xuất AC3/DTS)"
+                    )
+                }
+            }
+        }
         var activeLang = sourceLangCode
         val retainedCues = ArrayList<SubtitleSyncCue>(AI_TAP_MAX_RETAINED_CUES)
+        var lastDisplayEndMs = 0L
         try {
             for (chunk in channel) {
                 if (!isActive || !aiSubtitleAudioTapActive) break
@@ -305,7 +329,11 @@ private fun PlayerRuntimeController.startAiAudioTapFallback(
                 }
                 if (data.cues.isEmpty()) continue
 
-                retainedCues.addAll(data.cues)
+                val nowPosMs = currentPlaybackPositionMs()?.coerceAtLeast(0L) ?: chunk.startMediaMs
+                val displayCues = scheduleLiveTapDisplayCues(data.cues, nowPosMs, lastDisplayEndMs)
+                lastDisplayEndMs = displayCues.lastOrNull()?.endTimeMs ?: lastDisplayEndMs
+
+                retainedCues.addAll(displayCues)
                 while (retainedCues.size > AI_TAP_MAX_RETAINED_CUES) {
                     retainedCues.removeAt(0)
                 }
@@ -321,21 +349,34 @@ private fun PlayerRuntimeController.startAiAudioTapFallback(
                 }
 
                 if (prefsNow.enabled && !_uiState.value.ttsSuppressedByVietnameseAudio) {
-                    val spoken = data.cues.joinToString(" ") { it.text.replace('\n', ' ').trim() }.trim()
+                    val spoken = displayCues.joinToString(" ") { it.text.replace('\n', ' ').trim() }.trim()
                     if (spoken.isNotEmpty()) {
-                        ttsCoordinator.onLiveCueText(
-                            spoken,
-                            currentPlaybackPositionMs() ?: chunk.startMediaMs,
-                            force = false
-                        )
+                        ttsCoordinator.onLiveCueText(spoken, nowPosMs, force = true)
                     }
                 }
             }
         } catch (ce: CancellationException) {
             throw ce
         } finally {
+            watchdogJob.cancel()
             channel.close()
         }
+    }
+}
+
+internal fun scheduleLiveTapDisplayCues(
+    rawCues: List<SubtitleSyncCue>,
+    nowPosMs: Long,
+    previousEndMs: Long
+): List<SubtitleSyncCue> {
+    if (rawCues.isEmpty()) return emptyList()
+    var cursor = maxOf(nowPosMs.coerceAtLeast(0L), previousEndMs.coerceAtLeast(0L))
+    return rawCues.map { cue ->
+        val rawDur = (cue.endTimeMs - cue.startTimeMs).coerceIn(2_000L, 4_800L)
+        val startMs = maxOf(cue.startTimeMs.coerceAtLeast(0L), cursor)
+        val endMs = startMs + rawDur
+        cursor = endMs + 80L
+        cue.copy(startTimeMs = startMs, endTimeMs = endMs)
     }
 }
 
@@ -345,6 +386,7 @@ internal fun PlayerRuntimeController.cancelAiVietnameseSubtitle(cancelRemote: Bo
 
     if (aiSubtitleAudioTapActive) {
         aiSubtitleAudioTapActive = false
+        playbackSpeedAwareAudioSink?.aiSubtitlePcmTapListener = null
         ttsCoordinator.audioTapProcessor.isAiSubtitleTapActive = false
         ttsCoordinator.audioTapProcessor.aiSubtitleTapListener = null
         aiSubtitleTapCollector?.reset()

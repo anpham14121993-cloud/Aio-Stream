@@ -697,4 +697,22 @@ class TtsVoiceCatalogAndProcessorTest {
 
         collector.reset()
     }
+
+    @Test
+    fun scheduleLiveTapDisplayCuesShiftsPastTimestampsIntoReadableWindow() {
+        val pastCues = listOf(
+            SubtitleSyncCue(10_000L, 11_000L, "Xin chào."),
+            SubtitleSyncCue(11_100L, 13_800L, "Cậu khỏe không?")
+        )
+        val scheduled = com.nuvio.tv.ui.screens.player.scheduleLiveTapDisplayCues(
+            rawCues = pastCues,
+            nowPosMs = 14_500L,
+            previousEndMs = 0L
+        )
+        assertEquals(2, scheduled.size)
+        assertEquals(14_500L, scheduled[0].startTimeMs)
+        assertEquals(16_500L, scheduled[0].endTimeMs) // clamped to min 2_000ms
+        assertEquals(16_580L, scheduled[1].startTimeMs) // non-overlapping after 80ms gap
+        assertEquals(19_280L, scheduled[1].endTimeMs) // preserved 2_700ms duration
+    }
 }

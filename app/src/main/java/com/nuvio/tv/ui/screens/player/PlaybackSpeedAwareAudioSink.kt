@@ -75,6 +75,9 @@ internal class PlaybackSpeedAwareAudioSink(
     @Volatile
     private var listener: AudioSink.Listener? = null
 
+    @Volatile
+    var aiSubtitlePcmTapListener: ((ByteBuffer, Int, Int, Int, Long) -> Unit)? = null
+
     private val passthroughPacer = PassthroughWaterLevelPacer(onDiagnosticEvent)
     private val steadyClock = PassthroughSteadyClock(
         onEngaged = { detail ->
@@ -321,7 +324,39 @@ internal class PlaybackSpeedAwareAudioSink(
             encodedAccessUnitCount
         }
         val iecWasActive = iecSink?.isIecActive == true
+        val startPos = buffer.position()
+        val tapSlice = if (aiSubtitlePcmTapListener != null && !isCurrentlyPassthrough) {
+            buffer.asReadOnlyBuffer()
+        } else {
+            null
+        }
         val handled = super.handleBuffer(buffer, presentationTimeUs, effectiveAccessUnitCount)
+        if (tapSlice != null) {
+            val consumed = buffer.position() - startPos
+            val listener = aiSubtitlePcmTapListener
+            val fmt = currentInputFormat
+            if (consumed > 0 &&
+                listener != null &&
+                fmt != null &&
+                fmt.sampleMimeType == MimeTypes.AUDIO_RAW &&
+                (fmt.pcmEncoding == C.ENCODING_PCM_16BIT || fmt.pcmEncoding == C.ENCODING_PCM_FLOAT)
+            ) {
+                val endPos = minOf(startPos + consumed, tapSlice.limit())
+                if (endPos > startPos) {
+                    tapSlice.position(startPos)
+                    tapSlice.limit(endPos)
+                    runCatching {
+                        listener.invoke(
+                            tapSlice,
+                            fmt.sampleRate,
+                            fmt.channelCount,
+                            fmt.pcmEncoding,
+                            (presentationTimeUs / 1000L).coerceAtLeast(0L)
+                        )
+                    }
+                }
+            }
+        }
         noteIecFallbackIfFlipped(iecWasActive)
         if (handled && passthrough) {
             val acceptedPtsUs = if (effectiveAccessUnitCount > 1 && presentationTimeUs != C.TIME_UNSET) {
