@@ -563,6 +563,7 @@ class PlayerRuntimeController(
     internal var aiSubtitleTapCollector: com.nuvio.tv.core.tts.AiSubtitleAudioTapCollector? = null
     internal val aiSubtitleClient by lazy { com.nuvio.tv.core.tts.AiSubtitleVpsClient() }
     private var suppressSidecarTtsReset: Boolean = false
+    private var skipSidecarTtsSync: Boolean = false
     internal var sidecarGenerationCounter: Long = 0L // AutoSync hook
     internal var activeSidecarGeneration: Long = 0L // AutoSync hook
     internal var activeSidecarSubtitleKey: String? = null
@@ -572,6 +573,7 @@ class PlayerRuntimeController(
             subtitleCueTracker.setPrescannedTexts(
                 value.flatMap { it.cues }.mapNotNull { it.text?.toString()?.takeIf(String::isNotBlank) }
             )
+            if (skipSidecarTtsSync) return
             val syncCues = value.mapNotNull { entry ->
                 val text = entry.cues
                     .mapNotNull { cue -> cue.text?.toString()?.trim()?.takeIf(String::isNotEmpty) }
@@ -600,6 +602,15 @@ class PlayerRuntimeController(
             sidecarTimedCues = value
         } finally {
             suppressSidecarTtsReset = false
+        }
+    }
+
+    internal fun setSidecarTimedCuesVisualOnly(value: List<androidx.media3.extractor.text.CuesWithTiming>) {
+        skipSidecarTtsSync = true
+        try {
+            sidecarTimedCues = value
+        } finally {
+            skipSidecarTtsSync = false
         }
     }
     internal val subtitlePresentation = SubtitlePresentation()

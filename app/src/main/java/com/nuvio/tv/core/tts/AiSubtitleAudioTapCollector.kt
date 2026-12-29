@@ -173,8 +173,8 @@ class AiSubtitleAudioTapCollector(
         private const val RMS_WINDOW_SAMPLES = 1_600 // 100 ms
         private const val SPEECH_RMS_THRESHOLD = 0.008
         private const val SILENCE_DROP_SAMPLES = 16_000 // 1.0 s
-        private const val PAUSE_CUT_MIN_SAMPLES = 41_600 // 2.6 s
-        private const val TRAILING_SILENCE_SAMPLES = 4_480 // 280 ms
-        private const val HARD_CAP_SAMPLES = 83_200 // 5.2 s
+        private const val PAUSE_CUT_MIN_SAMPLES = 22_400 // 1.4 s
+        private const val TRAILING_SILENCE_SAMPLES = 3_520 // 220 ms
+        private const val HARD_CAP_SAMPLES = 51_200 // 3.2 s
     }
 }

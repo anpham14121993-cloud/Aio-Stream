@@ -243,16 +243,17 @@ private fun PlayerRuntimeController.startAiAudioTapFallback(
     val baseUrl = VieNeuVpsTtsEngine.normalizeBaseUrl(ttsPrefs.vieNeuServerUrl)
     if (baseUrl.isEmpty()) return
 
-    val channel = Channel<TapPcmChunk>(capacity = 3, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val channel = Channel<TapPcmChunk>(capacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val collector = AiSubtitleAudioTapCollector { chunk ->
         channel.trySend(chunk)
     }
     val receivedPcmFrames = AtomicLong(0L)
     aiSubtitleTapCollector = collector
     aiSubtitleAudioTapActive = true
+    ttsCoordinator.clearStreamingTimelineCues()
     ttsCoordinator.audioTapProcessor.isAiSubtitleTapActive = false
     ttsCoordinator.audioTapProcessor.aiSubtitleTapListener = null
-    playbackSpeedAwareAudioSink?.aiSubtitlePcmTapListener = { buf, sr, ch, enc, posMs ->
+    playbackSpeedAwareAudioSink?.aiSubtitlePcmTapListener = { buf, sr, ch, enc, _ ->
         val count = receivedPcmFrames.incrementAndGet()
         if (count == 1L) {
             _uiState.update {
@@ -263,7 +264,8 @@ private fun PlayerRuntimeController.startAiAudioTapFallback(
                 )
             }
         }
-        collector.ingestPcm(buf, sr, ch, enc, posMs)
+        val realPosMs = currentPlaybackPositionMs()?.coerceAtLeast(0L) ?: 0L
+        collector.ingestPcm(buf, sr, ch, enc, realPosMs)
     }
     applyTtsForcePcm(!ttsPrefs.preserveTvPassthrough)
 
@@ -370,12 +372,13 @@ internal fun scheduleLiveTapDisplayCues(
     previousEndMs: Long
 ): List<SubtitleSyncCue> {
     if (rawCues.isEmpty()) return emptyList()
-    var cursor = maxOf(nowPosMs.coerceAtLeast(0L), previousEndMs.coerceAtLeast(0L))
+    val safeNow = nowPosMs.coerceAtLeast(0L)
+    var cursor = previousEndMs.coerceIn(safeNow, safeNow + 1_200L)
     return rawCues.map { cue ->
-        val rawDur = (cue.endTimeMs - cue.startTimeMs).coerceIn(2_000L, 4_800L)
-        val startMs = maxOf(cue.startTimeMs.coerceAtLeast(0L), cursor)
+        val rawDur = (cue.endTimeMs - cue.startTimeMs).coerceIn(1_800L, 3_800L)
+        val startMs = cursor
         val endMs = startMs + rawDur
-        cursor = endMs + 80L
+        cursor = endMs + 60L
         cue.copy(startTimeMs = startMs, endTimeMs = endMs)
     }
 }

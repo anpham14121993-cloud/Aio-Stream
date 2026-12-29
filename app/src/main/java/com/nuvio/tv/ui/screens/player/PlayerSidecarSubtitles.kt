@@ -330,7 +330,7 @@ internal fun PlayerRuntimeController.applyLiveAiTapCues(
         val cueObj = Cue.Builder().setText(sc.text).build()
         CuesWithTiming(listOf(cueObj), startUs, endUs - startUs)
     }
-    setSidecarTimedCuesProgressive(timedCues)
+    setSidecarTimedCuesVisualOnly(timedCues)
     lastSidecarCueSignature = null
     postToSubtitleView { view ->
         view.setTag(R.id.player_view_sidecar_generation_tag, subtitleKey)

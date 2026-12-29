@@ -675,9 +675,9 @@ class TtsVoiceCatalogAndProcessorTest {
         collector.ingestPcm(silBuf, 48_000, 2, androidx.media3.common.C.ENCODING_PCM_16BIT, 0L)
         assertTrue(emitted.isEmpty())
 
-        // 2. Speech (2.5s sine @ 48kHz stereo) followed by silence (0.6s) flushes on pause
-        val speechFrames = (48_000 * 2.5).toInt()
-        val tailSilFrames = (48_000 * 0.6).toInt()
+        // 2. Speech (1.6s sine @ 48kHz stereo) followed by silence (0.4s) flushes on pause
+        val speechFrames = (48_000 * 1.6).toInt()
+        val tailSilFrames = (48_000 * 0.4).toInt()
         val buf = ByteBuffer.allocate((speechFrames + tailSilFrames) * 4).order(ByteOrder.LITTLE_ENDIAN)
         for (i in 0 until speechFrames) {
             val s = (kotlin.math.sin(2.0 * Math.PI * 300.0 * i / 48_000.0) * 12_000.0).toInt().toShort()
@@ -692,7 +692,7 @@ class TtsVoiceCatalogAndProcessorTest {
         collector.ingestPcm(buf, 48_000, 2, androidx.media3.common.C.ENCODING_PCM_16BIT, 5_000L)
         assertEquals(1, emitted.size)
         assertEquals(5_000L, emitted[0].startMediaMs)
-        assertTrue(emitted[0].durationMs in 2_600L..3_200L)
+        assertTrue(emitted[0].durationMs in 1_400L..2_200L)
         assertTrue(emitted[0].pcm16kMonoBytes.size % 2 == 0)
 
         collector.reset()
@@ -711,8 +711,17 @@ class TtsVoiceCatalogAndProcessorTest {
         )
         assertEquals(2, scheduled.size)
         assertEquals(14_500L, scheduled[0].startTimeMs)
-        assertEquals(16_500L, scheduled[0].endTimeMs) // clamped to min 2_000ms
-        assertEquals(16_580L, scheduled[1].startTimeMs) // non-overlapping after 80ms gap
-        assertEquals(19_280L, scheduled[1].endTimeMs) // preserved 2_700ms duration
+        assertEquals(16_300L, scheduled[0].endTimeMs) // clamped to min 1_800ms
+        assertEquals(16_360L, scheduled[1].startTimeMs) // non-overlapping after 60ms gap
+        assertEquals(19_060L, scheduled[1].endTimeMs) // preserved 2_700ms duration
+
+        // Bounded drift: previousEndMs far ahead (e.g. from stale/offset PTS) is capped at nowPosMs + 1_200ms
+        val bounded = com.nuvio.tv.ui.screens.player.scheduleLiveTapDisplayCues(
+            rawCues = listOf(SubtitleSyncCue(1_001_121_000L, 1_001_123_500L, "Test")),
+            nowPosMs = 20_000L,
+            previousEndMs = 1_001_129_000L
+        )
+        assertEquals(21_200L, bounded[0].startTimeMs)
+        assertEquals(23_700L, bounded[0].endTimeMs)
     }
 }
