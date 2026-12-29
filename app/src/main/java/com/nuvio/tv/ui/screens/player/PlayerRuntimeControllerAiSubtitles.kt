@@ -3,34 +3,27 @@ package com.nuvio.tv.ui.screens.player
 import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.C
+import com.nuvio.tv.core.tts.AiSubtitleAudioTapCollector
 import com.nuvio.tv.core.tts.AiSubtitleJobStatus
 import com.nuvio.tv.core.tts.AiSubtitleSourceLang
+import com.nuvio.tv.core.tts.TapPcmChunk
 import com.nuvio.tv.core.tts.VieNeuVpsTtsEngine
 import com.nuvio.tv.domain.model.Subtitle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.net.URI
 
 private const val AI_SUB_POLL_INTERVAL_MS = 1_500L
 private const val AI_SUB_PRIORITIZE_DEBOUNCE_MS = 3_000L
+private const val AI_TAP_MAX_RETAINED_CUES = 200
 
 internal fun PlayerRuntimeController.startAiVietnameseSubtitle(sourceLangCode: String = "auto") {
     val streamUrl = currentStreamUrl.trim()
-    if (!streamUrl.startsWith("http://", ignoreCase = true) &&
-        !streamUrl.startsWith("https://", ignoreCase = true)
-    ) {
-        _uiState.update {
-            it.copy(
-                aiSubtitleGenerating = false,
-                aiSubtitleError = "Chỉ hỗ trợ luồng phim HTTP/HTTPS",
-                aiSubtitleStatus = null
-            )
-        }
-        return
-    }
-
     val ttsPrefs = ttsPreferences.current
     val baseUrl = VieNeuVpsTtsEngine.normalizeBaseUrl(ttsPrefs.vieNeuServerUrl)
     if (baseUrl.isEmpty()) {
@@ -47,6 +40,20 @@ internal fun PlayerRuntimeController.startAiVietnameseSubtitle(sourceLangCode: S
     val normalizedLang = AiSubtitleSourceLang.fromCode(sourceLangCode).code
     cancelAiVietnameseSubtitle(cancelRemote = true)
 
+    val movieTitle = listOfNotNull(
+        title.takeIf { it.isNotBlank() },
+        currentEpisodeTitle?.takeIf { it.isNotBlank() }
+    ).joinToString(" - ")
+
+    if (!isLikelyPublicHttpUrl(streamUrl)) {
+        startAiAudioTapFallback(
+            sourceLangCode = normalizedLang,
+            movieTitle = movieTitle,
+            reasonPrefix = "Nguồn nội bộ • "
+        )
+        return
+    }
+
     val startSec = (currentPlaybackPositionMs()?.coerceAtLeast(0L) ?: 0L) / 1000.0
     val episodePart = if (currentSeason != null || currentEpisode != null) {
         "S${currentSeason ?: 0}E${currentEpisode ?: 0}"
@@ -54,10 +61,6 @@ internal fun PlayerRuntimeController.startAiVietnameseSubtitle(sourceLangCode: S
         "movie"
     }
     val mediaKey = "${contentId ?: currentVideoId ?: title}|$episodePart|${streamUrl.hashCode()}"
-    val movieTitle = listOfNotNull(
-        title.takeIf { it.isNotBlank() },
-        currentEpisodeTitle?.takeIf { it.isNotBlank() }
-    ).joinToString(" - ")
     val audioIdx = _uiState.value.audioTracks.indexOfFirst { it.isSelected }.coerceAtLeast(0)
 
     _uiState.update {
@@ -84,12 +87,22 @@ internal fun PlayerRuntimeController.startAiVietnameseSubtitle(sourceLangCode: S
                 title = movieTitle
             )
             var status = createResult.getOrElse { err ->
+                val msg = err.message.orEmpty()
+                if (msg.contains("HTTP 400") || msg.contains("disallowed", ignoreCase = true) || msg.contains("invalid", ignoreCase = true)) {
+                    Log.w(PlayerRuntimeController.TAG, "VPS rejected URL ($msg); falling back to ExoPlayer Audio-Tap")
+                    startAiAudioTapFallback(
+                        sourceLangCode = normalizedLang,
+                        movieTitle = movieTitle,
+                        reasonPrefix = "Link bị chặn VPS • "
+                    )
+                    return@launch
+                }
                 _uiState.update {
                     it.copy(
                         aiSubtitleActive = false,
                         aiSubtitleGenerating = false,
                         aiSubtitleStatus = null,
-                        aiSubtitleError = err.message ?: "Không tạo được job TinyASR"
+                        aiSubtitleError = msg.ifBlank { "Không tạo được job TinyASR" }
                     )
                 }
                 return@launch
@@ -157,13 +170,35 @@ internal fun PlayerRuntimeController.startAiVietnameseSubtitle(sourceLangCode: S
                     break
                 }
 
-                if (status.status == "failed" || status.status == "cancelled") {
+                if (status.status == "failed") {
+                    if (!appliedInitialChunk && (status.retryableWithTap || status.error?.contains("ffmpeg", ignoreCase = true) == true)) {
+                        Log.w(PlayerRuntimeController.TAG, "VPS ffmpeg failed (${status.error}); switching to Audio-Tap fallback")
+                        activeAiSubtitleJobId = null
+                        startAiAudioTapFallback(
+                            sourceLangCode = normalizedLang,
+                            movieTitle = movieTitle,
+                            reasonPrefix = "Chuyển sang nghe trực tiếp • "
+                        )
+                        return@launch
+                    }
                     _uiState.update {
                         it.copy(
                             aiSubtitleActive = appliedInitialChunk,
                             aiSubtitleGenerating = false,
                             aiSubtitleStatus = if (appliedInitialChunk) "Đã dừng tạo phần còn lại" else null,
-                            aiSubtitleError = status.error ?: if (status.status == "cancelled") "Đã hủy" else "Lỗi tạo phụ đề AI"
+                            aiSubtitleError = status.error ?: "Lỗi tạo phụ đề AI"
+                        )
+                    }
+                    break
+                }
+
+                if (status.status == "cancelled") {
+                    _uiState.update {
+                        it.copy(
+                            aiSubtitleActive = appliedInitialChunk,
+                            aiSubtitleGenerating = false,
+                            aiSubtitleStatus = if (appliedInitialChunk) "Đã dừng tạo phần còn lại" else null,
+                            aiSubtitleError = "Đã hủy"
                         )
                     }
                     break
@@ -198,9 +233,126 @@ internal fun PlayerRuntimeController.startAiVietnameseSubtitle(sourceLangCode: S
     }
 }
 
+private fun PlayerRuntimeController.startAiAudioTapFallback(
+    sourceLangCode: String,
+    movieTitle: String,
+    reasonPrefix: String = ""
+) {
+    val ttsPrefs = ttsPreferences.current
+    val baseUrl = VieNeuVpsTtsEngine.normalizeBaseUrl(ttsPrefs.vieNeuServerUrl)
+    if (baseUrl.isEmpty()) return
+
+    val channel = Channel<TapPcmChunk>(capacity = 3, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val collector = AiSubtitleAudioTapCollector { chunk ->
+        channel.trySend(chunk)
+    }
+    aiSubtitleTapCollector = collector
+    aiSubtitleAudioTapActive = true
+    ttsCoordinator.audioTapProcessor.aiSubtitleTapListener = { buf, sr, ch, enc, posMs ->
+        collector.ingestPcm(buf, sr, ch, enc, posMs)
+    }
+    ttsCoordinator.audioTapProcessor.isAiSubtitleTapActive = true
+    applyTtsForcePcm(!ttsPrefs.preserveTvPassthrough)
+
+    val syntheticSubtitle = Subtitle(
+        id = "ai_vi_tap",
+        url = "$baseUrl/v1/subtitles/pcm-chunk",
+        lang = "vi",
+        addonName = "TinyASR Trực tiếp",
+        addonLogo = null
+    )
+    cancelAutomaticSubtitleSync()
+    ttsEmbeddedCueBridge.selectInternalTrack(null)
+    _exoPlayer?.let { player ->
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .build()
+    }
+    _uiState.update {
+        it.copy(
+            selectedAddonSubtitle = syntheticSubtitle,
+            selectedSubtitleTrackIndex = -1,
+            aiSubtitleActive = true,
+            aiSubtitleGenerating = true,
+            aiSubtitleSourceLang = sourceLangCode,
+            aiSubtitleError = null,
+            aiSubtitleStatus = "${reasonPrefix}Nghe trực tiếp từ trình phát (TinyASR)..."
+        )
+    }
+
+    aiSubtitleJob = scope.launch {
+        var activeLang = sourceLangCode
+        val retainedCues = ArrayList<SubtitleSyncCue>(AI_TAP_MAX_RETAINED_CUES)
+        try {
+            for (chunk in channel) {
+                if (!isActive || !aiSubtitleAudioTapActive) break
+                val prefsNow = ttsPreferences.current
+                val res = aiSubtitleClient.transcribePcmChunk(
+                    serverUrl = prefsNow.vieNeuServerUrl,
+                    apiKey = prefsNow.vieNeuApiKey,
+                    pcm16kMonoBytes = chunk.pcm16kMonoBytes,
+                    sourceLang = activeLang,
+                    startSec = chunk.startMediaMs / 1000.0,
+                    title = movieTitle
+                )
+                val data = res.getOrElse { err ->
+                    Log.w(PlayerRuntimeController.TAG, "TinyASR tap chunk failed: ${err.message}")
+                    continue
+                }
+                if (activeLang == "auto" && data.detectedLang.isNotBlank() && data.detectedLang != "auto") {
+                    activeLang = data.detectedLang
+                }
+                if (data.cues.isEmpty()) continue
+
+                retainedCues.addAll(data.cues)
+                while (retainedCues.size > AI_TAP_MAX_RETAINED_CUES) {
+                    retainedCues.removeAt(0)
+                }
+                applyLiveAiTapCues(syntheticSubtitle, retainedCues.toList())
+
+                val langLabel = AiSubtitleSourceLang.fromCode(activeLang).label
+                _uiState.update {
+                    it.copy(
+                        aiSubtitleGenerating = true,
+                        aiSubtitleError = null,
+                        aiSubtitleStatus = "Nghe trực tiếp ($langLabel → Việt • ${data.ms}ms)"
+                    )
+                }
+
+                if (prefsNow.enabled && !_uiState.value.ttsSuppressedByVietnameseAudio) {
+                    val spoken = data.cues.joinToString(" ") { it.text.replace('\n', ' ').trim() }.trim()
+                    if (spoken.isNotEmpty()) {
+                        ttsCoordinator.onLiveCueText(
+                            spoken,
+                            currentPlaybackPositionMs() ?: chunk.startMediaMs,
+                            force = false
+                        )
+                    }
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } finally {
+            channel.close()
+        }
+    }
+}
+
 internal fun PlayerRuntimeController.cancelAiVietnameseSubtitle(cancelRemote: Boolean = true) {
     aiSubtitleJob?.cancel()
     aiSubtitleJob = null
+
+    if (aiSubtitleAudioTapActive) {
+        aiSubtitleAudioTapActive = false
+        ttsCoordinator.audioTapProcessor.isAiSubtitleTapActive = false
+        ttsCoordinator.audioTapProcessor.aiSubtitleTapListener = null
+        aiSubtitleTapCollector?.reset()
+        aiSubtitleTapCollector = null
+        val state = _uiState.value
+        applyTtsForcePcm(state.isTtsEffectivelyActive && !state.ttsSettings.preserveTvPassthrough)
+    }
+
     val jobId = activeAiSubtitleJobId
     activeAiSubtitleJobId = null
     if (cancelRemote && !jobId.isNullOrBlank()) {
@@ -222,6 +374,10 @@ internal fun PlayerRuntimeController.cancelAiVietnameseSubtitle(cancelRemote: Bo
 }
 
 internal fun PlayerRuntimeController.notifyAiSubtitleSeek(positionMs: Long) {
+    if (aiSubtitleAudioTapActive) {
+        aiSubtitleTapCollector?.reset()
+        return
+    }
     val state = _uiState.value
     val jobId = activeAiSubtitleJobId
     if (!state.aiSubtitleGenerating || jobId.isNullOrBlank()) return
@@ -233,6 +389,20 @@ internal fun PlayerRuntimeController.notifyAiSubtitleSeek(positionMs: Long) {
     scope.launch {
         aiSubtitleClient.prioritize(prefs.vieNeuServerUrl, prefs.vieNeuApiKey, jobId, positionMs / 1000.0)
     }
+}
+
+private fun isLikelyPublicHttpUrl(url: String): Boolean {
+    if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+        return false
+    }
+    val host = runCatching { URI(url).host?.lowercase().orEmpty() }.getOrDefault("")
+    if (host.isBlank() || host == "localhost" || host == "127.0.0.1" || host == "::1") return false
+    if (host.startsWith("10.") || host.startsWith("192.168.")) return false
+    if (host.startsWith("172.")) {
+        val second = host.split('.').getOrNull(1)?.toIntOrNull() ?: 0
+        if (second in 16..31) return false
+    }
+    return true
 }
 
 private fun formatAiSubtitleProgress(status: AiSubtitleJobStatus): String {

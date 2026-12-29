@@ -307,6 +307,50 @@ internal suspend fun PlayerRuntimeController.applyProgressiveAiSidecarSrt(
     return parseResult.cues.size
 }
 
+/**
+ * Displays live Vietnamese cues produced by ExoPlayer Audio-Tap TinyASR fallback
+ * directly via the sidecar renderer without calling [ttsCoordinator.updateTimelineCues].
+ */
+internal fun PlayerRuntimeController.applyLiveAiTapCues(
+    subtitle: Subtitle,
+    cues: List<SubtitleSyncCue>
+) {
+    if (cues.isEmpty()) return
+    val subtitleKey = subtitle.url
+    val isNewKey = activeSidecarSubtitleKey != subtitleKey
+    if (isNewKey) {
+        sidecarSubtitleJob?.cancel()
+        activeSidecarSubtitleKey = subtitleKey
+        activeSidecarGeneration = ++sidecarGenerationCounter
+    }
+    val committedGeneration = activeSidecarGeneration
+    val timedCues = cues.map { sc ->
+        val startUs = sc.startTimeMs.coerceAtLeast(0L) * 1_000L
+        val endUs = sc.endTimeMs.coerceAtLeast(sc.startTimeMs + 400L) * 1_000L
+        val cueObj = Cue.Builder().setText(sc.text).build()
+        CuesWithTiming(listOf(cueObj), startUs, endUs - startUs)
+    }
+    setSidecarTimedCuesProgressive(timedCues)
+    lastSidecarCueSignature = null
+    postToSubtitleView { view ->
+        view.setTag(R.id.player_view_sidecar_generation_tag, subtitleKey)
+    }
+    renderSidecarCuesAtCurrentPosition()
+
+    if (isNewKey || sidecarSubtitleJob?.isActive != true) {
+        sidecarSubtitleJob = scope.launch {
+            while (
+                isActive &&
+                activeSidecarSubtitleKey == subtitleKey &&
+                activeSidecarGeneration == committedGeneration
+            ) {
+                renderSidecarCuesAtCurrentPosition()
+                delay(SIDECAR_RENDER_INTERVAL_MS)
+            }
+        }
+    }
+}
+
 internal fun PlayerRuntimeController.renderSidecarCuesAtCurrentPosition() {
     val cues = sidecarTimedCues
     if (cues.isEmpty() || activeSidecarSubtitleKey == null) return

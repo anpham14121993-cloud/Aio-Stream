@@ -559,6 +559,8 @@ class PlayerRuntimeController(
     internal var aiSubtitleJob: Job? = null
     internal var activeAiSubtitleJobId: String? = null
     internal var aiSubtitleLastPrioritizeAtMs: Long = 0L
+    internal var aiSubtitleAudioTapActive: Boolean = false
+    internal var aiSubtitleTapCollector: com.nuvio.tv.core.tts.AiSubtitleAudioTapCollector? = null
     internal val aiSubtitleClient by lazy { com.nuvio.tv.core.tts.AiSubtitleVpsClient() }
     private var suppressSidecarTtsReset: Boolean = false
     internal var sidecarGenerationCounter: Long = 0L // AutoSync hook
@@ -1269,7 +1271,7 @@ class PlayerRuntimeController(
                     } else {
                         android.view.View.VISIBLE
                     }
-                    applyTtsForcePcm(effectiveActive && !settings.preserveTvPassthrough)
+                    applyTtsForcePcm((effectiveActive || aiSubtitleAudioTapActive) && !settings.preserveTvPassthrough)
                     if (prevEffectiveActive != effectiveActive || prevHideSubs != settings.hideSubtitlesOnTts) {
                         lastSidecarCueSignature = null
                         renderSidecarCuesAtCurrentPosition()

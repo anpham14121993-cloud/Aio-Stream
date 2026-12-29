@@ -19,7 +19,13 @@ class TtsAudioTapProcessor(
     @Volatile
     var isTapActive: Boolean = false
 
-    override fun isActive(): Boolean = super.isActive() && isTapActive
+    @Volatile
+    var isAiSubtitleTapActive: Boolean = false
+
+    @Volatile
+    var aiSubtitleTapListener: ((ByteBuffer, Int, Int, Int, Long) -> Unit)? = null
+
+    override fun isActive(): Boolean = super.isActive() && (isTapActive || isAiSubtitleTapActive)
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         val encoding = inputAudioFormat.encoding
@@ -33,6 +39,12 @@ class TtsAudioTapProcessor(
         val remaining = inputBuffer.remaining()
         if (remaining <= 0) return
 
+        val posMs = if (isTapActive || isAiSubtitleTapActive) {
+            runCatching { currentPositionMsProvider() }.getOrDefault(0L)
+        } else {
+            0L
+        }
+
         if (isTapActive) {
             runCatching {
                 val tapSlice = inputBuffer.asReadOnlyBuffer()
@@ -41,7 +53,21 @@ class TtsAudioTapProcessor(
                     sampleRate = inputAudioFormat.sampleRate,
                     channels = inputAudioFormat.channelCount,
                     encoding = inputAudioFormat.encoding,
-                    mediaPositionMs = currentPositionMsProvider()
+                    mediaPositionMs = posMs
+                )
+            }
+        }
+
+        val listener = aiSubtitleTapListener
+        if (isAiSubtitleTapActive && listener != null) {
+            runCatching {
+                val aiSlice = inputBuffer.asReadOnlyBuffer()
+                listener.invoke(
+                    aiSlice,
+                    inputAudioFormat.sampleRate,
+                    inputAudioFormat.channelCount,
+                    inputAudioFormat.encoding,
+                    posMs
                 )
             }
         }

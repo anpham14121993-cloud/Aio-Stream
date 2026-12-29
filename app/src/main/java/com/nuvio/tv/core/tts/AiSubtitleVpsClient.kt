@@ -1,6 +1,7 @@
 package com.nuvio.tv.core.tts
 
 import com.nuvio.tv.core.network.IPv4FirstDns
+import com.nuvio.tv.ui.screens.player.SubtitleSyncCue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -13,8 +14,11 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPOutputStream
 import kotlin.coroutines.resume
 
 enum class AiSubtitleSourceLang(val code: String, val label: String) {
@@ -50,11 +54,18 @@ data class AiSubtitleJobStatus(
     val completedChunks: Int,
     val totalChunks: Int,
     val cached: Boolean = false,
-    val error: String? = null
+    val error: String? = null,
+    val retryableWithTap: Boolean = false
 ) {
     val isTerminal: Boolean
         get() = status == "completed" || status == "failed" || status == "cancelled"
 }
+
+data class AiSubtitlePcmChunkResult(
+    val detectedLang: String,
+    val cues: List<SubtitleSyncCue>,
+    val ms: Int
+)
 
 /**
  * HTTP client for the self-hosted `tinyasr-sub` progressive AI subtitle service.
@@ -208,6 +219,44 @@ class AiSubtitleVpsClient {
         runCatching { executeText(req) }
     }
 
+    suspend fun transcribePcmChunk(
+        serverUrl: String,
+        apiKey: String,
+        pcm16kMonoBytes: ByteArray,
+        sourceLang: String,
+        startSec: Double,
+        title: String
+    ): Result<AiSubtitlePcmChunkResult> = withContext(Dispatchers.IO) {
+        val baseUrl = VieNeuVpsTtsEngine.normalizeBaseUrl(serverUrl)
+        if (baseUrl.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Chưa cấu hình máy chủ VPS"))
+        }
+        val encLang = URLEncoder.encode(sourceLang.ifBlank { "auto" }, "UTF-8")
+        val encTitle = URLEncoder.encode(title.take(120), "UTF-8")
+        val startFormatted = String.format(java.util.Locale.US, "%.2f", startSec.coerceAtLeast(0.0))
+        val url = "$baseUrl/v1/subtitles/pcm-chunk?lang=$encLang&target=vi&start_sec=$startFormatted&title=$encTitle"
+        val gzBytes = ByteArrayOutputStream(pcm16kMonoBytes.size / 2).use { bos ->
+            GZIPOutputStream(bos).use { gz -> gz.write(pcm16kMonoBytes) }
+            bos.toByteArray()
+        }
+        val req = Request.Builder()
+            .url(url)
+            .post(gzBytes.toRequestBody(OCTET_STREAM_MEDIA_TYPE))
+            .header("User-Agent", "AioStream/1.0")
+            .header("Content-Encoding", "gzip")
+            .apply {
+                val key = apiKey.trim()
+                if (key.isNotEmpty()) header("Authorization", "Bearer $key")
+            }
+            .build()
+        executeText(req).mapCatching { (code, text) ->
+            if (code !in 200..299) {
+                throw IOException("HTTP $code từ TinyASR pcm-chunk")
+            }
+            parsePcmChunkResponseJson(text)
+        }
+    }
+
     private suspend fun executeText(request: Request): Result<Pair<Int, String>> =
         suspendCancellableCoroutine { cont ->
             val call = httpClient.newCall(request)
@@ -232,7 +281,11 @@ class AiSubtitleVpsClient {
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-        private val FORWARDED_HEADER_KEYS = setOf("user-agent", "referer", "origin", "cookie", "authorization", "accept-language")
+        private val OCTET_STREAM_MEDIA_TYPE = "application/octet-stream".toMediaType()
+        private val HOP_BY_HOP_HEADERS = setOf(
+            "host", "content-length", "connection", "transfer-encoding",
+            "upgrade", "keep-alive", "te", "trailer"
+        )
 
         internal fun buildCreateJobJson(
             mediaKey: String,
@@ -246,7 +299,8 @@ class AiSubtitleVpsClient {
         ): String {
             val safeHeaders = JSONObject()
             for ((k, v) in headers) {
-                if (k.trim().lowercase() in FORWARDED_HEADER_KEYS && v.isNotBlank()) {
+                val kl = k.trim().lowercase()
+                if (kl.isNotEmpty() && kl !in HOP_BY_HOP_HEADERS && !kl.startsWith("proxy-") && v.isNotBlank()) {
                     safeHeaders.put(k.trim(), v.trim())
                 }
             }
@@ -278,8 +332,28 @@ class AiSubtitleVpsClient {
                 completedChunks = obj.optInt("completed_chunks", 0),
                 totalChunks = obj.optInt("total_chunks", 0),
                 cached = obj.optBoolean("cached", false),
-                error = errStr
+                error = errStr,
+                retryableWithTap = obj.optBoolean("retryable_with_tap", false)
             )
+        }
+
+        internal fun parsePcmChunkResponseJson(rawJson: String): AiSubtitlePcmChunkResult {
+            val obj = JSONObject(rawJson)
+            val detected = obj.optString("detected_lang", "auto")
+            val ms = obj.optInt("ms", 0)
+            val arr = obj.optJSONArray("cues")
+            val cues = ArrayList<SubtitleSyncCue>()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val text = item.optString("text", "").trim()
+                    if (text.isEmpty()) continue
+                    val startMs = (item.optDouble("start", 0.0) * 1000.0).toLong().coerceAtLeast(0L)
+                    val endMs = (item.optDouble("end", 0.0) * 1000.0).toLong().coerceAtLeast(startMs + 400L)
+                    cues.add(SubtitleSyncCue(startTimeMs = startMs, endTimeMs = endMs, text = text))
+                }
+            }
+            return AiSubtitlePcmChunkResult(detectedLang = detected, cues = cues, ms = ms)
         }
     }
 }

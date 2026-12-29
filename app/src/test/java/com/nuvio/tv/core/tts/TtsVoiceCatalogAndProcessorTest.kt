@@ -601,7 +601,9 @@ class TtsVoiceCatalogAndProcessorTest {
             headers = mapOf(
                 "User-Agent" to "AioStream/1.0",
                 "Referer" to "https://example.com/",
-                "X-Drop-Me" to "ignored"
+                "X-Custom-Token" to "abc",
+                "Host" to "bad.example.com",
+                "Connection" to "keep-alive"
             ),
             sourceLang = "ja",
             startSec = 125.5,
@@ -612,7 +614,9 @@ class TtsVoiceCatalogAndProcessorTest {
         assertTrue(body.contains("\"target_lang\":\"vi\""))
         assertTrue(body.contains("\"audio_stream_index\":1"))
         assertTrue(body.contains("User-Agent"))
-        assertFalse(body.contains("X-Drop-Me"))
+        assertTrue(body.contains("X-Custom-Token"))
+        assertFalse(body.contains("\"Host\""))
+        assertFalse(body.contains("\"Connection\""))
 
         val parsed = AiSubtitleVpsClient.parseJobStatusJson(
             """
@@ -628,7 +632,8 @@ class TtsVoiceCatalogAndProcessorTest {
               "completed_chunks": 2,
               "total_chunks": 8,
               "cached": false,
-              "error": null
+              "error": null,
+              "retryable_with_tap": true
             }
             """.trimIndent()
         )
@@ -637,7 +642,59 @@ class TtsVoiceCatalogAndProcessorTest {
         assertEquals("ja", parsed.detectedLang)
         assertEquals(2, parsed.revision)
         assertEquals(48, parsed.cueCount)
+        assertTrue(parsed.retryableWithTap)
         assertFalse(parsed.isTerminal)
         assertNull(parsed.error)
+
+        val pcmResp = AiSubtitleVpsClient.parsePcmChunkResponseJson(
+            """
+            {
+              "detected_lang": "en",
+              "ms": 410,
+              "cues": [
+                {"start": 10.5, "end": 12.2, "text": "Xin chào."}
+              ]
+            }
+            """.trimIndent()
+        )
+        assertEquals("en", pcmResp.detectedLang)
+        assertEquals(410, pcmResp.ms)
+        assertEquals(1, pcmResp.cues.size)
+        assertEquals(10_500L, pcmResp.cues[0].startTimeMs)
+        assertEquals(12_200L, pcmResp.cues[0].endTimeMs)
+    }
+
+    @Test
+    fun aiSubtitleAudioTapCollectorResamplesDropsSilenceAndFlushesOnPause() {
+        val emitted = ArrayList<TapPcmChunk>()
+        val collector = AiSubtitleAudioTapCollector { emitted.add(it) }
+
+        // 1. Pure silence (3s @ 48kHz stereo PCM16) must produce zero chunks
+        val silenceFrames = 48_000 * 3
+        val silBuf = ByteBuffer.allocate(silenceFrames * 4).order(ByteOrder.LITTLE_ENDIAN)
+        collector.ingestPcm(silBuf, 48_000, 2, androidx.media3.common.C.ENCODING_PCM_16BIT, 0L)
+        assertTrue(emitted.isEmpty())
+
+        // 2. Speech (2.5s sine @ 48kHz stereo) followed by silence (0.6s) flushes on pause
+        val speechFrames = (48_000 * 2.5).toInt()
+        val tailSilFrames = (48_000 * 0.6).toInt()
+        val buf = ByteBuffer.allocate((speechFrames + tailSilFrames) * 4).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until speechFrames) {
+            val s = (kotlin.math.sin(2.0 * Math.PI * 300.0 * i / 48_000.0) * 12_000.0).toInt().toShort()
+            buf.putShort(s)
+            buf.putShort(s)
+        }
+        for (i in 0 until tailSilFrames) {
+            buf.putShort(0)
+            buf.putShort(0)
+        }
+        buf.flip()
+        collector.ingestPcm(buf, 48_000, 2, androidx.media3.common.C.ENCODING_PCM_16BIT, 5_000L)
+        assertEquals(1, emitted.size)
+        assertEquals(5_000L, emitted[0].startMediaMs)
+        assertTrue(emitted[0].durationMs in 2_600L..3_200L)
+        assertTrue(emitted[0].pcm16kMonoBytes.size % 2 == 0)
+
+        collector.reset()
     }
 }
