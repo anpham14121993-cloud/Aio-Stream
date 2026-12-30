@@ -699,33 +699,6 @@ class TtsVoiceCatalogAndProcessorTest {
     }
 
     @Test
-    fun scheduleLiveTapDisplayCuesShiftsPastTimestampsIntoReadableWindow() {
-        val pastCues = listOf(
-            SubtitleSyncCue(10_000L, 11_000L, "Xin chào."),
-            SubtitleSyncCue(11_100L, 13_800L, "Cậu khỏe không?")
-        )
-        val scheduled = com.nuvio.tv.ui.screens.player.scheduleLiveTapDisplayCues(
-            rawCues = pastCues,
-            nowPosMs = 14_500L,
-            previousEndMs = 0L
-        )
-        assertEquals(2, scheduled.size)
-        assertEquals(14_500L, scheduled[0].startTimeMs)
-        assertEquals(16_300L, scheduled[0].endTimeMs) // clamped to min 1_800ms
-        assertEquals(16_360L, scheduled[1].startTimeMs) // non-overlapping after 60ms gap
-        assertEquals(19_060L, scheduled[1].endTimeMs) // preserved 2_700ms duration
-
-        // Bounded drift: previousEndMs far ahead (e.g. from stale/offset PTS) is capped at nowPosMs + 1_200ms
-        val bounded = com.nuvio.tv.ui.screens.player.scheduleLiveTapDisplayCues(
-            rawCues = listOf(SubtitleSyncCue(1_001_121_000L, 1_001_123_500L, "Test")),
-            nowPosMs = 20_000L,
-            previousEndMs = 1_001_129_000L
-        )
-        assertEquals(21_200L, bounded[0].startTimeMs)
-        assertEquals(23_700L, bounded[0].endTimeMs)
-    }
-
-    @Test
     fun buildSortedLiveAiTapTimedCuesKeepsBackwardSeekCuesVisible() {
         val outOfOrder = listOf(
             SubtitleSyncCue(474_000L, 476_500L, "Câu cũ trước khi tua"),
@@ -738,5 +711,105 @@ class TtsVoiceCatalogAndProcessorTest {
 
         val activeAtNewPos = com.nuvio.tv.ui.screens.player.collectActiveSidecarCues(timed, 153_000_000L)
         assertEquals(listOf("Câu mới sau khi tua lùi"), activeAtNewPos.map { it.text?.toString() })
+    }
+
+    @Test
+    fun hlsPrefetcherPicksAudioOrLowestBandwidthVariant() {
+        val masterWithAudio = listOf(
+            "#EXTM3U",
+            """#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="alt",DEFAULT=NO,URI="audio_alt.m3u8"""",
+            """#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="main",DEFAULT=YES,URI="audio_def.m3u8"""",
+            "#EXT-X-STREAM-INF:BANDWIDTH=4000000",
+            "1080p.m3u8"
+        )
+        assertEquals(
+            "https://cdn.test/hls/audio_def.m3u8",
+            AiSubtitleClientHlsPrefetcher.pickMasterVariant(masterWithAudio, "https://cdn.test/hls/master.m3u8")
+        )
+
+        val masterVideoOnly = listOf(
+            "#EXTM3U",
+            "#EXT-X-STREAM-INF:BANDWIDTH=4500000",
+            "1080p.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=750000",
+            "360p.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH=1800000",
+            "720p.m3u8"
+        )
+        assertEquals(
+            "https://cdn.test/hls/360p.m3u8",
+            AiSubtitleClientHlsPrefetcher.pickMasterVariant(masterVideoOnly, "https://cdn.test/hls/master.m3u8")
+        )
+    }
+
+    @Test
+    fun hlsPrefetcherParsesVodPlaylistAndRejectsLive() {
+        val vodLines = listOf(
+            "#EXTM3U",
+            "#EXT-X-VERSION:6",
+            "#EXT-X-MEDIA-SEQUENCE:10",
+            """#EXT-X-MAP:URI="init.mp4"""",
+            """#EXT-X-KEY:METHOD=AES-128,URI="key.bin",IV=0x0000000000000000000000000000000a""",
+            "#EXT-X-BYTERANGE:1024@64",
+            "#EXTINF:6.0,",
+            "seg0.m4s",
+            "#EXTINF:5.5,",
+            "seg1.m4s",
+            "#EXT-X-ENDLIST"
+        )
+        val parsed = AiSubtitleClientHlsPrefetcher.parseVodMediaPlaylist(vodLines, "https://cdn.test/v/index.m3u8")
+        assertNotNull(parsed)
+        assertEquals(10L, parsed!!.mediaSequence)
+        assertEquals(true, parsed.isFmp4)
+        assertEquals(2, parsed.segments.size)
+        assertEquals("https://cdn.test/v/init.mp4", parsed.segments[0].mapUrl)
+        assertEquals("https://cdn.test/v/key.bin", parsed.segments[0].keyUrl)
+        assertEquals("AES-128", parsed.segments[0].keyMethod)
+        assertEquals(64L to 1024L, parsed.segments[0].byteRange)
+        assertEquals(6.0, parsed.segments[1].startSec, 0.001)
+        assertEquals(11.5, parsed.totalDurationSec, 0.001)
+
+        val liveLines = listOf("#EXTM3U", "#EXTINF:6.0,", "seg0.ts")
+        assertNull(AiSubtitleClientHlsPrefetcher.parseVodMediaPlaylist(liveLines, "https://cdn.test/live.m3u8"))
+    }
+
+    @Test
+    fun hlsPrefetcherUnwrapsDisguisedTsAndFmp4Segments() {
+        val fakePngPrefix = ByteArray(100) { 0x11 }
+        val tsPayload = ByteArray(564)
+        tsPayload[0] = 0x47
+        tsPayload[188] = 0x47
+        tsPayload[376] = 0x47
+        val unwrappedTs = AiSubtitleClientHlsPrefetcher.unwrapDisguisedSegment(fakePngPrefix + tsPayload, isFmp4 = false)
+        assertEquals(564, unwrappedTs.size)
+        assertEquals(0x47.toByte(), unwrappedTs[0])
+
+        val fmp4Payload = byteArrayOf(0, 0, 0, 24, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte()) + ByteArray(40)
+        val unwrappedMp4 = AiSubtitleClientHlsPrefetcher.unwrapDisguisedSegment(fakePngPrefix + fmp4Payload, isFmp4 = true)
+        assertEquals(fmp4Payload.size, unwrappedMp4.size)
+        assertEquals('f'.code.toByte(), unwrappedMp4[4])
+    }
+
+    @Test
+    fun hlsPrefetcherSelectsContiguousSegmentsAndMergesWindow() {
+        val segs = (0 until 5).map { idx ->
+            HlsSegment(idx, idx * 6.0, 6.0, "https://cdn.test/$idx.ts")
+        }
+        val first = AiSubtitleClientHlsPrefetcher.selectNextChunkSegments(segs, 1, emptySet(), targetSec = 12.0)
+        assertEquals(listOf(1, 2), first.map { it.index })
+
+        val afterDone = AiSubtitleClientHlsPrefetcher.selectNextChunkSegments(segs, 1, setOf(1, 2), targetSec = 12.0)
+        assertEquals(listOf(3, 4), afterDone.map { it.index })
+
+        val merged = AiSubtitleClientHlsPrefetcher.mergePrefetchedCues(
+            existing = listOf(
+                SubtitleSyncCue(1_000L, 3_000L, "Cũ giữ lại"),
+                SubtitleSyncCue(6_500L, 9_000L, "Cũ trong cửa sổ")
+            ),
+            incoming = listOf(SubtitleSyncCue(6_200L, 8_800L, "Mới thay thế")),
+            windowStartMs = 6_000L,
+            windowEndMs = 12_000L
+        )
+        assertEquals(listOf("Cũ giữ lại", "Mới thay thế"), merged.map { it.text })
     }
 }

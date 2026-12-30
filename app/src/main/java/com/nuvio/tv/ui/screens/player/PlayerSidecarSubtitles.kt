@@ -308,6 +308,51 @@ internal suspend fun PlayerRuntimeController.applyProgressiveAiSidecarSrt(
 }
 
 /**
+ * Applies progressive AI-generated cues produced by client-side HLS prefetching
+ * to both the sidecar visual renderer and [ttsCoordinator] for exact 0.0s sync.
+ */
+internal fun PlayerRuntimeController.applyProgressiveAiCues(
+    subtitle: Subtitle,
+    cues: List<SubtitleSyncCue>,
+    isInitialChunk: Boolean
+): Int {
+    if (cues.isEmpty()) return 0
+    val subtitleKey = subtitle.url
+    val isNewKey = activeSidecarSubtitleKey != subtitleKey
+    if (isNewKey) {
+        sidecarSubtitleJob?.cancel()
+        activeSidecarSubtitleKey = subtitleKey
+        activeSidecarGeneration = ++sidecarGenerationCounter
+    }
+    val committedGeneration = activeSidecarGeneration
+    val timedCues = buildSortedLiveAiTapTimedCues(cues)
+    if (isInitialChunk || isNewKey) {
+        sidecarTimedCues = timedCues
+    } else {
+        setSidecarTimedCuesProgressive(timedCues)
+    }
+    lastSidecarCueSignature = null
+    postToSubtitleView { view ->
+        view.setTag(R.id.player_view_sidecar_generation_tag, subtitleKey)
+    }
+    renderSidecarCuesAtCurrentPosition()
+
+    if (isNewKey || sidecarSubtitleJob?.isActive != true) {
+        sidecarSubtitleJob = scope.launch {
+            while (
+                isActive &&
+                activeSidecarSubtitleKey == subtitleKey &&
+                activeSidecarGeneration == committedGeneration
+            ) {
+                renderSidecarCuesAtCurrentPosition()
+                delay(SIDECAR_RENDER_INTERVAL_MS)
+            }
+        }
+    }
+    return timedCues.size
+}
+
+/**
  * Displays live Vietnamese cues produced by ExoPlayer Audio-Tap TinyASR fallback
  * directly via the sidecar renderer without calling [ttsCoordinator.updateTimelineCues].
  */

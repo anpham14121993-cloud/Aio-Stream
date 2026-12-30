@@ -257,9 +257,55 @@ class AiSubtitleVpsClient {
         }
     }
 
-    private suspend fun executeText(request: Request): Result<Pair<Int, String>> =
+    suspend fun transcribeMediaChunk(
+        serverUrl: String,
+        apiKey: String,
+        mediaBytes: ByteArray,
+        ext: String,
+        sourceLang: String,
+        startSec: Double,
+        title: String,
+        mediaKey: String,
+        isOpening: Boolean
+    ): Result<AiSubtitlePcmChunkResult> = withContext(Dispatchers.IO) {
+        val baseUrl = VieNeuVpsTtsEngine.normalizeBaseUrl(serverUrl)
+        if (baseUrl.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Chưa cấu hình máy chủ VPS"))
+        }
+        val encLang = URLEncoder.encode(sourceLang.ifBlank { "auto" }, "UTF-8")
+        val encTitle = URLEncoder.encode(title.take(120), "UTF-8")
+        val encKey = URLEncoder.encode(mediaKey.take(180), "UTF-8")
+        val encExt = URLEncoder.encode(ext.ifBlank { "ts" }.trim().lowercase(), "UTF-8")
+        val startFormatted = String.format(java.util.Locale.US, "%.3f", startSec.coerceAtLeast(0.0))
+        val openingFlag = if (isOpening) "1" else "0"
+        val url = "$baseUrl/v1/subtitles/media-chunk?lang=$encLang&target=vi&start_sec=$startFormatted&ext=$encExt&opening=$openingFlag&title=$encTitle&media_key=$encKey"
+        val req = Request.Builder()
+            .url(url)
+            .post(mediaBytes.toRequestBody(OCTET_STREAM_MEDIA_TYPE))
+            .header("User-Agent", "AioStream/1.0")
+            .apply {
+                val key = apiKey.trim()
+                if (key.isNotEmpty()) header("Authorization", "Bearer $key")
+            }
+            .build()
+        val chunkClient = httpClient.newBuilder()
+            .writeTimeout(25, TimeUnit.SECONDS)
+            .readTimeout(35, TimeUnit.SECONDS)
+            .build()
+        executeText(req, chunkClient).mapCatching { (code, text) ->
+            if (code !in 200..299) {
+                val detail = runCatching { JSONObject(text).optString("error") }.getOrNull().orEmpty()
+                throw IOException(
+                    if (detail.isNotBlank()) "HTTP $code: $detail" else "HTTP $code từ TinyASR media-chunk"
+                )
+            }
+            parsePcmChunkResponseJson(text)
+        }
+    }
+
+    private suspend fun executeText(request: Request, client: OkHttpClient = httpClient): Result<Pair<Int, String>> =
         suspendCancellableCoroutine { cont ->
-            val call = httpClient.newCall(request)
+            val call = client.newCall(request)
             cont.invokeOnCancellation { runCatching { call.cancel() } }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
