@@ -55,7 +55,9 @@ data class AiSubtitleJobStatus(
     val totalChunks: Int,
     val cached: Boolean = false,
     val error: String? = null,
-    val retryableWithTap: Boolean = false
+    val retryableWithTap: Boolean = false,
+    val inlineSrt: String? = null,
+    val cacheMiss: Boolean = false
 ) {
     val isTerminal: Boolean
         get() = status == "completed" || status == "failed" || status == "cancelled"
@@ -93,7 +95,9 @@ class AiSubtitleVpsClient {
         startSec: Double,
         audioStreamIndex: Int,
         title: String,
-        description: String = ""
+        description: String = "",
+        cacheOnly: Boolean = false,
+        includeSrt: Boolean = true
     ): Result<AiSubtitleJobStatus> = withContext(Dispatchers.IO) {
         val baseUrl = VieNeuVpsTtsEngine.normalizeBaseUrl(serverUrl)
         if (baseUrl.isEmpty()) {
@@ -107,7 +111,9 @@ class AiSubtitleVpsClient {
             startSec = startSec,
             audioStreamIndex = audioStreamIndex,
             title = title,
-            description = description
+            description = description,
+            cacheOnly = cacheOnly,
+            includeSrt = includeSrt
         )
         val req = Request.Builder()
             .url("$baseUrl/v1/subtitles/jobs")
@@ -135,11 +141,19 @@ class AiSubtitleVpsClient {
     suspend fun getJobStatus(
         serverUrl: String,
         apiKey: String,
-        jobId: String
+        jobId: String,
+        sinceRev: Int = -1,
+        waitMs: Int = 0,
+        includeSrt: Boolean = false
     ): Result<AiSubtitleJobStatus> = withContext(Dispatchers.IO) {
         val baseUrl = VieNeuVpsTtsEngine.normalizeBaseUrl(serverUrl)
+        val queryParts = ArrayList<String>(3)
+        if (sinceRev >= 0) queryParts.add("since_rev=$sinceRev")
+        if (waitMs > 0) queryParts.add("wait_ms=${waitMs.coerceIn(0, 5000)}")
+        if (includeSrt) queryParts.add("include_srt=1")
+        val qs = if (queryParts.isNotEmpty()) "?${queryParts.joinToString("&")}" else ""
         val req = Request.Builder()
-            .url("$baseUrl/v1/subtitles/jobs/$jobId")
+            .url("$baseUrl/v1/subtitles/jobs/$jobId$qs")
             .get()
             .header("User-Agent", "AioStream/1.0")
             .apply {
@@ -152,6 +166,57 @@ class AiSubtitleVpsClient {
                 throw IOException("HTTP $code khi kiểm tra tiến độ TinyASR")
             }
             parseJobStatusJson(text)
+        }
+    }
+
+    suspend fun saveSharedCache(
+        serverUrl: String,
+        apiKey: String,
+        mediaKey: String,
+        title: String,
+        sourceLang: String,
+        audioStreamIndex: Int,
+        cues: List<SubtitleSyncCue>,
+        complete: Boolean = true
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        val baseUrl = VieNeuVpsTtsEngine.normalizeBaseUrl(serverUrl)
+        if (baseUrl.isEmpty() || !complete || cues.size < 20) {
+            return@withContext Result.success(false)
+        }
+        val cuesArr = org.json.JSONArray()
+        for (cue in cues) {
+            val txt = cue.text.trim()
+            if (txt.isEmpty()) continue
+            cuesArr.put(
+                JSONObject()
+                    .put("start", cue.startTimeMs / 1000.0)
+                    .put("end", cue.endTimeMs / 1000.0)
+                    .put("text", txt)
+            )
+        }
+        val body = JSONObject().apply {
+            put("media_key", mediaKey)
+            put("title", title.take(180))
+            put("source_lang", sourceLang.ifBlank { "auto" })
+            put("target_lang", "vi")
+            put("audio_stream_index", audioStreamIndex.coerceAtLeast(0))
+            put("complete", true)
+            put("cues", cuesArr)
+        }.toString()
+        val req = Request.Builder()
+            .url("$baseUrl/v1/subtitles/cache-save")
+            .post(body.toRequestBody(JSON_MEDIA_TYPE))
+            .header("User-Agent", "AioStream/1.0")
+            .apply {
+                val key = apiKey.trim()
+                if (key.isNotEmpty()) header("Authorization", "Bearer $key")
+            }
+            .build()
+        executeText(req).mapCatching { (code, text) ->
+            if (code !in 200..299) {
+                throw IOException("HTTP $code khi lưu cache TinyASR")
+            }
+            runCatching { JSONObject(text).optBoolean("saved", false) }.getOrDefault(false)
         }
     }
 
@@ -341,7 +406,9 @@ class AiSubtitleVpsClient {
             startSec: Double,
             audioStreamIndex: Int,
             title: String,
-            description: String = ""
+            description: String = "",
+            cacheOnly: Boolean = false,
+            includeSrt: Boolean = true
         ): String {
             val safeHeaders = JSONObject()
             for ((k, v) in headers) {
@@ -360,14 +427,17 @@ class AiSubtitleVpsClient {
                 put("audio_stream_index", audioStreamIndex.coerceAtLeast(0))
                 put("title", title.take(180))
                 put("description", description.take(400))
+                if (cacheOnly) put("cache_only", true)
+                if (includeSrt) put("include_srt", true)
             }.toString()
         }
 
         internal fun parseJobStatusJson(rawJson: String): AiSubtitleJobStatus {
             val obj = JSONObject(rawJson)
             val errStr = if (obj.isNull("error")) null else obj.optString("error").takeIf { it.isNotBlank() }
+            val inlineSrt = if (obj.isNull("srt")) null else obj.optString("srt").takeIf { it.isNotBlank() }
             return AiSubtitleJobStatus(
-                jobId = obj.getString("job_id"),
+                jobId = obj.optString("job_id", ""),
                 status = obj.optString("status", "queued"),
                 detectedLang = obj.optString("detected_lang", "auto"),
                 revision = obj.optInt("revision", 0),
@@ -379,7 +449,9 @@ class AiSubtitleVpsClient {
                 totalChunks = obj.optInt("total_chunks", 0),
                 cached = obj.optBoolean("cached", false),
                 error = errStr,
-                retryableWithTap = obj.optBoolean("retryable_with_tap", false)
+                retryableWithTap = obj.optBoolean("retryable_with_tap", false),
+                inlineSrt = inlineSrt,
+                cacheMiss = obj.optBoolean("cache_miss", false)
             )
         }
 

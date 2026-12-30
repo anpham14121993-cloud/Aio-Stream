@@ -914,4 +914,102 @@ class TtsVoiceCatalogAndProcessorTest {
         )
         assertNull(AiSubtitleClientHlsPrefetcher.extractParsedVodHlsFromMediaPlaylist(liveMp))
     }
+
+    @Test
+    fun mpegTsAudioStripperDropsVideoPacketsAndPreservesPatPmtAudio() {
+        fun makeTsPacket(pid: Int, pusi: Boolean, payload: ByteArray): ByteArray {
+            val pkt = ByteArray(188) { 0xFF.toByte() }
+            pkt[0] = 0x47.toByte()
+            pkt[1] = (((if (pusi) 0x40 else 0x00) or ((pid ushr 8) and 0x1F))).toByte()
+            pkt[2] = (pid and 0xFF).toByte()
+            pkt[3] = 0x10.toByte()
+            val copyLen = minOf(payload.size, 184)
+            System.arraycopy(payload, 0, pkt, 4, copyLen)
+            return pkt
+        }
+
+        // PAT pointing program 1 -> PMT PID 0x1000
+        val patPayload = byteArrayOf(
+            0x00, // pointer_field
+            0x00, // table_id PAT
+            0xB0.toByte(), 0x0D, // section_length = 13
+            0x00, 0x01, 0xC1.toByte(), 0x00, 0x00,
+            0x00, 0x01, 0xF0.toByte(), 0x00, // program 1 -> PID 0x1000
+            0x00, 0x00, 0x00, 0x00 // CRC placeholder
+        )
+        // PMT declaring H.264 video (0x1B) on PID 0x0100 and AAC audio (0x0F) on PID 0x0101
+        val pmtPayload = byteArrayOf(
+            0x00, // pointer_field
+            0x02, // table_id PMT
+            0xB0.toByte(), 0x17, // section_length = 23
+            0x00, 0x01, 0xC1.toByte(), 0x00, 0x00,
+            0xE1.toByte(), 0x00, // PCR PID
+            0xF0.toByte(), 0x00, // program_info_length = 0
+            0x1B, 0xE1.toByte(), 0x00, 0xF0.toByte(), 0x00, // video 0x0100
+            0x0F, 0xE1.toByte(), 0x01, 0xF0.toByte(), 0x00, // audio 0x0101
+            0x00, 0x00, 0x00, 0x00 // CRC placeholder
+        )
+
+        val stream = java.io.ByteArrayOutputStream()
+        stream.write(makeTsPacket(0x0000, true, patPayload))
+        stream.write(makeTsPacket(0x1000, true, pmtPayload))
+        repeat(20) { stream.write(makeTsPacket(0x0100, false, byteArrayOf(1, 2, 3, 4))) }
+        repeat(6) { stream.write(makeTsPacket(0x0101, false, byteArrayOf(5, 6, 7, 8))) }
+
+        val fullTs = stream.toByteArray()
+        val stripped = AiSubtitleClientHlsPrefetcher.stripVideoFromMpegTs(fullTs)
+        assertNotNull(stripped)
+        // Expected: 1 PAT + 1 PMT + 6 audio = 8 packets (1504 bytes) vs 28 packets (5264 bytes)
+        assertEquals(8 * 188, stripped!!.size)
+        for (i in 0 until 8) {
+            val off = i * 188
+            val pid = ((stripped[off + 1].toInt() and 0x1F) shl 8) or (stripped[off + 2].toInt() and 0xFF)
+            assertTrue("Unexpected video PID leaked: $pid", pid != 0x0100)
+        }
+    }
+
+    @Test
+    fun blockedHostCacheAndVpsClientOptimizationFieldsWork() {
+        AiSubtitleClientHlsPrefetcher.clearBlockedHostsForTests()
+        assertTrue(AiSubtitleClientHlsPrefetcher.isLikelyVpsBlocked("http://127.0.0.1:8888/proxy.m3u8"))
+        assertTrue(AiSubtitleClientHlsPrefetcher.isLikelyVpsBlocked("http://192.168.1.50:8080/a.m3u8"))
+        assertFalse(AiSubtitleClientHlsPrefetcher.isLikelyVpsBlocked("https://cdn.lightspeed.st/ep1/master.m3u8", nowMs = 1_000L))
+
+        AiSubtitleClientHlsPrefetcher.markVpsBlocked("https://cdn.lightspeed.st/ep1/master.m3u8", nowMs = 1_000L)
+        assertTrue(AiSubtitleClientHlsPrefetcher.isLikelyVpsBlocked("https://cdn.lightspeed.st/ep2/master.m3u8", nowMs = 2_000L))
+        assertFalse(
+            AiSubtitleClientHlsPrefetcher.isLikelyVpsBlocked(
+                "https://cdn.lightspeed.st/ep2/master.m3u8",
+                nowMs = 1_000L + AiSubtitleClientHlsPrefetcher.BLOCKED_HOST_TTL_MS + 1L
+            )
+        )
+
+        val json = AiSubtitleVpsClient.buildCreateJobJson(
+            mediaKey = "tt1|S1E1|1",
+            streamUrl = "https://cdn.lightspeed.st/ep1/master.m3u8",
+            headers = emptyMap(),
+            sourceLang = "auto",
+            startSec = 0.0,
+            audioStreamIndex = 0,
+            title = "Manifest - Ep 1",
+            cacheOnly = true,
+            includeSrt = true
+        )
+        assertTrue(json.contains("\"cache_only\":true"))
+        assertTrue(json.contains("\"include_srt\":true"))
+
+        val parsed = AiSubtitleVpsClient.parseJobStatusJson(
+            """
+            {
+              "job_id": "",
+              "status": "cache_miss",
+              "cached": false,
+              "cache_miss": true,
+              "srt": "1\n00:00:01,000 --> 00:00:02,000\nXin chào"
+            }
+            """.trimIndent()
+        )
+        assertTrue(parsed.cacheMiss)
+        assertEquals("1\n00:00:01,000 --> 00:00:02,000\nXin chào", parsed.inlineSrt)
+    }
 }

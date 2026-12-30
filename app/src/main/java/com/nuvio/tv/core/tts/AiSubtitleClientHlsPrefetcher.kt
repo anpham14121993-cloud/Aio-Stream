@@ -1,5 +1,9 @@
 package com.nuvio.tv.core.tts
 
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
@@ -7,6 +11,9 @@ import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
 import com.nuvio.tv.core.network.IPv4FirstDns
 import com.nuvio.tv.ui.screens.player.SubtitleSyncCue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -16,9 +23,12 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.net.URI
 import java.nio.ByteBuffer
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
@@ -64,7 +74,7 @@ class AiSubtitleClientHlsPrefetcher {
             .connectTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
-            .connectionPool(ConnectionPool(2, 60, TimeUnit.SECONDS))
+            .connectionPool(ConnectionPool(4, 60, TimeUnit.SECONDS))
             .followRedirects(true)
             .build()
     }
@@ -72,15 +82,24 @@ class AiSubtitleClientHlsPrefetcher {
     suspend fun resolveVodHls(
         streamUrl: String,
         headers: Map<String, String>,
-        maxDepth: Int = 2
+        maxDepth: Int = 2,
+        readTimeoutSec: Long = 25L
     ): Result<ParsedVodHls> = withContext(Dispatchers.IO) {
         if (maxDepth < 0 || streamUrl.isBlank()) {
             return@withContext Result.failure(IOException("URL HLS không hợp lệ"))
         }
+        val client = if (readTimeoutSec == 25L) {
+            httpClient
+        } else {
+            httpClient.newBuilder()
+                .connectTimeout(readTimeoutSec.coerceAtMost(8L), TimeUnit.SECONDS)
+                .readTimeout(readTimeoutSec.coerceAtLeast(2L), TimeUnit.SECONDS)
+                .build()
+        }
         var currentUrl = streamUrl.trim()
         var depth = 0
         while (depth <= maxDepth) {
-            val resp = fetchBytes(currentUrl, headers, null).getOrElse { return@withContext Result.failure(it) }
+            val resp = fetchBytes(currentUrl, headers, null, client).getOrElse { return@withContext Result.failure(it) }
             val finalUrl = resp.first
             val text = resp.second.toString(Charsets.UTF_8).removePrefix("\uFEFF")
             val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
@@ -110,42 +129,72 @@ class AiSubtitleClientHlsPrefetcher {
         chunkSegs: List<HlsSegment>,
         headers: Map<String, String>,
         mapCache: MutableMap<String, ByteArray>,
-        keyCache: MutableMap<String, ByteArray>
+        keyCache: MutableMap<String, ByteArray>,
+        cacheDir: File? = null,
+        stripVideo: Boolean = true
     ): Result<DownloadedMediaChunk> = withContext(Dispatchers.IO) {
         if (chunkSegs.isEmpty()) {
             return@withContext Result.failure(IOException("Danh sách segment rỗng"))
         }
-        val out = ByteArrayOutputStream(512 * 1024)
-        val included = ArrayList<HlsSegment>(chunkSegs.size)
         val targetMapUrl = chunkSegs[0].mapUrl
         val isFmp4 = plan.isFmp4 || !targetMapUrl.isNullOrBlank()
+        val sameMapSegs = chunkSegs.takeWhile { it.mapUrl == targetMapUrl }
+        if (sameMapSegs.isEmpty()) {
+            return@withContext Result.failure(IOException("Danh sách segment rỗng"))
+        }
 
-        if (isFmp4 && !targetMapUrl.isNullOrBlank()) {
-            val initBytes = mapCache[targetMapUrl] ?: run {
+        val initBytes = if (isFmp4 && !targetMapUrl.isNullOrBlank()) {
+            mapCache[targetMapUrl] ?: run {
                 val fetched = fetchBytes(targetMapUrl, headers, null)
                     .getOrElse { return@withContext Result.failure(it) }
                 val clean = unwrapDisguisedSegment(fetched.second, isFmp4 = true)
                 mapCache[targetMapUrl] = clean
                 clean
             }
-            out.write(initBytes)
+        } else {
+            null
         }
 
-        for (seg in chunkSegs) {
-            if (included.isNotEmpty() && seg.mapUrl != targetMapUrl) break
+        val missingKeyUrls = sameMapSegs
+            .filter { it.keyMethod.equals("AES-128", ignoreCase = true) && !it.keyUrl.isNullOrBlank() }
+            .mapNotNull { it.keyUrl }
+            .distinct()
+            .filter { !keyCache.containsKey(it) }
+        if (missingKeyUrls.isNotEmpty()) {
+            val keyResults = coroutineScope {
+                missingKeyUrls.map { ku ->
+                    async { ku to fetchBytes(ku, headers, null) }
+                }.awaitAll()
+            }
+            for ((ku, kr) in keyResults) {
+                val kf = kr.getOrElse { return@withContext Result.failure(it) }
+                keyCache[ku] = kf.second
+            }
+        }
+
+        val fetchedByIdx = HashMap<Int, ByteArray>(sameMapSegs.size)
+        for (wave in sameMapSegs.chunked(3)) {
+            val waveResults = coroutineScope {
+                wave.map { seg ->
+                    async { seg.index to fetchBytes(seg.url, headers, seg.byteRange) }
+                }.awaitAll()
+            }
+            for ((idx, res) in waveResults) {
+                val data = res.getOrElse { return@withContext Result.failure(it) }.second
+                fetchedByIdx[idx] = data
+            }
+        }
+
+        val out = ByteArrayOutputStream(512 * 1024)
+        if (initBytes != null) {
+            out.write(initBytes)
+        }
+        val included = ArrayList<HlsSegment>(sameMapSegs.size)
+        for (seg in sameMapSegs) {
             if (included.isNotEmpty() && out.size() >= MAX_CHUNK_BYTES) break
-
-            val fetched = fetchBytes(seg.url, headers, seg.byteRange)
-                .getOrElse { return@withContext Result.failure(it) }
-            var segBytes = fetched.second
-
+            var segBytes = fetchedByIdx[seg.index] ?: break
             if (seg.keyMethod.equals("AES-128", ignoreCase = true) && !seg.keyUrl.isNullOrBlank()) {
-                val keyBytes = keyCache[seg.keyUrl] ?: run {
-                    val kf = fetchBytes(seg.keyUrl, headers, null)
-                        .getOrElse { return@withContext Result.failure(it) }
-                    keyCache[seg.keyUrl] = kf.second
-                    kf.second
-                }
+                val keyBytes = keyCache[seg.keyUrl]
                 segBytes = decryptAes128IfNeeded(
                     bytes = segBytes,
                     keyBytes = keyBytes,
@@ -153,7 +202,6 @@ class AiSubtitleClientHlsPrefetcher {
                     seqNum = plan.mediaSequence + seg.index
                 )
             }
-
             segBytes = unwrapDisguisedSegment(segBytes, isFmp4 = isFmp4)
             if (included.isNotEmpty() && out.size() + segBytes.size > MAX_CHUNK_BYTES) break
             out.write(segBytes)
@@ -163,14 +211,21 @@ class AiSubtitleClientHlsPrefetcher {
         if (included.isEmpty() || out.size() < 256) {
             return@withContext Result.failure(IOException("Segment tải về rỗng"))
         }
-        val ext = if (isFmp4) "mp4" else "ts"
-        Result.success(DownloadedMediaChunk(bytes = out.toByteArray(), ext = ext, segments = included))
+        val rawBytes = out.toByteArray()
+        val rawExt = if (isFmp4) "mp4" else "ts"
+        val (finalBytes, finalExt) = if (stripVideo) {
+            stripVideoIfHelpful(rawBytes, rawExt, cacheDir)
+        } else {
+            rawBytes to rawExt
+        }
+        Result.success(DownloadedMediaChunk(bytes = finalBytes, ext = finalExt, segments = included))
     }
 
     private suspend fun fetchBytes(
         url: String,
         headers: Map<String, String>,
-        byteRange: Pair<Long, Long>?
+        byteRange: Pair<Long, Long>?,
+        client: OkHttpClient = httpClient
     ): Result<Pair<String, ByteArray>> = suspendCancellableCoroutine { cont ->
         val builder = Request.Builder().url(url).get()
         var hasUa = false
@@ -190,7 +245,7 @@ class AiSubtitleClientHlsPrefetcher {
                 builder.header("Range", "bytes=$start-$end")
             }
         }
-        val call = httpClient.newCall(builder.build())
+        val call = client.newCall(builder.build())
         cont.invokeOnCancellation { runCatching { call.cancel() } }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
@@ -219,6 +274,10 @@ class AiSubtitleClientHlsPrefetcher {
 
     companion object {
         internal const val MAX_CHUNK_BYTES = 16 * 1024 * 1024
+        internal const val BLOCKED_HOST_TTL_MS = 30L * 60L * 1000L
+        private const val TS_PACKET_SIZE = 188
+        private val TS_AUDIO_STREAM_TYPES = setOf(0x03, 0x04, 0x0F, 0x11, 0x81, 0x87)
+        private val blockedHostExpiryMs = ConcurrentHashMap<String, Long>()
         private const val DEFAULT_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private val HOP_BY_HOP_HEADERS = setOf(
@@ -230,6 +289,237 @@ class AiSubtitleClientHlsPrefetcher {
         private val EXTINF_REGEX = Regex("""^#EXTINF:([0-9.]+)""")
         private val METHOD_REGEX = Regex("""METHOD=([A-Z0-9-]+)""", RegexOption.IGNORE_CASE)
         private val IV_REGEX = Regex("""IV=(0[xX][0-9a-fA-F]+)""")
+
+        internal fun extractHost(url: String): String? {
+            return runCatching { URI(url.trim()).host?.trim()?.lowercase() }
+                .getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+        }
+
+        internal fun isPrivateOrLoopbackHost(host: String): Boolean {
+            if (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]") return true
+            if (host.startsWith("10.") || host.startsWith("192.168.")) return true
+            if (host.startsWith("172.")) {
+                val second = host.split('.').getOrNull(1)?.toIntOrNull()
+                if (second != null && second in 16..31) return true
+            }
+            return false
+        }
+
+        internal fun isLikelyVpsBlocked(url: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+            val host = extractHost(url) ?: return false
+            if (isPrivateOrLoopbackHost(host)) return true
+            val expiry = blockedHostExpiryMs[host] ?: return false
+            if (expiry <= nowMs) {
+                blockedHostExpiryMs.remove(host, expiry)
+                return false
+            }
+            return true
+        }
+
+        internal fun markVpsBlocked(url: String, nowMs: Long = System.currentTimeMillis()) {
+            val host = extractHost(url) ?: return
+            if (isPrivateOrLoopbackHost(host)) return
+            blockedHostExpiryMs[host] = nowMs + BLOCKED_HOST_TTL_MS
+        }
+
+        internal fun clearBlockedHostsForTests() {
+            blockedHostExpiryMs.clear()
+        }
+
+        /**
+         * Pure-Kotlin MPEG-TS audio-only PID filter. Drops video packets while keeping PAT, PMT, and audio PIDs
+         * so upload shrinks ~10-20x without decoding or temp files.
+         */
+        internal fun stripVideoFromMpegTs(bytes: ByteArray): ByteArray? {
+            if (bytes.size < TS_PACKET_SIZE * 4 || bytes[0] != 0x47.toByte()) return null
+            val totalPackets = bytes.size / TS_PACKET_SIZE
+            var pmtPid = -1
+
+            // Pass 1: find PMT PID from PAT (PID 0x0000)
+            for (p in 0 until totalPackets) {
+                val off = p * TS_PACKET_SIZE
+                if (bytes[off] != 0x47.toByte()) continue
+                val b1 = bytes[off + 1].toInt() and 0xFF
+                val b2 = bytes[off + 2].toInt() and 0xFF
+                val pusi = (b1 and 0x40) != 0
+                val pid = ((b1 and 0x1F) shl 8) or b2
+                if (pid != 0x0000 || !pusi) continue
+                val sec = tsSectionStart(bytes, off) ?: continue
+                if (sec + 8 >= off + TS_PACKET_SIZE || (bytes[sec].toInt() and 0xFF) != 0x00) continue
+                val secLen = ((bytes[sec + 1].toInt() and 0x0F) shl 8) or (bytes[sec + 2].toInt() and 0xFF)
+                val end = minOf(sec + 3 + secLen - 4, off + TS_PACKET_SIZE)
+                var pos = sec + 8
+                while (pos + 4 <= end) {
+                    val progNum = ((bytes[pos].toInt() and 0xFF) shl 8) or (bytes[pos + 1].toInt() and 0xFF)
+                    val candPid = ((bytes[pos + 2].toInt() and 0x1F) shl 8) or (bytes[pos + 3].toInt() and 0xFF)
+                    if (progNum != 0 && candPid in 0x0010..0x1FFE) {
+                        pmtPid = candPid
+                        break
+                    }
+                    pos += 4
+                }
+                if (pmtPid >= 0) break
+            }
+            if (pmtPid < 0) return null
+
+            // Pass 2: collect audio PIDs from PMT
+            val audioPids = HashSet<Int>()
+            for (p in 0 until totalPackets) {
+                val off = p * TS_PACKET_SIZE
+                if (bytes[off] != 0x47.toByte()) continue
+                val b1 = bytes[off + 1].toInt() and 0xFF
+                val b2 = bytes[off + 2].toInt() and 0xFF
+                val pusi = (b1 and 0x40) != 0
+                val pid = ((b1 and 0x1F) shl 8) or b2
+                if (pid != pmtPid || !pusi) continue
+                val sec = tsSectionStart(bytes, off) ?: continue
+                if (sec + 12 >= off + TS_PACKET_SIZE || (bytes[sec].toInt() and 0xFF) != 0x02) continue
+                val secLen = ((bytes[sec + 1].toInt() and 0x0F) shl 8) or (bytes[sec + 2].toInt() and 0xFF)
+                val progInfoLen = ((bytes[sec + 10].toInt() and 0x0F) shl 8) or (bytes[sec + 11].toInt() and 0xFF)
+                val end = minOf(sec + 3 + secLen - 4, off + TS_PACKET_SIZE)
+                var pos = sec + 12 + progInfoLen
+                while (pos + 5 <= end) {
+                    val streamType = bytes[pos].toInt() and 0xFF
+                    val elemPid = ((bytes[pos + 1].toInt() and 0x1F) shl 8) or (bytes[pos + 2].toInt() and 0xFF)
+                    val esInfoLen = ((bytes[pos + 3].toInt() and 0x0F) shl 8) or (bytes[pos + 4].toInt() and 0xFF)
+                    if (streamType in TS_AUDIO_STREAM_TYPES) {
+                        audioPids.add(elemPid)
+                    }
+                    pos += 5 + esInfoLen
+                }
+                if (audioPids.isNotEmpty()) break
+            }
+            if (audioPids.isEmpty()) return null
+
+            // Pass 3: copy PAT + PMT + audio PID packets
+            val out = ByteArrayOutputStream(minOf(bytes.size, 512 * 1024))
+            var audioPackets = 0
+            for (p in 0 until totalPackets) {
+                val off = p * TS_PACKET_SIZE
+                if (bytes[off] != 0x47.toByte()) continue
+                val b1 = bytes[off + 1].toInt() and 0xFF
+                val b2 = bytes[off + 2].toInt() and 0xFF
+                val pid = ((b1 and 0x1F) shl 8) or b2
+                if (pid == 0x0000 || pid == pmtPid || pid in audioPids) {
+                    out.write(bytes, off, TS_PACKET_SIZE)
+                    if (pid in audioPids) audioPackets++
+                }
+            }
+            if (audioPackets < 4 || out.size() >= (bytes.size * 7L / 10L)) return null
+            return out.toByteArray()
+        }
+
+        private fun tsSectionStart(bytes: ByteArray, pktOff: Int): Int? {
+            val afc = (bytes[pktOff + 3].toInt() ushr 4) and 0x03
+            if ((afc and 0x01) == 0) return null
+            var pos = pktOff + 4
+            if ((afc and 0x02) != 0) {
+                if (pos >= pktOff + TS_PACKET_SIZE) return null
+                val afLen = bytes[pos].toInt() and 0xFF
+                pos += 1 + afLen
+            }
+            if (pos >= pktOff + TS_PACKET_SIZE) return null
+            val ptr = bytes[pos].toInt() and 0xFF
+            val sec = pos + 1 + ptr
+            return if (sec < pktOff + TS_PACKET_SIZE) sec else null
+        }
+
+        internal fun extractAudioOnlyM4a(bytes: ByteArray, ext: String, cacheDir: File?): Pair<ByteArray, String>? {
+            if (cacheDir == null || bytes.size < 350_000) return null
+            val uid = UUID.randomUUID().toString().replace("-", "").take(12)
+            val inFile = File(cacheDir, "ai_strip_$uid.$ext")
+            val outFile = File(cacheDir, "ai_strip_$uid.m4a")
+            var extractor: MediaExtractor? = null
+            var muxer: MediaMuxer? = null
+            var muxerStarted = false
+            return try {
+                inFile.writeBytes(bytes)
+                extractor = MediaExtractor()
+                extractor.setDataSource(inFile.absolutePath)
+                var audioTrackIdx = -1
+                var audioFormat: MediaFormat? = null
+                for (i in 0 until extractor.trackCount) {
+                    val fmt = extractor.getTrackFormat(i)
+                    val mime = fmt.getString(MediaFormat.KEY_MIME)?.lowercase().orEmpty()
+                    if (mime == "audio/mp4a-latm" || mime == "audio/mpeg") {
+                        audioTrackIdx = i
+                        audioFormat = fmt
+                        break
+                    }
+                }
+                if (audioTrackIdx < 0 || audioFormat == null) return null
+                extractor.selectTrack(audioTrackIdx)
+                muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                val outTrack = muxer.addTrack(audioFormat)
+                muxer.start()
+                muxerStarted = true
+
+                val bufSize = runCatching {
+                    audioFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE).coerceIn(64 * 1024, 512 * 1024)
+                }.getOrDefault(256 * 1024)
+                val buffer = ByteBuffer.allocate(bufSize)
+                val info = MediaCodec.BufferInfo()
+                var basePts = Long.MIN_VALUE
+                var lastPts = 0L
+                while (true) {
+                    buffer.clear()
+                    val sampleSize = extractor.readSampleData(buffer, 0)
+                    if (sampleSize < 0) break
+                    val rawPts = extractor.sampleTime
+                    if (basePts == Long.MIN_VALUE) basePts = rawPts
+                    val normPts = maxOf(lastPts, (rawPts - basePts).coerceAtLeast(0L))
+                    lastPts = normPts
+                    info.offset = 0
+                    info.size = sampleSize
+                    info.presentationTimeUs = normPts
+                    info.flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                        MediaCodec.BUFFER_FLAG_KEY_FRAME
+                    } else {
+                        0
+                    }
+                    muxer.writeSampleData(outTrack, buffer, info)
+                    extractor.advance()
+                }
+                muxer.stop()
+                muxerStarted = false
+                if (!outFile.exists()) return null
+                val m4aBytes = outFile.readBytes()
+                if (m4aBytes.size in 512 until (bytes.size * 8L / 10L).toInt()) {
+                    m4aBytes to "m4a"
+                } else {
+                    null
+                }
+            } catch (_: Throwable) {
+                null
+            } finally {
+                if (muxerStarted) {
+                    runCatching { muxer?.stop() }
+                }
+                runCatching { muxer?.release() }
+                runCatching { extractor?.release() }
+                runCatching { inFile.delete() }
+                runCatching { outFile.delete() }
+            }
+        }
+
+        internal fun stripVideoIfHelpful(bytes: ByteArray, ext: String, cacheDir: File?): Pair<ByteArray, String> {
+            if (ext.equals("ts", ignoreCase = true)) {
+                val stripped = stripVideoFromMpegTs(bytes)
+                if (stripped != null) return stripped to "ts"
+            }
+            val m4a = runCatching { extractAudioOnlyM4a(bytes, ext, cacheDir) }.getOrNull()
+            if (m4a != null) return m4a
+            return bytes to ext
+        }
+
+        @OptIn(UnstableApi::class)
+        internal fun pickAudioOnlyUrlFromMultivariant(mvp: HlsMultivariantPlaylist?): String? {
+            if (mvp == null) return null
+            val audioCandidates = mvp.audios.filter { it.url != null }
+            val defaultAudio = audioCandidates.firstOrNull { (it.format.selectionFlags and C.SELECTION_FLAG_DEFAULT) != 0 }
+            return (defaultAudio ?: audioCandidates.firstOrNull())?.url?.toString()
+        }
 
         internal fun resolveUrl(baseUrl: String, candidate: String): String {
             return runCatching { URI(baseUrl).resolve(candidate).toString() }.getOrDefault(candidate)

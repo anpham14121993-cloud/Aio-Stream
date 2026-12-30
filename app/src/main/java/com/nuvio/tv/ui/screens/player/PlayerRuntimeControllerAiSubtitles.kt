@@ -11,17 +11,21 @@ import com.nuvio.tv.core.tts.AiSubtitleSourceLang
 import com.nuvio.tv.core.tts.VieNeuVpsTtsEngine
 import com.nuvio.tv.domain.model.Subtitle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
-private const val AI_SUB_FAST_POLL_INTERVAL_MS = 500L
-private const val AI_SUB_FAST_POLL_WINDOW_MS = 15_000L
-private const val AI_SUB_POLL_INTERVAL_MS = 1_500L
+private const val AI_SUB_FAST_POLL_INTERVAL_MS = 100L
+private const val AI_SUB_POLL_INTERVAL_MS = 100L
+private const val AI_SUB_LONG_POLL_WAIT_MS = 2_000
 private const val AI_SUB_PRIORITIZE_DEBOUNCE_MS = 3_000L
-private const val AI_PREFETCH_LOOKAHEAD_SEC = 75.0
-private const val AI_PREFETCH_OPENING_SEC = 12.0
+private const val AI_PREFETCH_LOOKAHEAD_SEC = 90.0
+private const val AI_PREFETCH_OPENING_SEC = 6.0
 private const val AI_PREFETCH_CHUNK_SEC = 24.0
 private const val AI_PREFETCH_MAX_ERRORS = 4
 private const val AI_PREFETCH_UNSUPPORTED_ERROR =
@@ -72,6 +76,7 @@ internal fun PlayerRuntimeController.startAiVietnameseSubtitle(sourceLangCode: S
 
     aiSubtitleJob = scope.launch {
         try {
+            val isLikelyBlocked = AiSubtitleClientHlsPrefetcher.isLikelyVpsBlocked(streamUrl)
             val createResult = aiSubtitleClient.createJob(
                 serverUrl = baseUrl,
                 apiKey = ttsPrefs.vieNeuApiKey,
@@ -81,11 +86,14 @@ internal fun PlayerRuntimeController.startAiVietnameseSubtitle(sourceLangCode: S
                 sourceLang = normalizedLang,
                 startSec = startSec,
                 audioStreamIndex = audioIdx,
-                title = movieTitle
+                title = movieTitle,
+                cacheOnly = isLikelyBlocked,
+                includeSrt = true
             )
             var status = createResult.getOrElse { err ->
                 val msg = err.message.orEmpty()
-                if (msg.contains("HTTP 400") || msg.contains("disallowed", ignoreCase = true) || msg.contains("invalid", ignoreCase = true)) {
+                if (isLikelyBlocked || msg.contains("HTTP 400") || msg.contains("disallowed", ignoreCase = true) || msg.contains("invalid", ignoreCase = true)) {
+                    AiSubtitleClientHlsPrefetcher.markVpsBlocked(streamUrl)
                     Log.w(PlayerRuntimeController.TAG, "VPS rejected URL ($msg); switching to client HLS prefetch")
                     startAiClientHlsPrefetch(
                         sourceLangCode = normalizedLang,
@@ -93,6 +101,7 @@ internal fun PlayerRuntimeController.startAiVietnameseSubtitle(sourceLangCode: S
                         mediaKey = mediaKey,
                         streamUrl = streamUrl,
                         headers = streamHeaders,
+                        audioStreamIndex = audioIdx,
                         reasonPrefix = "Tải trước HLS • "
                     )
                     return@launch
@@ -108,6 +117,20 @@ internal fun PlayerRuntimeController.startAiVietnameseSubtitle(sourceLangCode: S
                 return@launch
             }
 
+            if (isLikelyBlocked && (status.cacheMiss || !status.cached)) {
+                Log.i(PlayerRuntimeController.TAG, "Blocked-host fast-path cache miss; jumping straight to client HLS prefetch")
+                startAiClientHlsPrefetch(
+                    sourceLangCode = normalizedLang,
+                    movieTitle = movieTitle,
+                    mediaKey = mediaKey,
+                    streamUrl = streamUrl,
+                    headers = streamHeaders,
+                    audioStreamIndex = audioIdx,
+                    reasonPrefix = "Tải trước HLS • "
+                )
+                return@launch
+            }
+
             activeAiSubtitleJobId = status.jobId
             val syntheticSubtitle = Subtitle(
                 id = "ai_vi_${status.jobId}",
@@ -118,12 +141,11 @@ internal fun PlayerRuntimeController.startAiVietnameseSubtitle(sourceLangCode: S
             )
             var lastRevision = -1
             var appliedInitialChunk = false
-            val startedAtMs = SystemClock.elapsedRealtime()
 
             while (isActive) {
                 if (status.revision > lastRevision && status.cueCount > 0) {
-                    val srtRes = aiSubtitleClient.fetchSrt(baseUrl, ttsPrefs.vieNeuApiKey, status.jobId)
-                    val srtBody = srtRes.getOrNull()
+                    val srtBody = status.inlineSrt?.takeIf { it.isNotBlank() }
+                        ?: aiSubtitleClient.fetchSrt(baseUrl, ttsPrefs.vieNeuApiKey, status.jobId).getOrNull()
                     if (!srtBody.isNullOrBlank()) {
                         val isInitial = !appliedInitialChunk
                         if (isInitial) {
@@ -173,6 +195,7 @@ internal fun PlayerRuntimeController.startAiVietnameseSubtitle(sourceLangCode: S
 
                 if (status.status == "failed") {
                     if (!appliedInitialChunk && (status.retryableWithTap || status.error?.contains("ffmpeg", ignoreCase = true) == true)) {
+                        AiSubtitleClientHlsPrefetcher.markVpsBlocked(streamUrl)
                         Log.w(PlayerRuntimeController.TAG, "VPS ffmpeg failed (${status.error}); switching to client HLS prefetch")
                         activeAiSubtitleJobId = null
                         startAiClientHlsPrefetch(
@@ -181,6 +204,7 @@ internal fun PlayerRuntimeController.startAiVietnameseSubtitle(sourceLangCode: S
                             mediaKey = mediaKey,
                             streamUrl = streamUrl,
                             headers = streamHeaders,
+                            audioStreamIndex = audioIdx,
                             reasonPrefix = "Tải trước HLS • "
                         )
                         return@launch
@@ -215,19 +239,18 @@ internal fun PlayerRuntimeController.startAiVietnameseSubtitle(sourceLangCode: S
                     )
                 }
 
-                val pollDelayMs = if (
-                    !appliedInitialChunk &&
-                    (SystemClock.elapsedRealtime() - startedAtMs) < AI_SUB_FAST_POLL_WINDOW_MS
-                ) {
-                    AI_SUB_FAST_POLL_INTERVAL_MS
-                } else {
-                    AI_SUB_POLL_INTERVAL_MS
-                }
-                delay(pollDelayMs)
-                val pollRes = aiSubtitleClient.getJobStatus(baseUrl, ttsPrefs.vieNeuApiKey, status.jobId)
+                delay(if (!appliedInitialChunk) AI_SUB_FAST_POLL_INTERVAL_MS else AI_SUB_POLL_INTERVAL_MS)
+                val pollRes = aiSubtitleClient.getJobStatus(
+                    serverUrl = baseUrl,
+                    apiKey = ttsPrefs.vieNeuApiKey,
+                    jobId = status.jobId,
+                    sinceRev = lastRevision,
+                    waitMs = AI_SUB_LONG_POLL_WAIT_MS,
+                    includeSrt = true
+                )
                 status = pollRes.getOrElse { err ->
                     Log.w(PlayerRuntimeController.TAG, "TinyASR poll failed: ${err.message}")
-                    delay(AI_SUB_POLL_INTERVAL_MS)
+                    delay(1_000L)
                     status
                 }
             }
@@ -252,6 +275,7 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
     mediaKey: String,
     streamUrl: String,
     headers: Map<String, String>,
+    audioStreamIndex: Int = 0,
     reasonPrefix: String = ""
 ) {
     val ttsPrefs = ttsPreferences.current
@@ -273,15 +297,16 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
 
     if (hlsManifest != null) {
         val activeBaseUri = hlsManifest.mediaPlaylist.baseUri.orEmpty()
-        val preferredUrls = AiSubtitleClientHlsPrefetcher
-            .pickPreferredUrlsFromMultivariant(hlsManifest.multivariantPlaylist)
-            .filter { it.isNotBlank() && it != activeBaseUri }
-        for (candUrl in preferredUrls) {
-            val candPlan = aiSubtitleHlsPrefetcher.resolveVodHls(candUrl, headers).getOrNull()
+        val audioOnlyUrl = AiSubtitleClientHlsPrefetcher
+            .pickAudioOnlyUrlFromMultivariant(hlsManifest.multivariantPlaylist)
+            ?.takeIf { it.isNotBlank() && it != activeBaseUri }
+        if (audioOnlyUrl != null) {
+            val candPlan = aiSubtitleHlsPrefetcher
+                .resolveVodHls(audioOnlyUrl, headers, readTimeoutSec = 3L)
+                .getOrNull()
             if (candPlan != null) {
                 plan = candPlan
-                planSource = "exo-multivariant"
-                break
+                planSource = "exo-audio"
             }
         }
         if (plan == null) {
@@ -345,18 +370,24 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
     }
 
     val doneIndices = HashSet<Int>()
-    val mapCache = HashMap<String, ByteArray>()
-    val keyCache = HashMap<String, ByteArray>()
+    val mapCache = ConcurrentHashMap<String, ByteArray>()
+    val keyCache = ConcurrentHashMap<String, ByteArray>()
+    val appCacheDir = runCatching { context.cacheDir }.getOrNull()
     var accumulatedCues = emptyList<SubtitleSyncCue>()
     var activeLang = sourceLangCode
     var appliedInitial = false
     var consecutiveErrors = 0
     var readyFromSec: Double? = null
     var readyToSec: Double? = null
+    var prefetchedNext: Pair<List<Int>, Deferred<Result<com.nuvio.tv.core.tts.DownloadedMediaChunk>>>? = null
 
     try {
         while (kotlinx.coroutines.currentCoroutineContext().isActive && aiSubtitleClientPrefetchActive) {
             val seekTargetMs = aiSubtitlePrefetchSeekMs.getAndSet(-1L)
+            if (seekTargetMs >= 0L) {
+                prefetchedNext?.second?.cancel()
+                prefetchedNext = null
+            }
             val playPosSec = (
                 if (seekTargetMs >= 0L) seekTargetMs
                 else (currentPlaybackPositionMs()?.coerceAtLeast(0L) ?: 0L)
@@ -374,14 +405,36 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
             }
 
             val targetSec = if (!appliedInitial) AI_PREFETCH_OPENING_SEC else AI_PREFETCH_CHUNK_SEC
+            val maxSegs = if (!appliedInitial) 3 else 6
             val nextSegs = AiSubtitleClientHlsPrefetcher.selectNextChunkSegments(
                 segments = plan.segments,
                 startIndex = curSegIdx,
                 doneIndices = doneIndices,
-                targetSec = targetSec
+                targetSec = targetSec,
+                maxSegments = maxSegs
             )
             if (nextSegs.isEmpty()) {
                 val langLabel = AiSubtitleSourceLang.fromCode(activeLang).label
+                if (doneIndices.size == plan.segments.size && accumulatedCues.size >= 20 && consecutiveErrors == 0) {
+                    val cuesSnapshot = accumulatedCues.toList()
+                    val prefsNow = ttsPreferences.current
+                    val langSnapshot = activeLang
+                    scope.launch {
+                        val saved = aiSubtitleClient.saveSharedCache(
+                            serverUrl = prefsNow.vieNeuServerUrl,
+                            apiKey = prefsNow.vieNeuApiKey,
+                            mediaKey = mediaKey,
+                            title = movieTitle,
+                            sourceLang = langSnapshot,
+                            audioStreamIndex = audioStreamIndex,
+                            cues = cuesSnapshot,
+                            complete = true
+                        ).getOrDefault(false)
+                        if (saved) {
+                            Log.i(PlayerRuntimeController.TAG, "Saved Tier 2 shared cache (${cuesSnapshot.size} cues)")
+                        }
+                    }
+                }
                 _uiState.update {
                     it.copy(
                         aiSubtitleActive = appliedInitial,
@@ -398,13 +451,24 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
                 continue
             }
 
-            val downloaded = aiSubtitleHlsPrefetcher.downloadChunkPayload(
-                plan = plan,
-                chunkSegs = nextSegs,
-                headers = headers,
-                mapCache = mapCache,
-                keyCache = keyCache
-            ).getOrElse { err ->
+            val nextIds = nextSegs.map { it.index }
+            val downloadRes = if (prefetchedNext?.first == nextIds) {
+                val def = prefetchedNext!!.second
+                prefetchedNext = null
+                def.await()
+            } else {
+                prefetchedNext?.second?.cancel()
+                prefetchedNext = null
+                aiSubtitleHlsPrefetcher.downloadChunkPayload(
+                    plan = plan,
+                    chunkSegs = nextSegs,
+                    headers = headers,
+                    mapCache = mapCache,
+                    keyCache = keyCache,
+                    cacheDir = appCacheDir
+                )
+            }
+            val downloaded = downloadRes.getOrElse { err ->
                 consecutiveErrors++
                 Log.w(PlayerRuntimeController.TAG, "HLS prefetch download failed ($consecutiveErrors/$AI_PREFETCH_MAX_ERRORS): ${err.message}")
                 if (consecutiveErrors >= AI_PREFETCH_MAX_ERRORS) {
@@ -419,6 +483,35 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
                 }
                 delay(1_000L)
                 continue
+            }
+
+            // Pipeline download of chunk N+1 in parallel while VPS decodes/translates chunk N
+            val speculativeDone = HashSet<Int>(doneIndices.size + downloaded.segments.size).apply {
+                addAll(doneIndices)
+                downloaded.segments.forEach { add(it.index) }
+            }
+            val upcomingSegs = AiSubtitleClientHlsPrefetcher.selectNextChunkSegments(
+                segments = plan.segments,
+                startIndex = curSegIdx,
+                doneIndices = speculativeDone,
+                targetSec = AI_PREFETCH_CHUNK_SEC,
+                maxSegments = 6
+            )
+            if (upcomingSegs.isNotEmpty() && (upcomingSegs.first().startSec - playPosSec) < AI_PREFETCH_LOOKAHEAD_SEC) {
+                val upcomingIds = upcomingSegs.map { it.index }
+                if (prefetchedNext?.first != upcomingIds) {
+                    prefetchedNext?.second?.cancel()
+                    prefetchedNext = upcomingIds to scope.async(Dispatchers.IO) {
+                        aiSubtitleHlsPrefetcher.downloadChunkPayload(
+                            plan = plan,
+                            chunkSegs = upcomingSegs,
+                            headers = headers,
+                            mapCache = mapCache,
+                            keyCache = keyCache,
+                            cacheDir = appCacheDir
+                        )
+                    }
+                }
             }
 
             val chunkStartSec = downloaded.segments.first().startSec
@@ -496,6 +589,8 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
             }
         }
     } finally {
+        prefetchedNext?.second?.cancel()
+        prefetchedNext = null
         aiSubtitleClientPrefetchActive = false
         aiSubtitlePrefetchSeekMs.set(-1L)
     }
