@@ -1012,4 +1012,52 @@ class TtsVoiceCatalogAndProcessorTest {
         assertTrue(parsed.cacheMiss)
         assertEquals("1\n00:00:01,000 --> 00:00:02,000\nXin chào", parsed.inlineSrt)
     }
+
+    @Test
+    fun tier2StoryboardHelpersAndMultipartRequestBodyWork() {
+        assertEquals("00:00:00", AiSubtitleClientHlsPrefetcher.formatStoryboardClock(0.0))
+        assertEquals("00:05:12", AiSubtitleClientHlsPrefetcher.formatStoryboardClock(312.7))
+        assertEquals("01:01:05", AiSubtitleClientHlsPrefetcher.formatStoryboardClock(3665.0))
+
+        // Opening slice: never capture storyboard (0ms overhead)
+        assertFalse(AiSubtitleClientHlsPrefetcher.shouldCaptureTier2Storyboard(false, 0.0, null))
+        // First regular chunk anchors storyboard
+        assertTrue(AiSubtitleClientHlsPrefetcher.shouldCaptureTier2Storyboard(true, 6.0, null))
+        // Sparse cadence: skip +26s, capture at >= +55s or on seek
+        assertFalse(AiSubtitleClientHlsPrefetcher.shouldCaptureTier2Storyboard(true, 32.0, 6.0))
+        assertTrue(AiSubtitleClientHlsPrefetcher.shouldCaptureTier2Storyboard(true, 61.0, 6.0))
+        assertTrue(AiSubtitleClientHlsPrefetcher.shouldCaptureTier2Storyboard(true, 120.0, 300.0))
+
+        // Request body: raw octet-stream when no storyboard; multipart when valid JPEG provided
+        val audio = ByteArray(2048) { 0x47 }
+        val rawBody = AiSubtitleVpsClient.buildMediaChunkRequestBody(audio, "m4a", null)
+        assertEquals("application/octet-stream", rawBody.contentType()?.toString())
+
+        val fakeJpeg = ByteArray(1500) { 0x11 }.apply {
+            this[0] = 0xFF.toByte()
+            this[1] = 0xD8.toByte()
+        }
+        val mpBody = AiSubtitleVpsClient.buildMediaChunkRequestBody(audio, "m4a", fakeJpeg)
+        assertTrue(mpBody is okhttp3.MultipartBody)
+        val mp = mpBody as okhttp3.MultipartBody
+        assertEquals(2, mp.parts.size)
+        val disp0 = mp.parts[0].headers?.get("Content-Disposition").orEmpty()
+        val disp1 = mp.parts[1].headers?.get("Content-Disposition").orEmpty()
+        assertTrue(disp0.contains("name=\"audio\""))
+        assertTrue(disp1.contains("name=\"storyboard\""))
+
+        // pickLowestVideoVariant ignores separate audio renditions and selects lowest bandwidth video
+        val master = listOf(
+            "#EXTM3U",
+            """#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",DEFAULT=YES,URI="audio.m3u8"""",
+            """#EXT-X-STREAM-INF:BANDWIDTH=3000000,AUDIO="aud"""",
+            "1080p.m3u8",
+            """#EXT-X-STREAM-INF:BANDWIDTH=600000,AUDIO="aud"""",
+            "360p.m3u8"
+        )
+        assertEquals("https://cdn.example.com/v/360p.m3u8", AiSubtitleClientHlsPrefetcher.pickLowestVideoVariant(master, "https://cdn.example.com/v/master.m3u8"))
+        val (pickedUrl, isAudioOnly) = AiSubtitleClientHlsPrefetcher.pickMasterVariantWithKind(master, "https://cdn.example.com/v/master.m3u8")
+        assertEquals("https://cdn.example.com/v/audio.m3u8", pickedUrl)
+        assertTrue(isAudioOnly)
+    }
 }

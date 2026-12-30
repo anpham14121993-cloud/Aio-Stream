@@ -293,6 +293,7 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
 
     val hlsManifest = _exoPlayer?.currentManifest as? HlsManifest
     var plan: com.nuvio.tv.core.tts.ParsedVodHls? = null
+    var videoPlan: com.nuvio.tv.core.tts.ParsedVodHls? = null
     var planSource = "http"
 
     if (hlsManifest != null) {
@@ -305,8 +306,20 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
                 .resolveVodHls(audioOnlyUrl, headers, readTimeoutSec = 3L)
                 .getOrNull()
             if (candPlan != null) {
-                plan = candPlan
+                plan = candPlan.copy(isAudioOnly = true)
                 planSource = "exo-audio"
+                val lowVideoUrl = AiSubtitleClientHlsPrefetcher
+                    .pickLowestVideoUrlFromMultivariant(hlsManifest.multivariantPlaylist)
+                    ?.takeIf { it.isNotBlank() }
+                videoPlan = (
+                    if (lowVideoUrl != null && lowVideoUrl != activeBaseUri) {
+                        aiSubtitleHlsPrefetcher
+                            .resolveVodHls(lowVideoUrl, headers, readTimeoutSec = 3L, preferVideoOnly = true)
+                            .getOrNull()
+                    } else {
+                        null
+                    }
+                    ) ?: AiSubtitleClientHlsPrefetcher.extractParsedVodHlsFromMediaPlaylist(hlsManifest.mediaPlaylist)
             }
         }
         if (plan == null) {
@@ -321,6 +334,11 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
     if (plan == null) {
         plan = aiSubtitleHlsPrefetcher.resolveVodHls(streamUrl, headers).getOrNull()
         planSource = "http"
+        if (plan != null && plan.isAudioOnly) {
+            videoPlan = aiSubtitleHlsPrefetcher
+                .resolveVodHls(streamUrl, headers, readTimeoutSec = 3L, preferVideoOnly = true)
+                .getOrNull()
+        }
     }
 
     if (plan == null) {
@@ -372,6 +390,8 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
     val doneIndices = HashSet<Int>()
     val mapCache = ConcurrentHashMap<String, ByteArray>()
     val keyCache = ConcurrentHashMap<String, ByteArray>()
+    val videoMapCache = ConcurrentHashMap<String, ByteArray>()
+    val videoKeyCache = ConcurrentHashMap<String, ByteArray>()
     val appCacheDir = runCatching { context.cacheDir }.getOrNull()
     var accumulatedCues = emptyList<SubtitleSyncCue>()
     var activeLang = sourceLangCode
@@ -379,6 +399,7 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
     var consecutiveErrors = 0
     var readyFromSec: Double? = null
     var readyToSec: Double? = null
+    var lastStoryboardSec: Double? = null
     var prefetchedNext: Pair<List<Int>, Deferred<Result<com.nuvio.tv.core.tts.DownloadedMediaChunk>>>? = null
 
     try {
@@ -452,6 +473,11 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
             }
 
             val nextIds = nextSegs.map { it.index }
+            val wantSbNow = AiSubtitleClientHlsPrefetcher.shouldCaptureTier2Storyboard(
+                appliedInitial = appliedInitial,
+                chunkStartSec = nextSegs.first().startSec,
+                lastStoryboardSec = lastStoryboardSec
+            )
             val downloadRes = if (prefetchedNext?.first == nextIds) {
                 val def = prefetchedNext!!.second
                 prefetchedNext = null
@@ -465,7 +491,11 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
                     headers = headers,
                     mapCache = mapCache,
                     keyCache = keyCache,
-                    cacheDir = appCacheDir
+                    cacheDir = appCacheDir,
+                    captureStoryboard = wantSbNow,
+                    videoPlan = videoPlan,
+                    videoMapCache = videoMapCache,
+                    videoKeyCache = videoKeyCache
                 )
             }
             val downloaded = downloadRes.getOrElse { err ->
@@ -501,6 +531,13 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
                 val upcomingIds = upcomingSegs.map { it.index }
                 if (prefetchedNext?.first != upcomingIds) {
                     prefetchedNext?.second?.cancel()
+                    val chunkStartForSpec = downloaded.segments.first().startSec
+                    val specLastSbSec = if (downloaded.storyboardJpeg != null) chunkStartForSpec else lastStoryboardSec
+                    val upcomingWantSb = AiSubtitleClientHlsPrefetcher.shouldCaptureTier2Storyboard(
+                        appliedInitial = true,
+                        chunkStartSec = upcomingSegs.first().startSec,
+                        lastStoryboardSec = specLastSbSec
+                    )
                     prefetchedNext = upcomingIds to scope.async(Dispatchers.IO) {
                         aiSubtitleHlsPrefetcher.downloadChunkPayload(
                             plan = plan,
@@ -508,7 +545,11 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
                             headers = headers,
                             mapCache = mapCache,
                             keyCache = keyCache,
-                            cacheDir = appCacheDir
+                            cacheDir = appCacheDir,
+                            captureStoryboard = upcomingWantSb,
+                            videoPlan = videoPlan,
+                            videoMapCache = videoMapCache,
+                            videoKeyCache = videoKeyCache
                         )
                     }
                 }
@@ -526,7 +567,8 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
                 startSec = chunkStartSec,
                 title = movieTitle,
                 mediaKey = mediaKey,
-                isOpening = !appliedInitial
+                isOpening = !appliedInitial,
+                storyboardJpeg = downloaded.storyboardJpeg
             )
             val data = res.getOrElse { err ->
                 consecutiveErrors++
@@ -546,6 +588,9 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
             }
 
             consecutiveErrors = 0
+            if (downloaded.storyboardJpeg != null) {
+                lastStoryboardSec = chunkStartSec
+            }
             for (seg in downloaded.segments) {
                 doneIndices.add(seg.index)
             }

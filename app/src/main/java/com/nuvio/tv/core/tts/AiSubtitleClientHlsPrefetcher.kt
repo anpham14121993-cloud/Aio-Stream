@@ -1,9 +1,18 @@
 package com.nuvio.tv.core.tts
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Typeface
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
+import android.os.Build
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
@@ -27,6 +36,7 @@ import java.io.File
 import java.io.IOException
 import java.net.URI
 import java.nio.ByteBuffer
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -34,6 +44,7 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlin.coroutines.resume
+import kotlin.math.abs
 
 data class HlsSegment(
     val index: Int,
@@ -52,13 +63,15 @@ data class ParsedVodHls(
     val mediaSequence: Long,
     val segments: List<HlsSegment>,
     val totalDurationSec: Double,
-    val isFmp4: Boolean
+    val isFmp4: Boolean,
+    val isAudioOnly: Boolean = false
 )
 
 data class DownloadedMediaChunk(
     val bytes: ByteArray,
     val ext: String,
-    val segments: List<HlsSegment>
+    val segments: List<HlsSegment>,
+    val storyboardJpeg: ByteArray? = null
 )
 
 /**
@@ -83,7 +96,8 @@ class AiSubtitleClientHlsPrefetcher {
         streamUrl: String,
         headers: Map<String, String>,
         maxDepth: Int = 2,
-        readTimeoutSec: Long = 25L
+        readTimeoutSec: Long = 25L,
+        preferVideoOnly: Boolean = false
     ): Result<ParsedVodHls> = withContext(Dispatchers.IO) {
         if (maxDepth < 0 || streamUrl.isBlank()) {
             return@withContext Result.failure(IOException("URL HLS không hợp lệ"))
@@ -98,6 +112,7 @@ class AiSubtitleClientHlsPrefetcher {
         }
         var currentUrl = streamUrl.trim()
         var depth = 0
+        var pickedAudioOnly = false
         while (depth <= maxDepth) {
             val resp = fetchBytes(currentUrl, headers, null, client).getOrElse { return@withContext Result.failure(it) }
             val finalUrl = resp.first
@@ -111,15 +126,20 @@ class AiSubtitleClientHlsPrefetcher {
                 if (depth >= maxDepth) {
                     return@withContext Result.failure(IOException("Master HLS lồng quá sâu"))
                 }
-                val nextUrl = pickMasterVariant(lines, finalUrl)
-                    ?: return@withContext Result.failure(IOException("Không tìm thấy biến thể audio/video trong master HLS"))
+                val nextUrl = if (preferVideoOnly) {
+                    pickLowestVideoVariant(lines, finalUrl)
+                } else {
+                    val (url, isAudio) = pickMasterVariantWithKind(lines, finalUrl)
+                    if (isAudio) pickedAudioOnly = true
+                    url
+                } ?: return@withContext Result.failure(IOException("Không tìm thấy biến thể audio/video trong master HLS"))
                 currentUrl = nextUrl
                 depth++
                 continue
             }
             val parsed = parseVodMediaPlaylist(lines, finalUrl)
                 ?: return@withContext Result.failure(IOException("Nguồn HLS trực tiếp (live) hoặc thiếu segment VOD"))
-            return@withContext Result.success(parsed)
+            return@withContext Result.success(parsed.copy(isAudioOnly = if (preferVideoOnly) false else pickedAudioOnly))
         }
         Result.failure(IOException("Không giải được playlist VOD HLS"))
     }
@@ -131,7 +151,11 @@ class AiSubtitleClientHlsPrefetcher {
         mapCache: MutableMap<String, ByteArray>,
         keyCache: MutableMap<String, ByteArray>,
         cacheDir: File? = null,
-        stripVideo: Boolean = true
+        stripVideo: Boolean = true,
+        captureStoryboard: Boolean = false,
+        videoPlan: ParsedVodHls? = null,
+        videoMapCache: MutableMap<String, ByteArray>? = null,
+        videoKeyCache: MutableMap<String, ByteArray>? = null
     ): Result<DownloadedMediaChunk> = withContext(Dispatchers.IO) {
         if (chunkSegs.isEmpty()) {
             return@withContext Result.failure(IOException("Danh sách segment rỗng"))
@@ -213,12 +237,111 @@ class AiSubtitleClientHlsPrefetcher {
         }
         val rawBytes = out.toByteArray()
         val rawExt = if (isFmp4) "mp4" else "ts"
+        val chunkStartSec = included.first().startSec
+        val chunkDurSec = included.sumOf { it.durationSec }.coerceAtLeast(1.0)
+        val sbJpeg = if (captureStoryboard) {
+            if (!plan.isAudioOnly) {
+                extractStoryboardJpeg(rawBytes, rawExt, chunkStartSec, chunkDurSec, cacheDir)
+            } else if (videoPlan != null && videoMapCache != null && videoKeyCache != null) {
+                captureSparseVideoStoryboard(
+                    videoPlan = videoPlan,
+                    chunkStartSec = chunkStartSec,
+                    chunkDurationSec = chunkDurSec,
+                    headers = headers,
+                    videoMapCache = videoMapCache,
+                    videoKeyCache = videoKeyCache,
+                    cacheDir = cacheDir
+                )
+            } else {
+                null
+            }
+        } else {
+            null
+        }
         val (finalBytes, finalExt) = if (stripVideo) {
             stripVideoIfHelpful(rawBytes, rawExt, cacheDir)
         } else {
             rawBytes to rawExt
         }
-        Result.success(DownloadedMediaChunk(bytes = finalBytes, ext = finalExt, segments = included))
+        Result.success(
+            DownloadedMediaChunk(
+                bytes = finalBytes,
+                ext = finalExt,
+                segments = included,
+                storyboardJpeg = sbJpeg
+            )
+        )
+    }
+
+    suspend fun captureSparseVideoStoryboard(
+        videoPlan: ParsedVodHls,
+        chunkStartSec: Double,
+        chunkDurationSec: Double,
+        headers: Map<String, String>,
+        videoMapCache: MutableMap<String, ByteArray>,
+        videoKeyCache: MutableMap<String, ByteArray>,
+        cacheDir: File?
+    ): ByteArray? = withContext(Dispatchers.IO) {
+        if (cacheDir == null || videoPlan.segments.isEmpty()) return@withContext null
+        runCatching {
+            val t1 = chunkStartSec + 1.0
+            val t2 = chunkStartSec + (chunkDurationSec * 0.55)
+            val idx1 = videoPlan.segments.indexOfFirst { (it.startSec + it.durationSec) > t1 }
+                .takeIf { it >= 0 } ?: return@runCatching null
+            val idx2 = videoPlan.segments.indexOfFirst { (it.startSec + it.durationSec) > t2 }
+                .takeIf { it >= 0 } ?: idx1
+            val picked = ArrayList<HlsSegment>(2)
+            picked.add(videoPlan.segments[idx1])
+            if (idx2 != idx1 && videoPlan.segments[idx2].mapUrl == videoPlan.segments[idx1].mapUrl) {
+                picked.add(videoPlan.segments[idx2])
+            }
+            val mapUrl = picked[0].mapUrl
+            val isFmp4 = videoPlan.isFmp4 || !mapUrl.isNullOrBlank()
+            val out = ByteArrayOutputStream(512 * 1024)
+            if (isFmp4 && !mapUrl.isNullOrBlank()) {
+                val initBytes = videoMapCache[mapUrl] ?: run {
+                    val fetched = fetchBytes(mapUrl, headers, null).getOrNull() ?: return@runCatching null
+                    val clean = unwrapDisguisedSegment(fetched.second, isFmp4 = true)
+                    videoMapCache[mapUrl] = clean
+                    clean
+                }
+                if (initBytes.size > MAX_VIDEO_SB_BYTES) return@runCatching null
+                out.write(initBytes)
+            }
+            val usedSegs = ArrayList<HlsSegment>(2)
+            for (seg in picked) {
+                if (seg.keyMethod.equals("AES-128", ignoreCase = true) && !seg.keyUrl.isNullOrBlank()) {
+                    if (!videoKeyCache.containsKey(seg.keyUrl)) {
+                        val kf = fetchBytes(seg.keyUrl, headers, null).getOrNull() ?: return@runCatching null
+                        videoKeyCache[seg.keyUrl] = kf.second
+                    }
+                }
+                val fetched = fetchBytes(seg.url, headers, seg.byteRange).getOrNull() ?: break
+                var segBytes = fetched.second
+                if (seg.keyMethod.equals("AES-128", ignoreCase = true) && !seg.keyUrl.isNullOrBlank()) {
+                    segBytes = decryptAes128IfNeeded(
+                        bytes = segBytes,
+                        keyBytes = videoKeyCache[seg.keyUrl],
+                        ivHex = seg.keyIvHex,
+                        seqNum = videoPlan.mediaSequence + seg.index
+                    )
+                }
+                segBytes = unwrapDisguisedSegment(segBytes, isFmp4 = isFmp4)
+                if (out.size() + segBytes.size > MAX_VIDEO_SB_BYTES) break
+                out.write(segBytes)
+                usedSegs.add(seg)
+            }
+            if (usedSegs.isEmpty() || out.size() < 4096) return@runCatching null
+            val sbStart = usedSegs.first().startSec
+            val sbDur = usedSegs.sumOf { it.durationSec }.coerceAtLeast(1.0)
+            extractStoryboardJpeg(
+                mediaBytes = out.toByteArray(),
+                ext = if (isFmp4) "mp4" else "ts",
+                chunkStartSec = sbStart,
+                chunkDurationSec = sbDur,
+                cacheDir = cacheDir
+            )
+        }.getOrNull()
     }
 
     private suspend fun fetchBytes(
@@ -275,6 +398,10 @@ class AiSubtitleClientHlsPrefetcher {
     companion object {
         internal const val MAX_CHUNK_BYTES = 16 * 1024 * 1024
         internal const val BLOCKED_HOST_TTL_MS = 30L * 60L * 1000L
+        internal const val STORYBOARD_INTERVAL_SEC = 55.0
+        private const val MAX_VIDEO_SB_BYTES = 3 * 1024 * 1024
+        private const val SB_CELL_W = 256
+        private const val SB_CELL_H = 144
         private const val TS_PACKET_SIZE = 188
         private val TS_AUDIO_STREAM_TYPES = setOf(0x03, 0x04, 0x0F, 0x11, 0x81, 0x87)
         private val blockedHostExpiryMs = ConcurrentHashMap<String, Long>()
@@ -597,24 +724,161 @@ class AiSubtitleClientHlsPrefetcher {
             return out
         }
 
-        internal fun pickMasterVariant(lines: List<String>, baseUrl: String): String? {
-            var audioDefault: String? = null
-            var audioAny: String? = null
-            for (line in lines) {
-                if (line.startsWith("#EXT-X-MEDIA:") && line.contains("TYPE=AUDIO", ignoreCase = true)) {
-                    val uri = URI_ATTR_REGEX.find(line)?.groupValues?.getOrNull(1) ?: continue
-                    val resolved = resolveUrl(baseUrl, uri)
-                    if (line.contains("DEFAULT=YES", ignoreCase = true)) {
-                        audioDefault = resolved
-                        break
-                    }
-                    if (audioAny == null) audioAny = resolved
-                }
-            }
-            if (audioDefault != null || audioAny != null) {
-                return audioDefault ?: audioAny
-            }
+        internal fun formatStoryboardClock(sec: Double): String {
+            val total = sec.coerceAtLeast(0.0).toLong()
+            val h = total / 3600L
+            val m = (total % 3600L) / 60L
+            val s = total % 60L
+            return String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
+        }
 
+        internal fun shouldCaptureTier2Storyboard(
+            appliedInitial: Boolean,
+            chunkStartSec: Double,
+            lastStoryboardSec: Double?,
+            intervalSec: Double = STORYBOARD_INTERVAL_SEC
+        ): Boolean {
+            if (!appliedInitial) return false
+            if (lastStoryboardSec == null) return true
+            return abs(chunkStartSec - lastStoryboardSec) >= intervalSec
+        }
+
+        internal fun extractStoryboardJpeg(
+            mediaBytes: ByteArray,
+            ext: String,
+            chunkStartSec: Double,
+            chunkDurationSec: Double,
+            cacheDir: File?
+        ): ByteArray? {
+            if (cacheDir == null || mediaBytes.size < 4096) return null
+            val uid = UUID.randomUUID().toString().replace("-", "").take(12)
+            val safeExt = ext.trim().lowercase().ifBlank { "ts" }
+            val tempFile = File(cacheDir, "ai_sb_$uid.$safeExt")
+            var retriever: MediaMetadataRetriever? = null
+            var gridBitmap: Bitmap? = null
+            return try {
+                tempFile.writeBytes(mediaBytes)
+                val mmr = MediaMetadataRetriever()
+                retriever = mmr
+                mmr.setDataSource(tempFile.absolutePath)
+                val durMs = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull()
+                    ?.takeIf { it > 0L }
+                    ?: (chunkDurationSec * 1000.0).toLong().coerceAtLeast(1000L)
+                val baseUs = (chunkStartSec * 1_000_000.0).toLong().coerceAtLeast(0L)
+                val fracs = doubleArrayOf(0.10, 0.35, 0.65, 0.90)
+
+                fun grabFrame(timeUs: Long): Bitmap? {
+                    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        runCatching {
+                            mmr.getScaledFrameAtTime(
+                                timeUs,
+                                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                SB_CELL_W,
+                                SB_CELL_H
+                            )
+                        }.getOrNull()
+                    } else {
+                        runCatching {
+                            mmr.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        }.getOrNull()
+                    }
+                }
+
+                val outW = SB_CELL_W * 2
+                val outH = SB_CELL_H * 2
+                val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.RGB_565)
+                gridBitmap = bmp
+                val canvas = Canvas(bmp)
+                canvas.drawColor(Color.BLACK)
+
+                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(170, 0, 0, 0)
+                    style = Paint.Style.FILL
+                }
+                val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    textSize = 15f
+                    typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                }
+                val imgPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+                val fm = textPaint.fontMetrics
+                var decodedCount = 0
+
+                for (slot in fracs.indices) {
+                    val offsetMs = (durMs * fracs[slot]).toLong().coerceIn(0L, maxOf(0L, durMs - 100L))
+                    val localUs = offsetMs * 1000L
+                    var frame = grabFrame(localUs)
+                        ?: if (baseUs > 0L) grabFrame(baseUs + localUs) else null
+                    if (frame == null && slot == 0) {
+                        frame = grabFrame(-1L)
+                    }
+                    if (frame == null) continue
+                    val col = slot % 2
+                    val row = slot / 2
+                    val cellLeft = col * SB_CELL_W
+                    val cellTop = row * SB_CELL_H
+                    try {
+                        val srcW = frame.width.coerceAtLeast(1)
+                        val srcH = frame.height.coerceAtLeast(1)
+                        val scale = minOf(SB_CELL_W.toFloat() / srcW, SB_CELL_H.toFloat() / srcH)
+                        val drawW = (srcW * scale).toInt().coerceAtLeast(1)
+                        val drawH = (srcH * scale).toInt().coerceAtLeast(1)
+                        val dstLeft = cellLeft + (SB_CELL_W - drawW) / 2
+                        val dstTop = cellTop + (SB_CELL_H - drawH) / 2
+                        canvas.drawBitmap(
+                            frame,
+                            Rect(0, 0, srcW, srcH),
+                            Rect(dstLeft, dstTop, dstLeft + drawW, dstTop + drawH),
+                            imgPaint
+                        )
+                        val label = formatStoryboardClock(chunkStartSec + (offsetMs / 1000.0))
+                        val tw = textPaint.measureText(label)
+                        val padX = 5f
+                        val padY = 3f
+                        val rect = RectF(
+                            cellLeft + 4f,
+                            cellTop + 4f,
+                            cellLeft + 4f + tw + padX * 2f,
+                            cellTop + 4f + (fm.descent - fm.ascent) + padY * 2f
+                        )
+                        canvas.drawRoundRect(rect, 3f, 3f, bgPaint)
+                        canvas.drawText(label, rect.left + padX, rect.top + padY - fm.ascent, textPaint)
+                        decodedCount++
+                    } finally {
+                        runCatching { frame.recycle() }
+                    }
+                }
+                if (decodedCount == 0) return null
+                val bos = ByteArrayOutputStream(32 * 1024)
+                val ok = bmp.compress(Bitmap.CompressFormat.JPEG, 68, bos)
+                if (!ok) return null
+                val jpeg = bos.toByteArray()
+                if (jpeg.size in 1024..220_000 && jpeg[0] == 0xFF.toByte() && jpeg[1] == 0xD8.toByte()) {
+                    jpeg
+                } else {
+                    null
+                }
+            } catch (_: Throwable) {
+                null
+            } finally {
+                runCatching { gridBitmap?.recycle() }
+                runCatching { retriever?.release() }
+                runCatching { tempFile.delete() }
+            }
+        }
+
+        @OptIn(UnstableApi::class)
+        internal fun pickLowestVideoUrlFromMultivariant(mvp: HlsMultivariantPlaylist?): String? {
+            if (mvp == null) return null
+            val valid = mvp.variants.filter { it.url != null }
+            if (valid.isEmpty()) return null
+            val lowest = valid.filter { it.format.bitrate > 0 }.minByOrNull { it.format.bitrate }
+                ?: valid.first()
+            return lowest.url.toString()
+        }
+
+        internal fun pickLowestVideoVariant(lines: List<String>, baseUrl: String): String? {
             var bestUrl: String? = null
             var bestBw = Long.MAX_VALUE
             var i = 0
@@ -637,6 +901,30 @@ class AiSubtitleClientHlsPrefetcher {
                 i++
             }
             return bestUrl
+        }
+
+        internal fun pickMasterVariantWithKind(lines: List<String>, baseUrl: String): Pair<String?, Boolean> {
+            var audioDefault: String? = null
+            var audioAny: String? = null
+            for (line in lines) {
+                if (line.startsWith("#EXT-X-MEDIA:") && line.contains("TYPE=AUDIO", ignoreCase = true)) {
+                    val uri = URI_ATTR_REGEX.find(line)?.groupValues?.getOrNull(1) ?: continue
+                    val resolved = resolveUrl(baseUrl, uri)
+                    if (line.contains("DEFAULT=YES", ignoreCase = true)) {
+                        audioDefault = resolved
+                        break
+                    }
+                    if (audioAny == null) audioAny = resolved
+                }
+            }
+            if (audioDefault != null || audioAny != null) {
+                return (audioDefault ?: audioAny) to true
+            }
+            return pickLowestVideoVariant(lines, baseUrl) to false
+        }
+
+        internal fun pickMasterVariant(lines: List<String>, baseUrl: String): String? {
+            return pickMasterVariantWithKind(lines, baseUrl).first
         }
 
         internal fun parseVodMediaPlaylist(lines: List<String>, baseUrl: String): ParsedVodHls? {

@@ -9,8 +9,10 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONObject
@@ -331,7 +333,8 @@ class AiSubtitleVpsClient {
         startSec: Double,
         title: String,
         mediaKey: String,
-        isOpening: Boolean
+        isOpening: Boolean,
+        storyboardJpeg: ByteArray? = null
     ): Result<AiSubtitlePcmChunkResult> = withContext(Dispatchers.IO) {
         val baseUrl = VieNeuVpsTtsEngine.normalizeBaseUrl(serverUrl)
         if (baseUrl.isEmpty()) {
@@ -344,9 +347,10 @@ class AiSubtitleVpsClient {
         val startFormatted = String.format(java.util.Locale.US, "%.3f", startSec.coerceAtLeast(0.0))
         val openingFlag = if (isOpening) "1" else "0"
         val url = "$baseUrl/v1/subtitles/media-chunk?lang=$encLang&target=vi&start_sec=$startFormatted&ext=$encExt&opening=$openingFlag&title=$encTitle&media_key=$encKey"
+        val reqBody = buildMediaChunkRequestBody(mediaBytes, ext, storyboardJpeg)
         val req = Request.Builder()
             .url(url)
-            .post(mediaBytes.toRequestBody(OCTET_STREAM_MEDIA_TYPE))
+            .post(reqBody)
             .header("User-Agent", "AioStream/1.0")
             .apply {
                 val key = apiKey.trim()
@@ -393,6 +397,31 @@ class AiSubtitleVpsClient {
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val OCTET_STREAM_MEDIA_TYPE = "application/octet-stream".toMediaType()
+        private val JPEG_MEDIA_TYPE = "image/jpeg".toMediaType()
+
+        internal fun buildMediaChunkRequestBody(
+            mediaBytes: ByteArray,
+            ext: String,
+            storyboardJpeg: ByteArray?
+        ): RequestBody {
+            val safeExt = ext.ifBlank { "ts" }.trim().lowercase().removePrefix(".")
+            if (storyboardJpeg != null && storyboardJpeg.size >= 1024) {
+                return MultipartBody.Builder()
+                    .setType(MultipartBody.FORM)
+                    .addFormDataPart(
+                        "audio",
+                        "chunk.$safeExt",
+                        mediaBytes.toRequestBody(OCTET_STREAM_MEDIA_TYPE)
+                    )
+                    .addFormDataPart(
+                        "storyboard",
+                        "storyboard.jpg",
+                        storyboardJpeg.toRequestBody(JPEG_MEDIA_TYPE)
+                    )
+                    .build()
+            }
+            return mediaBytes.toRequestBody(OCTET_STREAM_MEDIA_TYPE)
+        }
         private val HOP_BY_HOP_HEADERS = setOf(
             "host", "content-length", "connection", "transfer-encoding",
             "upgrade", "keep-alive", "te", "trailer"
