@@ -1,5 +1,8 @@
 package com.nuvio.tv.core.tts
 
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import com.nuvio.tv.ui.screens.player.SubtitleSyncCue
 import com.nuvio.tv.ui.screens.player.TtsSubtitleTextDecoder
 import org.junit.Assert.assertEquals
@@ -811,5 +814,104 @@ class TtsVoiceCatalogAndProcessorTest {
             windowEndMs = 12_000L
         )
         assertEquals(listOf("Cũ giữ lại", "Mới thay thế"), merged.map { it.text })
+    }
+
+    @Test
+    @OptIn(UnstableApi::class)
+    fun hlsPrefetcherExtractsSegmentsFromInMemoryExoMediaPlaylist() {
+        val initSeg = HlsMediaPlaylist.Segment("init.mp4", 0L, 1024L, null, null)
+        val seg0 = HlsMediaPlaylist.Segment(
+            "seg0.m4s",
+            initSeg,
+            "",
+            6_000_000L,
+            0,
+            0L,
+            null,
+            "enc.key",
+            "0x01",
+            64L,
+            2048L,
+            false,
+            emptyList()
+        )
+        val seg1 = HlsMediaPlaylist.Segment(
+            "seg1.m4s",
+            initSeg,
+            "",
+            5_000_000L,
+            0,
+            6_000_000L,
+            null,
+            "enc.key",
+            "0x02",
+            C.LENGTH_UNSET.toLong(),
+            C.LENGTH_UNSET.toLong(),
+            false,
+            emptyList()
+        )
+        val control = HlsMediaPlaylist.ServerControl(C.TIME_UNSET, false, C.TIME_UNSET, C.TIME_UNSET, false)
+        val vodMp = HlsMediaPlaylist(
+            HlsMediaPlaylist.PLAYLIST_TYPE_VOD,
+            "https://cdn.example/hls/index.m3u8",
+            emptyList(),
+            0L,
+            false,
+            0L,
+            false,
+            0,
+            5L,
+            6,
+            6_000_000L,
+            C.TIME_UNSET,
+            false,
+            true,
+            false,
+            null,
+            listOf(seg0, seg1),
+            emptyList(),
+            control,
+            emptyMap(),
+            emptyList()
+        )
+        val parsed = AiSubtitleClientHlsPrefetcher.extractParsedVodHlsFromMediaPlaylist(vodMp)
+        assertNotNull(parsed)
+        assertEquals(5L, parsed!!.mediaSequence)
+        assertEquals(true, parsed.isFmp4)
+        assertEquals(2, parsed.segments.size)
+        assertEquals(11.0, parsed.totalDurationSec, 0.001)
+        assertEquals("https://cdn.example/hls/init.mp4", parsed.segments[0].mapUrl)
+        assertEquals("https://cdn.example/hls/seg0.m4s", parsed.segments[0].url)
+        assertEquals("https://cdn.example/hls/enc.key", parsed.segments[0].keyUrl)
+        assertEquals("AES-128", parsed.segments[0].keyMethod)
+        assertEquals("0x01", parsed.segments[0].keyIvHex)
+        assertEquals(64L to 2048L, parsed.segments[0].byteRange)
+        assertNull(parsed.segments[1].byteRange)
+        assertEquals(6.0, parsed.segments[1].startSec, 0.001)
+
+        val liveMp = HlsMediaPlaylist(
+            HlsMediaPlaylist.PLAYLIST_TYPE_UNKNOWN,
+            "https://cdn.example/live/index.m3u8",
+            emptyList(),
+            0L,
+            false,
+            0L,
+            false,
+            0,
+            1L,
+            6,
+            6_000_000L,
+            C.TIME_UNSET,
+            false,
+            false,
+            false,
+            null,
+            listOf(seg0),
+            emptyList(),
+            control,
+            emptyMap(),
+            emptyList()
+        )
+        assertNull(AiSubtitleClientHlsPrefetcher.extractParsedVodHlsFromMediaPlaylist(liveMp))
     }
 }

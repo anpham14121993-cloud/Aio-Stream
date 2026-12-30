@@ -1,5 +1,9 @@
 package com.nuvio.tv.core.tts
 
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
 import com.nuvio.tv.core.network.IPv4FirstDns
 import com.nuvio.tv.ui.screens.player.SubtitleSyncCue
 import kotlinx.coroutines.Dispatchers
@@ -78,7 +82,7 @@ class AiSubtitleClientHlsPrefetcher {
         while (depth <= maxDepth) {
             val resp = fetchBytes(currentUrl, headers, null).getOrElse { return@withContext Result.failure(it) }
             val finalUrl = resp.first
-            val text = resp.second.toString(Charsets.UTF_8)
+            val text = resp.second.toString(Charsets.UTF_8).removePrefix("\uFEFF")
             val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
             if (lines.isEmpty() || !lines[0].startsWith("#EXTM3U")) {
                 return@withContext Result.failure(IOException("Không phải playlist HLS (#EXTM3U)"))
@@ -227,8 +231,80 @@ class AiSubtitleClientHlsPrefetcher {
         private val METHOD_REGEX = Regex("""METHOD=([A-Z0-9-]+)""", RegexOption.IGNORE_CASE)
         private val IV_REGEX = Regex("""IV=(0[xX][0-9a-fA-F]+)""")
 
-        private fun resolveUrl(baseUrl: String, candidate: String): String {
+        internal fun resolveUrl(baseUrl: String, candidate: String): String {
             return runCatching { URI(baseUrl).resolve(candidate).toString() }.getOrDefault(candidate)
+        }
+
+        @OptIn(UnstableApi::class)
+        internal fun extractParsedVodHlsFromMediaPlaylist(mp: HlsMediaPlaylist): ParsedVodHls? {
+            if ((!mp.hasEndTag && mp.playlistType != HlsMediaPlaylist.PLAYLIST_TYPE_VOD) || mp.segments.isEmpty()) {
+                return null
+            }
+            val baseUri = mp.baseUri.orEmpty()
+            val segments = ArrayList<HlsSegment>(mp.segments.size)
+            for (seg in mp.segments) {
+                val durSec = seg.durationUs / 1_000_000.0
+                if (durSec <= 0.0) continue
+                val mapUrl = seg.initializationSegment?.url
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { resolveUrl(baseUri, it) }
+                val keyUrl = seg.fullSegmentEncryptionKeyUri
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { resolveUrl(baseUri, it) }
+                val byteRange = if (
+                    seg.byteRangeLength != C.LENGTH_UNSET.toLong() &&
+                    seg.byteRangeLength > 0L &&
+                    seg.byteRangeOffset >= 0L
+                ) {
+                    seg.byteRangeOffset to seg.byteRangeLength
+                } else {
+                    null
+                }
+                segments.add(
+                    HlsSegment(
+                        index = segments.size,
+                        startSec = (seg.relativeStartTimeUs / 1_000_000.0).coerceAtLeast(0.0),
+                        durationSec = durSec,
+                        url = resolveUrl(baseUri, seg.url),
+                        mapUrl = mapUrl,
+                        keyUrl = keyUrl,
+                        keyMethod = if (keyUrl != null) "AES-128" else null,
+                        keyIvHex = seg.encryptionIV?.takeIf { it.isNotBlank() },
+                        byteRange = byteRange
+                    )
+                )
+            }
+            if (segments.isEmpty()) return null
+            val totalDurationSec = (mp.durationUs / 1_000_000.0).takeIf { it > 0.0 }
+                ?: segments.sumOf { it.durationSec }
+            val isFmp4 = segments.any { !it.mapUrl.isNullOrBlank() }
+            return ParsedVodHls(
+                mediaUrl = baseUri,
+                mediaSequence = mp.mediaSequence,
+                segments = segments,
+                totalDurationSec = totalDurationSec,
+                isFmp4 = isFmp4
+            )
+        }
+
+        @OptIn(UnstableApi::class)
+        internal fun pickPreferredUrlsFromMultivariant(mvp: HlsMultivariantPlaylist?): List<String> {
+            if (mvp == null) return emptyList()
+            val out = ArrayList<String>(2)
+            val audioCandidates = mvp.audios.filter { it.url != null }
+            val defaultAudio = audioCandidates.firstOrNull { (it.format.selectionFlags and C.SELECTION_FLAG_DEFAULT) != 0 }
+            val chosenAudio = defaultAudio ?: audioCandidates.firstOrNull()
+            if (chosenAudio?.url != null) {
+                out.add(chosenAudio.url.toString())
+            } else if (mvp.variants.size > 1) {
+                val lowestVariant = mvp.variants
+                    .filter { it.url != null && it.format.bitrate > 0 }
+                    .minByOrNull { it.format.bitrate }
+                if (lowestVariant?.url != null) {
+                    out.add(lowestVariant.url.toString())
+                }
+            }
+            return out
         }
 
         internal fun pickMasterVariant(lines: List<String>, baseUrl: String): String? {

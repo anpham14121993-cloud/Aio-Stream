@@ -3,6 +3,8 @@ package com.nuvio.tv.ui.screens.player
 import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.hls.HlsManifest
 import com.nuvio.tv.core.tts.AiSubtitleClientHlsPrefetcher
 import com.nuvio.tv.core.tts.AiSubtitleJobStatus
 import com.nuvio.tv.core.tts.AiSubtitleSourceLang
@@ -243,6 +245,7 @@ internal fun PlayerRuntimeController.startAiVietnameseSubtitle(sourceLangCode: S
     }
 }
 
+@OptIn(UnstableApi::class)
 private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
     sourceLangCode: String,
     movieTitle: String,
@@ -264,8 +267,39 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
         )
     }
 
-    val plan = aiSubtitleHlsPrefetcher.resolveVodHls(streamUrl, headers).getOrElse { err ->
-        Log.w(PlayerRuntimeController.TAG, "Client HLS prefetch unsupported: ${err.message}")
+    val hlsManifest = _exoPlayer?.currentManifest as? HlsManifest
+    var plan: com.nuvio.tv.core.tts.ParsedVodHls? = null
+    var planSource = "http"
+
+    if (hlsManifest != null) {
+        val activeBaseUri = hlsManifest.mediaPlaylist.baseUri.orEmpty()
+        val preferredUrls = AiSubtitleClientHlsPrefetcher
+            .pickPreferredUrlsFromMultivariant(hlsManifest.multivariantPlaylist)
+            .filter { it.isNotBlank() && it != activeBaseUri }
+        for (candUrl in preferredUrls) {
+            val candPlan = aiSubtitleHlsPrefetcher.resolveVodHls(candUrl, headers).getOrNull()
+            if (candPlan != null) {
+                plan = candPlan
+                planSource = "exo-multivariant"
+                break
+            }
+        }
+        if (plan == null) {
+            val ramPlan = AiSubtitleClientHlsPrefetcher.extractParsedVodHlsFromMediaPlaylist(hlsManifest.mediaPlaylist)
+            if (ramPlan != null) {
+                plan = ramPlan
+                planSource = "exo-ram"
+            }
+        }
+    }
+
+    if (plan == null) {
+        plan = aiSubtitleHlsPrefetcher.resolveVodHls(streamUrl, headers).getOrNull()
+        planSource = "http"
+    }
+
+    if (plan == null) {
+        Log.w(PlayerRuntimeController.TAG, "Client HLS prefetch unsupported (no VOD HlsManifest or HTTP playlist)")
         _uiState.update {
             it.copy(
                 aiSubtitleActive = false,
@@ -276,6 +310,10 @@ private suspend fun PlayerRuntimeController.startAiClientHlsPrefetch(
         }
         return
     }
+    Log.i(
+        PlayerRuntimeController.TAG,
+        "Client HLS prefetch plan ready source=$planSource segments=${plan.segments.size} isFmp4=${plan.isFmp4}"
+    )
 
     val syntheticSubtitle = Subtitle(
         id = "ai_vi_prefetch",
