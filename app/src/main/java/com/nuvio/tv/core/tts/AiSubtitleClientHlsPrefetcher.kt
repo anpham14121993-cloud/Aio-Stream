@@ -398,7 +398,7 @@ class AiSubtitleClientHlsPrefetcher {
     companion object {
         internal const val MAX_CHUNK_BYTES = 16 * 1024 * 1024
         internal const val BLOCKED_HOST_TTL_MS = 30L * 60L * 1000L
-        internal const val STORYBOARD_INTERVAL_SEC = 55.0
+        internal const val STORYBOARD_INTERVAL_SEC = 48.0
         private const val MAX_VIDEO_SB_BYTES = 3 * 1024 * 1024
         private const val SB_CELL_W = 256
         private const val SB_CELL_H = 144

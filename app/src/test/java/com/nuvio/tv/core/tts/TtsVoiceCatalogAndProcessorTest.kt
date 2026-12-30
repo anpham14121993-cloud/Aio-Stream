@@ -1023,9 +1023,9 @@ class TtsVoiceCatalogAndProcessorTest {
         assertFalse(AiSubtitleClientHlsPrefetcher.shouldCaptureTier2Storyboard(false, 0.0, null))
         // First regular chunk anchors storyboard
         assertTrue(AiSubtitleClientHlsPrefetcher.shouldCaptureTier2Storyboard(true, 6.0, null))
-        // Sparse cadence: skip +26s, capture at >= +55s or on seek
+        // Sparse cadence: skip +26s, capture at >= +48s (e.g. +50s every 2 chunks) or on seek
         assertFalse(AiSubtitleClientHlsPrefetcher.shouldCaptureTier2Storyboard(true, 32.0, 6.0))
-        assertTrue(AiSubtitleClientHlsPrefetcher.shouldCaptureTier2Storyboard(true, 61.0, 6.0))
+        assertTrue(AiSubtitleClientHlsPrefetcher.shouldCaptureTier2Storyboard(true, 56.0, 6.0))
         assertTrue(AiSubtitleClientHlsPrefetcher.shouldCaptureTier2Storyboard(true, 120.0, 300.0))
 
         // Request body: raw octet-stream when no storyboard; multipart when valid JPEG provided
